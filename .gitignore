@@ -14,15 +14,15 @@ captures/
 
 # Project-local tool caches
 # scripts/build-android.ps1 keeps the Android SDK, Gradle home and emulator
-# data inside android/ so the host profile is untouched. These are large
+# data at the project root so the host profile is untouched. These are large
 # machine-local caches, not project sources.
-android/.android-home/
-android/.gradle-home/
-android/.sdk-home/
-android/.sdk-jars/
-android/.emulator-data/
-android/.kotlin/
-android/.build-signing/
+.android-home/
+/.gradle-home/
+/.sdk-home/
+/.sdk-jars/
+/.emulator-data/
+/.build-signing/
+/debug.keystore
 
 # IDE
 .idea/
@@ -46,9 +46,9 @@ target/
 # Ignoring it prevents git from recording it as a broken submodule entry.
 recordly-upstream/
 
-# Generated renderer bundle (rebuild with `node scripts/build-renderer.mjs`).
-# build-android.ps1 rebuilds it automatically when it is missing or stale.
-android/app/src/main/assets/renderer/
+# Generated renderer bundle is committed on the ai-studio branch under
+# app/src/main/assets/renderer/ (refresh on a laptop with
+# `node scripts/build-renderer.mjs`).
 
 # Local verification media and logs. Regenerate with dev/verify-*.mjs.
 dev/verification/

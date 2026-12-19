@@ -2,19 +2,20 @@
 # Keep project code, renderer source, tests inside src, docs and configs.
 # Drop machine-local toolchains, generated bundles, evidence media and binaries.
 
-# Local Android caches/toolchains and build outputs
-android/.android-home/
-android/.gradle-home/
-android/.sdk-home/
-android/.sdk-jars/
-android/.emulator-data/
-android/.build-signing/
-android/.kotlin/
-android/.gradle/
-android/app/build/
-android/build/
+# Local Android caches/toolchains and build outputs (ai-studio branch:
+# the Android project lives at the repo root)
+.android-home/
+.gradle-home/
+.sdk-home/
+.sdk-jars/
+.emulator-data/
+.build-signing/
+.kotlin/
+.gradle/
+app/build/
+build/
 # Generated renderer bundle copied into APK assets by scripts/build-renderer.mjs
-android/app/src/main/assets/renderer/
+app/src/main/assets/renderer/
 
 # Verification artifacts, captured media and logs
 dev/verification/
