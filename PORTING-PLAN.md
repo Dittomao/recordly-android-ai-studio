@@ -790,7 +790,7 @@ and export run on it. What changed since the plan was written:
 - **Export is proven end-to-end.** A 65.8-second project exported through the
   in-WebView WebCodecs route to a 1920x1080 30 fps H.264 MP4, wrote through the
   HTTP byte channel, finalized into app storage and appeared in MediaStore.
-  The route is confirmed; see `android/README.md` for timings and the save bug
+  The route is confirmed; see `docs/ANDROID.md` for timings and the save bug
   that was fixed. A microphone take also exported with an AAC track, so the
   audio side of the pipeline works even though the emulator's microphone is
   silent.

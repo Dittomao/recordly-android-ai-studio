@@ -129,7 +129,7 @@ helper process carrying the package in its command line, such as
 | `node dev/verify-rotation.mjs` | Emulator only. Verify dominant portrait capture, fitted taps and zooms across orientation changes. Use `--landscape` for dominant landscape with edge-content checks or `--two-rotations` for two cycles. Checks a maximum video frame gap of 500 ms, H.264 timing, AAC and A/V duration, then restores rotation settings. |
 
 `dev/verification/` receives the artifacts; it is not tracked. The latest
-results are summarized in `android/README.md` and `PORTING-PLAN.md` §18–19.
+results are summarized in `docs/ANDROID.md` and `PORTING-PLAN.md` §18–19.
 
 For a Nord 5 **connected but silent** report, preserve the state before
 installing, toggling the switch or using UIAutomator. Set `RECORDLY_DEVICE`

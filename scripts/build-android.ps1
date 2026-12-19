@@ -1,11 +1,17 @@
 param(
     [string[]]$Tasks = @(':app:assembleDebug'),
-    [switch]$Offline
+    [switch]$Offline,
+    # ai-studio branch: committed renderer assets are the source of truth and
+    # there is no recordly-upstream/ checkout in AI Studio. The renderer is
+    # rebuilt only on explicit opt-in (-RebuildRenderer or
+    # RECORDLY_REBUILD_RENDERER=1, and only when recordly-upstream exists).
+    [switch]$RebuildRenderer
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$androidRoot = Join-Path $projectRoot 'android'
+# ai-studio branch: the Android Gradle project lives at the repo root.
+$androidRoot = $projectRoot
 $userRoot = $env:USERPROFILE
 $javaRoot = $env:JAVA_HOME
 if (-not $javaRoot) { $javaRoot = 'C:\Program Files\Android\Android Studio\jbr' }
@@ -13,7 +19,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $javaRoot 'bin\java.exe'))) {
     throw 'Set JAVA_HOME to Android Studio''s bundled JDK.'
 }
 
-# A fresh clone has no android/local.properties (it is ignored), so Gradle
+# A fresh clone has no local.properties at the root (it is ignored), so Gradle
 # cannot find the SDK. Derive it from the environment or the standard install
 # path and write the file before Gradle runs.
 $sdkRoot = $env:ANDROID_HOME
@@ -32,16 +38,21 @@ if (-not (Test-Path -LiteralPath $localProperties)) {
 $androidUserRoot = Join-Path $androidRoot '.android-home'
 New-Item -ItemType Directory -Path $androidUserRoot -Force | Out-Null
 
-# The generated renderer is not tracked. Build it when missing, or when a
-# renderer/bridge source is newer, so an APK cannot ship a stale UI.
+# ai-studio branch: the renderer assets are committed; never auto-rebuild
+# them (recordly-upstream/ does not exist in AI Studio, so a triggered
+# rebuild would fail the build). Rebuild only when explicitly opted in via
+# -RebuildRenderer / RECORDLY_REBUILD_RENDERER=1 AND recordly-upstream/src
+# exists. Plain gradlew builds never invoke node or upstream at all.
+$allowRendererRebuild = ($RebuildRenderer -or $env:RECORDLY_REBUILD_RENDERER -eq '1') -and
+    (Test-Path -LiteralPath (Join-Path $projectRoot 'recordly-upstream\src'))
 $rendererIndex = Join-Path $androidRoot 'app\src\main\assets\renderer\index.html'
 $rendererAssets = Join-Path $androidRoot 'app\src\main\assets\renderer'
 $bridgeSource = Join-Path $projectRoot 'bridge\bridge.js'
 $androidBridgeSource = Join-Path $projectRoot 'bridge\android.js'
 $bridgeAsset = Join-Path $rendererAssets 'bridge-host\bridge.js'
-$needsRenderer = -not (Test-Path -LiteralPath $rendererIndex) -or
-    -not (Test-Path -LiteralPath $bridgeAsset)
-if (-not $needsRenderer -and (Test-Path -LiteralPath $rendererIndex)) {
+$needsRenderer = $allowRendererRebuild -and (-not (Test-Path -LiteralPath $rendererIndex) -or
+    -not (Test-Path -LiteralPath $bridgeAsset))
+if ($allowRendererRebuild -and -not $needsRenderer -and (Test-Path -LiteralPath $rendererIndex)) {
     $rendererTime = (Get-Item -LiteralPath $rendererIndex).LastWriteTimeUtc
     $sourceRoot = Join-Path $projectRoot 'recordly-upstream\src'
     if (Test-Path -LiteralPath $sourceRoot) {

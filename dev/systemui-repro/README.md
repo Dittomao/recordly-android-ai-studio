@@ -15,7 +15,7 @@ From the Recordly repository root with Android SDK Platform 35 and a JDK
 (for example Android Studio's JDK 21):
 
 ```powershell
-.\android\gradlew.bat -p dev/systemui-repro :assembleDebug
+.\gradlew.bat -p dev/systemui-repro :assembleDebug
 ```
 
 The APK is `dev/systemui-repro/build/outputs/apk/debug/RecordlySystemUiRepro-debug.apk`.

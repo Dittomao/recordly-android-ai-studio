@@ -183,7 +183,7 @@ const eventChannels = stringArray(bridgeSource, "EVENT_CHANNELS");
 const devDefaults = devDefaultKeys(bridgeSource);
 const bridgeSurface = new Set([...methodNames, ...devDefaults, ...eventChannels]);
 
-const kotlinNames = kotlinDispatchNames(read("android/app/src/main/java/app/recordly/android/NativeBridge.kt"));
+const kotlinNames = kotlinDispatchNames(read("app/src/main/java/app/recordly/android/NativeBridge.kt"));
 
 // --------------------------------------------------------------------------
 // Compare
@@ -210,7 +210,7 @@ const assetFailures = [];
 if (!ARGS.has("--skip-assets")) {
 	for (const name of ["bridge.js", "android.js"]) {
 		const source = resolve(ROOT, "bridge", name);
-		const installed = resolve(ROOT, "android", "app", "src", "main", "assets", "renderer", "bridge-host", name);
+		const installed = resolve(ROOT, "app", "src", "main", "assets", "renderer", "bridge-host", name);
 		if (!existsSync(installed)) {
 			assetFailures.push(`missing generated asset bridge-host/${name}`);
 		} else if (readFileSync(source, "utf8") !== readFileSync(installed, "utf8")) {

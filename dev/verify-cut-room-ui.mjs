@@ -11,7 +11,7 @@ const out = join(root, "dev", "verification", "cut-room");
 const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
 const port = Number(process.env.CUT_ROOM_TEST_PORT || 4487);
 const origin = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["dev/serve.mjs", "--port", String(port), "--root", "android/app/src/main/assets/renderer"], { cwd: root });
+const server = spawn(process.execPath, ["dev/serve.mjs", "--port", String(port), "--root", "app/src/main/assets/renderer"], { cwd: root });
 const testHost = `
 const api = window.electronAPI;
 api.setAppSetting("recordly.tapswoop.onboarding.v1.seen", true);

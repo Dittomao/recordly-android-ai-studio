@@ -9,11 +9,18 @@ capture, tap telemetry, project storage, a loopback media server, and export.
 > renderer keeps Recordly's floating-frame look and auto-zoom; Android replaces
 > the desktop host.
 
+> **ai-studio branch:** this is a root-level Android Gradle app hosting a
+> WebView renderer. The built renderer assets are committed under
+> `app/src/main/assets/renderer/` (refresh on a laptop via
+> `node scripts/build-renderer.mjs`). Do **not** rewrite or restyle this into
+> Jetpack Compose; the UI is the upstream React/PixiJS renderer in a WebView.
+> Build from the repo root with `.\gradlew.bat :app:assembleDebug`.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `android/` | Kotlin host, Gradle project, generated renderer assets |
+| `app/` (repo root) | Kotlin host, Gradle project, committed renderer assets (`app/src/main/assets/renderer/`) |
 | `bridge/` | `android.js` transport and the `bridge.js` shim that builds `window.electronAPI` |
 | `recordly-upstream/` | pinned upstream checkout (own git repo, not tracked here) |
 | `scripts/` | renderer/APK build and parity checks |
@@ -26,13 +33,13 @@ capture, tap telemetry, project storage, a loopback media server, and export.
 
 ## Build
 
-Requirements: Android Studio with its bundled JDK, Android SDK platform 35,
+Requirements: Android Studio with its bundled JDK, Android SDK platform 36,
 Node.js 20+, and a WebView 130+ device or emulator for export.
 
 ```sh
-node scripts/build-renderer.mjs          # optional; the APK build rebuilds and repackages when stale
-powershell.exe -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Offline
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+node scripts/build-renderer.mjs          # optional on this branch; assets are committed, refresh on a laptop when stale
+.\gradlew.bat :app:assembleDebug         # or: powershell.exe -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Offline
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The debug APK uses `app.tapswoop.android.debug`. It installs separately from
@@ -77,7 +84,7 @@ node dev/verify-token.mjs
 ```
 
 `dev/verification/` holds the artifacts and is not tracked. The current state,
-limits, and evidence are documented in `android/README.md`, `PORTING-PLAN.md`
+limits, and evidence are documented in `docs/ANDROID.md`, `PORTING-PLAN.md`
 §18–19, and `docs/COMMANDS.md`.
 
 ## Constraints

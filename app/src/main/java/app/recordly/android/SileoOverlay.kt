@@ -83,7 +83,7 @@ object CameraPermissionNotice {
  * compact pill and outside taps when expanded reach the app underneath.
  *
  * The setup is removed before capture starts. Pause/stop remain in the
- * foreground notification; see `android/README.md`.
+ * foreground notification; see `docs/ANDROID.md`.
  */
 object SileoOverlay {
 

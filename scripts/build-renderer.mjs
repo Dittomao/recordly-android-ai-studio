@@ -16,10 +16,10 @@ const HERE = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const PROJECT_ROOT = resolve(HERE, "..");
 const UPSTREAM = join(PROJECT_ROOT, "recordly-upstream");
 const DIST = join(UPSTREAM, "dist");
-const TARGET = join(PROJECT_ROOT, "android", "app", "src", "main", "assets", "renderer");
+const TARGET = join(PROJECT_ROOT, "app", "src", "main", "assets", "renderer");
 const BRIDGE_SOURCE = join(PROJECT_ROOT, "bridge", "bridge.js");
 const HOST_SOURCE = join(PROJECT_ROOT, "bridge", "android.js");
-const STRINGS_SOURCE = join(PROJECT_ROOT, "android", "app", "src", "main", "res", "values", "strings.xml");
+const STRINGS_SOURCE = join(PROJECT_ROOT, "app", "src", "main", "res", "values", "strings.xml");
 
 const skipBuild = process.argv.includes("--skip-build");
 

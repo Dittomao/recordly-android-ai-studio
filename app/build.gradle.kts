@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 import java.util.Properties
@@ -15,17 +14,30 @@ val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-fun localProp(name: String): String = localProps.getProperty(name, "").trim()
+fun localProp(name: String): String {
+    // Environment variables take precedence (AI Studio / CI have no
+    // local.properties); fall back to local.properties, then "".
+    val envValue = when (name) {
+        "tapswoop.firebaseApiKey" -> System.getenv("TAPSWOOP_FIREBASE_API_KEY")
+        "tapswoop.firebaseApplicationId" -> System.getenv("TAPSWOOP_FIREBASE_APPLICATION_ID")
+        "tapswoop.firebaseApplicationIdDebug" -> System.getenv("TAPSWOOP_FIREBASE_APPLICATION_ID_DEBUG")
+        "tapswoop.firebaseProjectId" -> System.getenv("TAPSWOOP_FIREBASE_PROJECT_ID")
+        "tapswoop.googleWebClientId" -> System.getenv("TAPSWOOP_GOOGLE_WEB_CLIENT_ID")
+        else -> null
+    }
+    if (!envValue.isNullOrBlank()) return envValue.trim()
+    return localProps.getProperty(name, "").trim()
+}
 fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "app.recordly.android"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.tapswoop.android"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(localProp("tapswoop.firebaseApiKey")))
@@ -51,17 +63,23 @@ android {
         buildConfig = true
     }
 
-    providers.gradleProperty("recordlyDebugKeystore").orNull?.let { keyPath ->
-        signingConfigs.getByName("debug").storeFile = file(keyPath)
+    // Signing fallback chain (no local.properties required in AI Studio):
+    // -PrecordlyDebugKeystore property -> ${rootDir}/debug.keystore if it
+    // exists -> AGP default debug signing (no-op when neither is set).
+    val customDebugKeystore = providers.gradleProperty("recordlyDebugKeystore").orNull?.let { file(it) }
+        ?: rootDir.resolve("debug.keystore").takeIf { it.exists() }
+    if (customDebugKeystore != null) {
+        signingConfigs.getByName("debug").apply {
+            storeFile = customDebugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildTypes {

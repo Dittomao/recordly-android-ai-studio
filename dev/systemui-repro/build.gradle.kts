@@ -1,10 +1,10 @@
 plugins {
-    id("com.android.application") version "8.7.3"
+    id("com.android.application") version "9.1.1"
 }
 
 android {
     namespace = "app.recordly.systemuirepro"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.recordly.systemuirepro"

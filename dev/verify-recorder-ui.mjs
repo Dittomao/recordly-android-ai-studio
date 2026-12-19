@@ -21,7 +21,7 @@ const out = join(root, "dev", "verification", "recorder");
 const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
 const port = Number(process.env.RECORDER_TEST_PORT || 4489);
 const origin = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["dev/serve.mjs", "--port", String(port), "--root", "android/app/src/main/assets/renderer"], { cwd: root });
+const server = spawn(process.execPath, ["dev/serve.mjs", "--port", String(port), "--root", "app/src/main/assets/renderer"], { cwd: root });
 
 /**
  * Short sizes below are actual browser viewports, not a simulated native

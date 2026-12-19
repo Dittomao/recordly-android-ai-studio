@@ -1,6 +1,16 @@
 # Handoff for coding agents
 
-Read this first. Then `android/README.md` (current state and evidence),
+> **ai-studio branch:** this is a root-level Android Gradle app hosting a
+> WebView renderer. The built renderer assets are committed under
+> `app/src/main/assets/renderer/` (refresh on a laptop via
+> `node scripts/build-renderer.mjs`). Do **not** rewrite or restyle this into
+> Jetpack Compose; the UI is the upstream React/PixiJS renderer in a WebView.
+> Plain `.\gradlew.bat :app:assembleDebug` from the repo root must work with
+> no `local.properties` (SDK via `ANDROID_HOME`, Firebase config via env vars
+> or `local.properties`, signing via `-PrecordlyDebugKeystore`,
+> `debug.keystore` at the root, or the AGP default debug signing).
+
+Read this first. Then `docs/ANDROID.md` (current state and evidence),
 `docs/MOTION-PARITY.md` (the approved motion contract), and
 `docs/COMMANDS.md` (commands). `PORTING-PLAN.md` is the long history;
 sections 11–19 record what was built and why. Trust these files over
@@ -55,18 +65,20 @@ git -C recordly-upstream apply --check -R ../patches/recordly-android.patch
 the LF bytes `git apply` needs. Keep it LF when regenerating; a CRLF patch fails
 every hunk.
 
-Toolchain: Android Studio's bundled JDK (21), Android SDK platform 35,
+Toolchain: Android Studio's bundled JDK, Android SDK platform 36,
 Node.js 20+ (the workspace used Node 24), and the
 `Medium_Phone_API_37.0` AVD. Export needs Android System WebView 130+.
-`android/local.properties` is ignored; `scripts/build-android.ps1` writes it
-from `ANDROID_HOME` (or `%LOCALAPPDATA%\Android\Sdk`) when it is missing.
+`local.properties` at the repo root is ignored; `scripts/build-android.ps1`
+writes it from `ANDROID_HOME` (or `%LOCALAPPDATA%\Android\Sdk`) when missing,
+and plain `.\gradlew.bat :app:assembleDebug` works without it via
+`ANDROID_HOME`.
 
 ## Build
 
 ```powershell
 node scripts/build-renderer.mjs
-powershell.exe -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Offline
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+.\gradlew.bat :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The APK build rebuilds a stale renderer and forces a repackage when assets are
@@ -115,7 +127,7 @@ never commit its media.
 
 1. **Edit `bridge/bridge.js`, never the generated copy.** Then rerun
    `node scripts/build-renderer.mjs` (or `--skip-build`) so
-   `android/app/src/main/assets/renderer/bridge-host/` matches. The parity
+   `app/src/main/assets/renderer/bridge-host/` matches. The parity
    gate byte-compares them.
 2. **Renderer edits belong in `recordly-upstream/`.** Export them to
    `patches/recordly-android.patch` following `patches/README.md`, and keep the
@@ -123,8 +135,9 @@ never commit its media.
 3. **Unimplemented bridge methods fall back to the shim's neutral values.**
    Never answer with a guessed shape. Kotlin gaps are reported by parity, not
    failed; structural drift fails.
-4. **Never commit generated or evidence files**: `android/app/src/main/assets/renderer/`,
-   `dev/verification/`, `recordly-upstream/`, APKs, keystores.
+4. **Never commit generated or evidence files**: `dev/verification/`,
+   `recordly-upstream/`, APKs, keystores. (On this ai-studio branch only,
+   the built renderer under `app/src/main/assets/renderer/` is committed.)
 5. **Do not change the approved motion without evidence.** Compare against the
    Windows reference and regenerate an export, then update
    `docs/MOTION-PARITY.md`.
@@ -218,7 +231,7 @@ The reference measurements and the verified outputs are in
 
 - `node dev/profile-recording.mjs 15` passively samples CPU, PSS, thermal
   state and Settings frame deltas. Compare equivalent scrolls on the same
-  device. The API 37 emulator uses software encoding; see `android/README.md`
+  device. The API 37 emulator uses software encoding; see `docs/ANDROID.md`
   for the timer isolation and before/after results.
 - Keep Sileo 0.1.6 (`recorder.html`) strictly for pre-recording setup; on
   capture start, `SileoOverlay.showRecordingHud` destroys that `WebView` and
@@ -373,7 +386,7 @@ The reference measurements and the verified outputs are in
 
 ## Reliability handoff (2026-12-18)
 
-Read android/README.md for storage mirroring, native fallback stop recovery,
+Read docs/ANDROID.md for storage mirroring, native fallback stop recovery,
 rotation mapping, scratch cleanup and export protection. The tour supports
 deferred setup. Library deletion is permanent. Keep the progress card Back
 confirmation and the hidden Android cursor switch. Live rotation and fallback
@@ -407,7 +420,7 @@ stop handoff still need dedicated device checks.
   the Android consent dropdown yields a counter-free take on any device, and
   the foreground notification remains the fallback for the take.
   Front-camera capture records a separate `<take>-webcam.mp4` track plus a
-  `-webcam.json` placement/sync sidecar by default (see `android/README.md`).
+  `-webcam.json` placement/sync sidecar by default (see `docs/ANDROID.md`).
   Keeping the camera visible while recording uses the overlay instead and
   skips the separate track. The setup WebView follows its inset-padded host,
   with scrollable options and a fixed action row. The preview arrives display-oriented from the HAL,

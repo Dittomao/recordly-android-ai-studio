@@ -464,7 +464,7 @@ Nord 5 files intact):
 - **Idle:** the same late reset while idle was repaired by the watchdog
   and the floating setup showed **Tap focus on / Service connected**.
 - **Ordinary takes:** a further overlay take on the phone and the emulator
-  telemetry/auto-zoom suite passed on this build (see `android/README.md`).
+  telemetry/auto-zoom suite passed on this build (see `docs/ANDROID.md`).
 
 ### Profile-icon source-less clicks and the label stall (2026-12-17)
 
