@@ -22,7 +22,9 @@ captures/
 /.sdk-jars/
 /.emulator-data/
 /.build-signing/
-/debug.keystore
+# Committed so AI Studio debug builds sign with the same cert as canonical
+# local builds (Firebase debug-app SHA-1 parity). Debug-only key, no secrets.
+!/debug.keystore
 
 # IDE
 .idea/

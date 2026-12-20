@@ -46,6 +46,41 @@ The debug APK uses `app.tapswoop.android.debug`. It installs separately from
 older APKs and does not move their private data. See `docs/COMMANDS.md` for verification or
 [`docs/PLAY-LISTING.md`](docs/PLAY-LISTING.md) for the store listing draft.
 
+## Google AI Studio
+
+This branch is the AI Studio-importable mirror of canonical
+`recordly-android` (`master`): identical app code and the same committed
+renderer assets, only the flattened root-level Gradle layout differs. AI
+Studio preview/install runs debug builds, like canonical local builds.
+
+The streamed emulator is a fresh device, so several canonical features are
+inert until granted/configured — silently, by design (neutral fallbacks), not
+errors:
+
+- **Display over other apps** must be allowed, or the floating Sileo recorder
+  never appears and capture falls back to the in-app HUD.
+- **Tap focus** (Settings → Accessibility) must be enabled, or recordings
+  carry no tap samples and auto-zoom has nothing to fit.
+- **Microphone** (and notifications, for background stop) must be allowed, or
+  recording is video-only with notification stop unavailable.
+- **WebView 130+** is required for export; the cloud emulator image's WebView
+  is frozen. Diagnostics surface the installed version
+  (`device.webViewVersion`), telemetry state, and permission snapshot via the
+  bridge — check them before debugging code.
+- The browser emulator has **no camera and no Google Play services**: the
+  camera bubble and Google sign-in only work on a real device (use AI Studio's
+  Install on Device flow).
+- Theme follows the emulator's system light/dark setting and the layout
+  follows its display size/font scale; canonical UI was verified on
+  360–430 dp phones. A dark-default or large-screen emulator looks different
+  with zero code change.
+
+Firebase client config and the debug signing cert are committed (see
+`gradle.properties` and the root `debug.keystore` fallback in
+`app/build.gradle.kts`), so AI Studio debug builds are Firebase-configured
+exactly like canonical local builds. Set `TAPSWOOP_*` project secrets there
+to override without a commit.
+
 ## Core behavior
 
 - **Cut Room**: searchable Projects and Recordings on Home; a full-width

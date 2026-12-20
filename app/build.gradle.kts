@@ -4,19 +4,25 @@ plugins {
 
 import java.util.Properties
 
-// Public Firebase/Google client config lives in the ignored local.properties
-// (tapswoop.firebaseApiKey, tapswoop.firebaseApplicationId,
-// tapswoop.firebaseProjectId, tapswoop.googleWebClientId). These are client
-// identifiers, not secrets; the Google OAuth secret stays server-side in the
-// Firebase console. Blank values keep Firebase unconfigured: sign-in and
-// analytics stay inert and onboarding falls back to ungated Continue.
+// Public Firebase/Google client config (tapswoop.firebaseApiKey,
+// tapswoop.firebaseApplicationId, tapswoop.firebaseProjectId,
+// tapswoop.googleWebClientId). These are client identifiers, not secrets;
+// the Google OAuth secret stays server-side in the Firebase console.
+// Precedence: TAPSWOOP_* env vars (AI Studio secrets) > local.properties >
+// committed gradle.properties defaults (same values canonical keeps in its
+// ignored android/local.properties, so AI Studio builds are Firebase-
+// configured exactly like canonical local builds; the committed root
+// debug.keystore keeps the debug SHA-1 matching the Firebase debug app).
+// Blank values keep Firebase unconfigured: sign-in and analytics stay inert
+// and onboarding falls back to ungated Continue.
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
 fun localProp(name: String): String {
     // Environment variables take precedence (AI Studio / CI have no
-    // local.properties); fall back to local.properties, then "".
+    // local.properties); then local.properties; then the committed
+    // gradle.properties defaults; then "".
     val envValue = when (name) {
         "tapswoop.firebaseApiKey" -> System.getenv("TAPSWOOP_FIREBASE_API_KEY")
         "tapswoop.firebaseApplicationId" -> System.getenv("TAPSWOOP_FIREBASE_APPLICATION_ID")
@@ -26,18 +32,24 @@ fun localProp(name: String): String {
         else -> null
     }
     if (!envValue.isNullOrBlank()) return envValue.trim()
-    return localProps.getProperty(name, "").trim()
+    val fromFile = localProps.getProperty(name, "").trim()
+    if (fromFile.isNotEmpty()) return fromFile
+    return providers.gradleProperty(name).orNull?.trim() ?: ""
 }
 fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "app.recordly.android"
+    // compileSdk 36 is build-time only (AI Studio images ship platform 36);
+    // targetSdk stays at canonical's 35 so Android 16 target-gated behavior
+    // changes (orientation-lock ignored on large screens, mandatory 16 KB
+    // page size, dataSync FGS quotas) do not diverge from canonical builds.
     compileSdk = 36
 
     defaultConfig {
         applicationId = "app.tapswoop.android"
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(localProp("tapswoop.firebaseApiKey")))
