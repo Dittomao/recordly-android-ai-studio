@@ -25,6 +25,41 @@ class AutoCaptionsTest {
     }
 
     @Test
+    fun canonicalCaptionModelId_mapsParakeetUnknownAndBlankToWhisperBase() {
+        assertEquals("whisper-base", canonicalCaptionModelId(null))
+        assertEquals("whisper-base", canonicalCaptionModelId(""))
+        assertEquals("whisper-base", canonicalCaptionModelId("  "))
+        assertEquals("whisper-base", canonicalCaptionModelId("parakeet-v3"))
+        assertEquals("whisper-base", canonicalCaptionModelId("whisper-base"))
+        assertEquals("whisper-small", canonicalCaptionModelId("whisper-small"))
+        assertEquals("whisper-small", canonicalCaptionModelId(" whisper-small "))
+        assertEquals("whisper-small", canonicalCaptionModelId("WHISPER-SMALL"))
+    }
+
+    @Test
+    fun modelCatalog_pinsRevisionAndSha256Digests() {
+        val base = modelSpecFor("whisper-base")
+        val small = modelSpecFor("whisper-small")
+        assertEquals(AutoCaptions.MODEL_REVISION, "5359861c739e955e79d9a303bcbc70fb988958b1")
+        assertTrue(base.downloadUrl.contains("/resolve/${AutoCaptions.MODEL_REVISION}/"))
+        assertTrue(small.downloadUrl.contains("/resolve/${AutoCaptions.MODEL_REVISION}/"))
+        assertEquals("422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", base.sha256)
+        assertEquals("ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", small.sha256)
+        assertEquals(64, base.sha256.length)
+        assertEquals(64, small.sha256.length)
+    }
+
+    @Test
+    fun sha256Hex_matchesKnownVector() {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update("abc".toByteArray(Charsets.UTF_8))
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha256Hex(digest),
+        )
+    }
+
+    @Test
     fun buildCuesFromSegments_filtersNoiseAndSplitsLongLinesWithWordTimestamps() {
         val segments = listOf(
             Triple(0L, 1_000L, "[BLANK_AUDIO] ♪ [MUSIC]"),

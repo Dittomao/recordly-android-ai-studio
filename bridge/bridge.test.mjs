@@ -334,14 +334,18 @@ test("auto-caption generation and model downloads use the long timeout", async (
 	});
 	const gen = api.generateAutoCaptions({ videoPath: "/recordings/a.mp4" });
 	const dl = api.downloadCaptionModel("whisper-small");
-	assert.equal(timers.active.size, 2);
+	const dlParakeet = api.downloadParakeetModel("parakeet-v3");
+	assert.equal(timers.active.size, 3);
 	const list = [...timers.active.values()];
 	assert.equal(list[0].ms, 10 * 60 * 1000);
 	assert.equal(list[1].ms, 10 * 60 * 1000);
+	assert.equal(list[2].ms, 10 * 60 * 1000);
 	list[0].callback();
 	list[1].callback();
+	list[2].callback();
 	assert.match((await gen).error, /native call timed out: generateAutoCaptions/);
 	assert.match((await dl).error, /native call timed out: downloadCaptionModel/);
+	assert.match((await dlParakeet).error, /native call timed out: downloadParakeetModel/);
 });
 
 test("settled native calls clear their timeout", async () => {

@@ -35,20 +35,6 @@
         try { if (localStorage.getItem("recordly.open-dashboard")) startupView = "home"; }
         catch { /* Home metadata can still be resolved through the desktop bridge. */ }
         document.documentElement.dataset.startupView = startupView === "home" ? "home" : "editor";
-        if (document.documentElement.dataset.startupView === "home") {
-          let onboardingSeen = false;
-          try {
-            const raw = window.electronAPI?.getAppSetting?.("recordly.tapswoop.onboarding.v1.seen");
-            onboardingSeen = raw === true || raw === "true";
-            if (!onboardingSeen) {
-              const ls = localStorage.getItem("recordly.tapswoop.onboarding.v1.seen");
-              onboardingSeen = ls === "true" || ls === "1";
-            }
-          } catch { /* Treat unreadable setting as unseen on first launch. */ }
-          if (!onboardingSeen) {
-            document.documentElement.dataset.onboardingPending = "true";
-          }
-        }
       }
       if (windowType === "editor" || windowType === "onboarding") {
         let preference = "system";
@@ -64,9 +50,6 @@
     </script>
     <style>
       .boot-shell { display: none; }
-      html[data-onboarding-pending="true"] .boot-shell { display: none !important; }
-      html[data-onboarding-pending="true"] .cut-dashboard:not(:has(.cut-onboarding-overlay)) { visibility: hidden !important; pointer-events: none !important; }
-      html[data-onboarding-pending="true"] .cut-onboarding-overlay { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }
       html[data-window-type="editor"] { background: #f6f6f7; }
       html[data-window-type="editor"][data-theme="dark"] { background: #171719; }
       html[data-window-type="onboarding"] { background: #f6f6f7; }
@@ -177,7 +160,7 @@
       }
       .boot-home-section-title { width: 32px; height: 28px; margin-bottom: 16px; }
     </style>
-    <script type="module" crossorigin src="/assets/editor-CdO9oqQ_.js"></script>
+    <script type="module" crossorigin src="/assets/editor-uWQdq6AW.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/react-vendor-BbZIJ12J.js">
     <link rel="modulepreload" crossorigin href="/assets/client-BH4mSyhL.js">
     <link rel="stylesheet" crossorigin href="/assets/editor-V65wa5OP.css">

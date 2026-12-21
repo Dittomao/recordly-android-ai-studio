@@ -19429,6 +19429,168 @@ index cdea468..10de292 100644
  						onFocus={() => setActiveHandle(handle.handle)}
  						onBlur={() => setActiveHandle(null)}
  						onKeyDown={(event) => handleKeyboardAdjust(event, handle.handle)}
+diff --git a/src/components/video-editor/captions/useAutoCaptionController.test.ts b/src/components/video-editor/captions/useAutoCaptionController.test.ts
+index d7b8372..e59b2c3 100644
+--- a/src/components/video-editor/captions/useAutoCaptionController.test.ts
++++ b/src/components/video-editor/captions/useAutoCaptionController.test.ts
+@@ -285,3 +285,62 @@ it("blocks generation and switching while a model deletion is pending", async ()
+ 	await pending;
+ 	expect(test.params.setDownloadedWhisperModelPath).toHaveBeenLastCalledWith(null);
+ });
++
++it("migrates a saved Parakeet selection to Whisper Base on Android", async () => {
++	const test = setup();
++	vi.stubGlobal("window", {
++		__recordlyHost: {},
++		electronAPI: {
++			generateAutoCaptions: test.generateAutoCaptions,
++			getAppSetting: () => "parakeet-v3",
++			setAppSetting: vi.fn(() => true),
++		},
++	});
++	const controller = test.render();
++	expect(controller.captionModelId).toBe("whisper-base");
++	const pending = controller.handleGenerateAutoCaptions();
++	expect(test.generateAutoCaptions).toHaveBeenCalledWith(
++		expect.objectContaining({
++			captionModelId: "whisper-base",
++			engine: "whisper",
++			whisperModelPath: "/models/parakeet-v3",
++		}),
++	);
++	expect(test.generateAutoCaptions.mock.calls[0][0]).not.toHaveProperty("parakeetModelPath");
++	test.complete({ success: true, cues });
++	await pending;
++});
++
++it("includes aligned webcam audio fields when the webcam overlay is enabled", async () => {
++	const test = setup();
++	Object.assign(test.params, {
++		webcamSourcePath: "/recordings/webcam.mp4",
++		webcamEnabled: true,
++		webcamTimeOffsetMs: 250,
++		webcamLoop: true,
++		webcamVisibleRanges: [{ startMs: 0, endMs: 5000 }],
++	});
++	const pending = test.render().handleGenerateAutoCaptions();
++	expect(test.generateAutoCaptions).toHaveBeenCalledWith(
++		expect.objectContaining({
++			webcamPath: "/recordings/webcam.mp4",
++			webcamTimeOffsetMs: 250,
++			webcamLoop: true,
++			webcamVisibleRanges: [{ startMs: 0, endMs: 5000 }],
++		}),
++	);
++	test.complete({ success: true, cues });
++	await pending;
++});
++
++it("omits webcam audio fields when the webcam overlay is disabled", async () => {
++	const test = setup();
++	Object.assign(test.params, {
++		webcamSourcePath: "/recordings/webcam.mp4",
++		webcamEnabled: false,
++	});
++	const pending = test.render().handleGenerateAutoCaptions();
++	expect(test.generateAutoCaptions.mock.calls[0][0]).not.toHaveProperty("webcamPath");
++	test.complete({ success: true, cues });
++	await pending;
++});
+diff --git a/src/components/video-editor/captions/useAutoCaptionController.ts b/src/components/video-editor/captions/useAutoCaptionController.ts
+index 40e4bb1..8558772 100644
+--- a/src/components/video-editor/captions/useAutoCaptionController.ts
++++ b/src/components/video-editor/captions/useAutoCaptionController.ts
+@@ -8,7 +8,12 @@ import {
+ } from "react";
+ import { toast } from "@/components/ui/toast";
+ import { useScopedT } from "@/contexts/I18nContext";
+-import { type CaptionModelId, getCaptionModel, isCaptionModelId } from "@/shared/captionModels";
++import {
++	type CaptionModelId,
++	getCaptionModel,
++	isCaptionModelId,
++	resolveCaptionModelId,
++} from "@/shared/captionModels";
+ import { resolveAutoCaptionSourcePath } from "../autoCaptionSource";
+ import { type CaptionEditTarget, updateCaptionCuesForEditedTarget } from "../captionEditing";
+ import { resolveVideoUrl } from "../projectPersistence";
+@@ -29,6 +34,10 @@ interface UseAutoCaptionControllerParams {
+ 	videoSourcePath: string | null;
+ 	setVideoSourcePath: Dispatch<SetStateAction<string | null>>;
+ 	webcamSourcePath: string | null;
++	webcamEnabled?: boolean;
++	webcamTimeOffsetMs?: number;
++	webcamLoop?: boolean;
++	webcamVisibleRanges?: { startMs: number; endMs: number }[];
+ 	whisperExecutablePath: string | null;
+ 	setWhisperExecutablePath: Dispatch<SetStateAction<string | null>>;
+ 	whisperModelPath: string | null;
+@@ -53,6 +62,10 @@ export function useAutoCaptionController({
+ 	videoSourcePath,
+ 	setVideoSourcePath,
+ 	webcamSourcePath,
++	webcamEnabled,
++	webcamTimeOffsetMs,
++	webcamLoop,
++	webcamVisibleRanges,
+ 	whisperExecutablePath,
+ 	setWhisperExecutablePath,
+ 	setWhisperModelPath,
+@@ -72,10 +85,9 @@ export function useAutoCaptionController({
+ 	const activeSourceRef = useRef({ videoSourcePath, videoPath });
+ 	activeSourceRef.current = { videoSourcePath, videoPath };
+ 
+-	const [captionModelId, setCaptionModelId] = useState<CaptionModelId>(() => {
+-		const saved = window.electronAPI.getAppSetting?.("recordly.captions.model");
+-		return isCaptionModelId(saved) ? saved : "parakeet-v3";
+-	});
++	const [captionModelId, setCaptionModelId] = useState<CaptionModelId>(() =>
++		resolveCaptionModelId(window.electronAPI.getAppSetting?.("recordly.captions.model")),
++	);
+ 	const selectedModelRef = useRef(captionModelId);
+ 	selectedModelRef.current = captionModelId;
+ 	const modelOperationRef = useRef(false);
+@@ -87,6 +99,12 @@ export function useAutoCaptionController({
+ 	useEffect(() => {
+ 		let disposed = false;
+ 		let receivedProgress = false;
++		// Persist a host-resolved migration (e.g. a saved desktop Parakeet
++		// selection becoming Whisper Base on Android) so storage converges.
++		const savedModel = window.electronAPI.getAppSetting?.("recordly.captions.model");
++		if (savedModel !== captionModelId) {
++			window.electronAPI.setAppSetting?.("recordly.captions.model", captionModelId);
++		}
+ 		setCaptionModelLoading(true);
+ 		setWhisperModelPath(null);
+ 		setDownloadedWhisperModelPath(null);
+@@ -325,6 +343,16 @@ export function useAutoCaptionController({
+ 							whisperExecutablePath: whisperExecutablePath ?? undefined,
+ 						}),
+ 				language: "auto",
++				// Hosts that can mix companion webcam audio (Android) align it
++				// with the source timeline; desktop handlers ignore these fields.
++				...(webcamSourcePath && webcamEnabled !== false
++					? {
++							webcamPath: webcamSourcePath,
++							webcamTimeOffsetMs: webcamTimeOffsetMs ?? 0,
++							webcamLoop: webcamLoop ?? false,
++							...(webcamVisibleRanges?.length ? { webcamVisibleRanges } : {}),
++						}
++					: {}),
+ 			});
+ 			if (resolveAutoCaptionSourcePath(activeSourceRef.current) !== sourcePath) {
+ 				toast.info(
+@@ -374,6 +402,10 @@ export function useAutoCaptionController({
+ 		videoPath,
+ 		videoSourcePath,
+ 		webcamSourcePath,
++		webcamEnabled,
++		webcamTimeOffsetMs,
++		webcamLoop,
++		webcamVisibleRanges,
+ 		downloadedWhisperModelPath,
+ 		whisperModelDownloadStatus,
+ 	]);
 diff --git a/src/components/video-editor/clipSplit.ts b/src/components/video-editor/clipSplit.ts
 index 1ff2ebb..378bd65 100644
 --- a/src/components/video-editor/clipSplit.ts
@@ -19913,8 +20075,35 @@ index 0000000..b9880b6
 +		min-width: 0;
 +	}
 +}
+diff --git a/src/components/video-editor/dashboard/Dashboard.searchChrome.test.ts b/src/components/video-editor/dashboard/Dashboard.searchChrome.test.ts
+new file mode 100644
+index 0000000..0928a99
+--- /dev/null
++++ b/src/components/video-editor/dashboard/Dashboard.searchChrome.test.ts
+@@ -0,0 +1,21 @@
++import { readFileSync } from "node:fs";
++import { fileURLToPath } from "node:url";
++import { describe, expect, it } from "vitest";
++
++const source = readFileSync(fileURLToPath(new URL("./Dashboard.tsx", import.meta.url)), "utf8");
++
++describe("Home search chrome", () => {
++	it("hides the tips stack while library search is open", () => {
++		// Typing in the search field opens the soft keyboard, which shrinks the
++		// visible viewport; the in-flow tips + surface switch would otherwise
++		// crowd the search field out of view.
++		expect(source).toContain(
++			"libraryVisible && !homeSearchOpen && model.visible.length > 0 && model.visible.length < 7",
++		);
++	});
++
++	it("hides the Library/Studio switch while library search is open", () => {
++		expect(source).toContain("{!homeSearchOpen && (\n");
++		expect(source).toContain("<CutRoomBottomNav active={homeTab} onChange={switchHomeTab} />");
++	});
++});
 diff --git a/src/components/video-editor/dashboard/Dashboard.tsx b/src/components/video-editor/dashboard/Dashboard.tsx
-index 682d99f..d149e10 100644
+index 682d99f..194dbfb 100644
 --- a/src/components/video-editor/dashboard/Dashboard.tsx
 +++ b/src/components/video-editor/dashboard/Dashboard.tsx
 @@ -1,57 +1,211 @@
@@ -20154,7 +20343,7 @@ index 682d99f..d149e10 100644
  									{props.editorTitle && (
  										<Button
  											variant="ghost"
-@@ -81,33 +235,151 @@ export function Dashboard(props: DashboardProps) {
+@@ -81,33 +235,156 @@ export function Dashboard(props: DashboardProps) {
  									/>
  									<AppUpdateButton />
  								</div>
@@ -20214,7 +20403,10 @@ index 682d99f..d149e10 100644
 -								</Card>
 +											<DashboardGrid {...view} cutRoom={cutRoom} />
 +										</section>
-+										{libraryVisible && model.visible.length > 0 && model.visible.length < 7 && (
++										{/* While library search is open the soft keyboard owns the
++										    lower viewport; tips and the surface switch would crowd
++										    the search field out of view. Closing search restores them. */}
++										{libraryVisible && !homeSearchOpen && model.visible.length > 0 && model.visible.length < 7 && (
 +											<div className="cut-home-tips">
 +												<p className="cut-home-tips-label">
 +													{uiText("ui.cutRoom.tips", "Tips")}
@@ -20224,7 +20416,9 @@ index 682d99f..d149e10 100644
 +												</div>
 +											</div>
 +										)}
-+										<CutRoomBottomNav active={homeTab} onChange={switchHomeTab} />
++										{!homeSearchOpen && (
++											<CutRoomBottomNav active={homeTab} onChange={switchHomeTab} />
++										)}
 +									</>
 +								) : (
 +									<Card className="app-frame-surface my-3 mr-3 flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden rounded-3xl bg-surface p-0 shadow-sm">
@@ -33449,10 +33643,21 @@ index a89118c..d62186c 100644
 +	expect(open).toHaveBeenCalledWith(target);
 +});
 diff --git a/src/components/video-editor/project/useEditorProjectController.ts b/src/components/video-editor/project/useEditorProjectController.ts
-index 3b3e6d4..a7b6141 100644
+index 3b3e6d4..edba346 100644
 --- a/src/components/video-editor/project/useEditorProjectController.ts
 +++ b/src/components/video-editor/project/useEditorProjectController.ts
-@@ -201,6 +201,9 @@ export function useEditorProjectController(input: Input) {
+@@ -159,6 +159,10 @@ export function useEditorProjectController(input: Input) {
+ 		videoSourcePath: input.videoSourcePath,
+ 		setVideoSourcePath: input.setVideoSourcePath,
+ 		webcamSourcePath: input.appearance.webcam.sourcePath ?? null,
++		webcamEnabled: input.appearance.webcam.enabled,
++		webcamTimeOffsetMs: input.appearance.webcam.timeOffsetMs,
++		webcamLoop: input.appearance.webcam.loop ?? false,
++		webcamVisibleRanges: input.appearance.webcam.visibleRanges,
+ 		whisperExecutablePath: input.whisperExecutablePath,
+ 		setWhisperExecutablePath: input.setWhisperExecutablePath,
+ 		whisperModelPath: input.whisperModelPath,
+@@ -201,6 +205,9 @@ export function useEditorProjectController(input: Input) {
  		applyLoadedProject: lifecycle.applyLoadedProject,
  		openUnsavedChangesDialog: lifecycle.openUnsavedChangesDialog,
  		saveProject: saveActions.saveProject,
@@ -34762,6 +34967,53 @@ index 8fa126b..8b7bcf8 100644
  			</SettingsCategory>
  			<SettingsCategory category="shortcuts">
  				<ShortcutsSettingsSection />
+diff --git a/src/components/video-editor/settings/CaptionGenerationSettings.tsx b/src/components/video-editor/settings/CaptionGenerationSettings.tsx
+index 7ad66db..ba0ad92 100644
+--- a/src/components/video-editor/settings/CaptionGenerationSettings.tsx
++++ b/src/components/video-editor/settings/CaptionGenerationSettings.tsx
+@@ -12,10 +12,11 @@ import {
+ import { Switch } from "@/components/ui/switch";
+ import { useI18n, useScopedT } from "@/contexts/I18nContext";
+ import {
+-	CAPTION_MODELS,
+ 	type CaptionModelId,
+-	getCaptionModel,
++	getAvailableCaptionModel,
++	getAvailableCaptionModels,
+ 	isCaptionModelId,
++	resolveCaptionModelId,
+ } from "@/shared/captionModels";
+ import { applyCaptionPreset } from "../captionPresets";
+ import { SliderControl } from "../SliderControl";
+@@ -82,7 +83,9 @@ export function CaptionGenerationSettings({
+ 	const isDownloading = whisperModelDownloadStatus === "downloading";
+ 	const modelReady = Boolean(whisperModelPath) && whisperModelDownloadStatus === "downloaded";
+ 	const isBusy = isGeneratingCaptions || isDownloading || captionModelLoading;
+-	const model = getCaptionModel(captionModelId);
++	const availableModels = getAvailableCaptionModels();
++	const resolvedCaptionModelId = resolveCaptionModelId(captionModelId);
++	const model = getAvailableCaptionModel(resolvedCaptionModelId);
+ 
+ 	return (
+ 		<section className="flex flex-col gap-5">
+@@ -111,7 +114,7 @@ export function CaptionGenerationSettings({
+ 				</div>
+ 				<Select
+ 					aria-label={tSettings("captions.speechModel", "Speech model")}
+-					value={captionModelId}
++					value={resolvedCaptionModelId}
+ 					disabled={isBusy || !onCaptionModelChange}
+ 					onValueChange={(id) => {
+ 						if (isCaptionModelId(id)) onCaptionModelChange?.(id);
+@@ -121,7 +124,7 @@ export function CaptionGenerationSettings({
+ 						<SelectValue />
+ 					</SelectTrigger>
+ 					<SelectContent>
+-						{CAPTION_MODELS.map((option) => (
++						{availableModels.map((option) => (
+ 							<SelectItem
+ 								key={option.id}
+ 								value={option.id}
 diff --git a/src/components/video-editor/settings/CursorIdleSettings.test.tsx b/src/components/video-editor/settings/CursorIdleSettings.test.tsx
 index 6f01183..fdea2c9 100644
 --- a/src/components/video-editor/settings/CursorIdleSettings.test.tsx
@@ -48544,6 +48796,159 @@ index 0000000..c3095dc
 +	expect(payload.body).toContain("--- Diagnostics ---");
 +	expect(payload.body).toContain("RAWLOGS");
 +});
+diff --git a/src/shared/captionModels.test.ts b/src/shared/captionModels.test.ts
+new file mode 100644
+index 0000000..f278f8f
+--- /dev/null
++++ b/src/shared/captionModels.test.ts
+@@ -0,0 +1,78 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import {
++	ANDROID_CAPTION_MODELS,
++	CAPTION_MODELS,
++	getAvailableCaptionModel,
++	getAvailableCaptionModels,
++	isAndroidCaptionHost,
++	resolveCaptionModelId,
++} from "./captionModels";
++
++afterEach(() => vi.unstubAllGlobals());
++
++describe("desktop caption catalog", () => {
++	it("keeps the historical Parakeet-first catalog unchanged", () => {
++		expect(CAPTION_MODELS.map((model) => model.id)).toEqual([
++			"parakeet-v3",
++			"whisper-base",
++			"whisper-small",
++		]);
++		expect(CAPTION_MODELS.map((model) => model.downloadBytes)).toEqual([
++			670478772, 147951465, 487601967,
++		]);
++	});
++});
++
++describe("Android caption catalog", () => {
++	it("offers only the quantized Whisper builds the host downloads", () => {
++		expect(ANDROID_CAPTION_MODELS.map((model) => model.id)).toEqual([
++			"whisper-base",
++			"whisper-small",
++		]);
++		expect(ANDROID_CAPTION_MODELS.map((model) => model.downloadBytes)).toEqual([
++			59_707_625, 190_085_487,
++		]);
++		expect(ANDROID_CAPTION_MODELS.every((model) => model.engine === "whisper")).toBe(true);
++	});
++
++	it("detects the Android host from the injected bridge object", () => {
++		vi.stubGlobal("window", {});
++		expect(isAndroidCaptionHost()).toBe(false);
++		vi.stubGlobal("window", { __recordlyHost: {} });
++		expect(isAndroidCaptionHost()).toBe(true);
++	});
++
++	it("selects the catalog for the current host", () => {
++		expect(getAvailableCaptionModels(false).map((model) => model.id)).toContain("parakeet-v3");
++		expect(getAvailableCaptionModels(true).map((model) => model.id)).not.toContain(
++			"parakeet-v3",
++		);
++	});
++});
++
++describe("resolveCaptionModelId", () => {
++	it("migrates saved desktop selections to Whisper Base on Android", () => {
++		expect(resolveCaptionModelId("parakeet-v3", true)).toBe("whisper-base");
++		expect(resolveCaptionModelId("whisper-base", true)).toBe("whisper-base");
++		expect(resolveCaptionModelId("whisper-small", true)).toBe("whisper-small");
++		expect(resolveCaptionModelId("something-else", true)).toBe("whisper-base");
++		expect(resolveCaptionModelId(null, true)).toBe("whisper-base");
++		expect(resolveCaptionModelId(undefined, true)).toBe("whisper-base");
++	});
++
++	it("keeps the desktop default and saved selections off Android", () => {
++		expect(resolveCaptionModelId("parakeet-v3", false)).toBe("parakeet-v3");
++		expect(resolveCaptionModelId("whisper-small", false)).toBe("whisper-small");
++		expect(resolveCaptionModelId("something-else", false)).toBe("parakeet-v3");
++		expect(resolveCaptionModelId(null, false)).toBe("parakeet-v3");
++	});
++
++	it("resolves an available model object with host-correct sizes", () => {
++		const androidBase = getAvailableCaptionModel("parakeet-v3", true);
++		expect(androidBase.id).toBe("whisper-base");
++		expect(androidBase.downloadBytes).toBe(59_707_625);
++		const desktopParakeet = getAvailableCaptionModel("parakeet-v3", false);
++		expect(desktopParakeet.engine).toBe("parakeet");
++		expect(desktopParakeet.downloadBytes).toBe(670478772);
++	});
++});
+diff --git a/src/shared/captionModels.ts b/src/shared/captionModels.ts
+index c3177a7..ade7b96 100644
+--- a/src/shared/captionModels.ts
++++ b/src/shared/captionModels.ts
+@@ -41,3 +41,64 @@ export function isCaptionModelId(value: unknown): value is CaptionModelId {
+ export function getCaptionModel(id: CaptionModelId) {
+ 	return CAPTION_MODELS.find((model) => model.id === id)!;
+ }
++
++/**
++ * Android runs the quantized whisper.cpp builds downloaded by the Kotlin
++ * host, not the desktop Parakeet/Whisper artifacts above. Sizes here are the
++ * exact q5_1 artifact sizes the host verifies before use.
++ */
++export const ANDROID_CAPTION_MODELS = [
++	{
++		id: "whisper-base",
++		label: "Whisper Base",
++		engine: "whisper",
++		downloadBytes: 59_707_625,
++		languageDescription: "Multilingual · 99 languages",
++		wordTimestamps: true,
++	},
++	{
++		id: "whisper-small",
++		label: "Whisper Small",
++		engine: "whisper",
++		downloadBytes: 190_085_487,
++		languageDescription: "Multilingual · 99 languages",
++		wordTimestamps: true,
++	},
++] as const;
++
++export type CaptionModelOption =
++	| (typeof CAPTION_MODELS)[number]
++	| (typeof ANDROID_CAPTION_MODELS)[number];
++
++/** True inside the Android WebView (`android.js` installs `__recordlyHost`). */
++export function isAndroidCaptionHost(): boolean {
++	return typeof window !== "undefined" && "__recordlyHost" in window;
++}
++
++export function getAvailableCaptionModels(
++	isAndroid: boolean = isAndroidCaptionHost(),
++): readonly CaptionModelOption[] {
++	return isAndroid ? ANDROID_CAPTION_MODELS : CAPTION_MODELS;
++}
++
++/**
++ * Resolves a saved model preference for the current host. On Android a saved
++ * desktop selection (`parakeet-v3` or anything unknown) migrates to Whisper
++ * Base; on desktop the historical Parakeet default is unchanged.
++ */
++export function resolveCaptionModelId(
++	saved: unknown,
++	isAndroid: boolean = isAndroidCaptionHost(),
++): CaptionModelId {
++	if (isAndroid) return saved === "whisper-small" ? "whisper-small" : "whisper-base";
++	return isCaptionModelId(saved) ? saved : "parakeet-v3";
++}
++
++export function getAvailableCaptionModel(
++	id: CaptionModelId,
++	isAndroid: boolean = isAndroidCaptionHost(),
++): CaptionModelOption {
++	const resolved = resolveCaptionModelId(id, isAndroid);
++	const available = getAvailableCaptionModels(isAndroid);
++	return available.find((model) => model.id === resolved) ?? available[0];
++}
 diff --git a/vite.android.config.mjs b/vite.android.config.mjs
 new file mode 100644
 index 0000000..95c4c27

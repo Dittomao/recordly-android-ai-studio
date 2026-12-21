@@ -150,10 +150,12 @@ treating the API level as the gate.
   The Bencho Tips stack above the bottom bar (MIT, bencho.dev/licence)
   expands on hover or tap. Tapping outside folds the stack and still allows
   the tapped control to act. Dismissing an individual tip brings up the
-  next one. Project names and metadata use compact spacing, with a 44 px
-  options button beside them. The menu is 204 px wide on phones where it
-  fits, with 44 px rows. Home Filters use a date range selector and a
-  separate row for sort, selection and cleanup. On Android, ordinary
+  next one. Opening project search hides Tips and the Library/Studio bar to
+  leave room for the search field and results when the keyboard opens. Closing
+  search restores the bar and eligible tips. Project names and metadata use
+  compact spacing, with a 44 px options button beside them. The menu is 204 px
+  wide on phones where it fits, with 44 px rows. Home Filters use a date range
+  selector and a separate row for sort, selection and cleanup. On Android, ordinary
   thumbnail focus keeps a still image, and thumbnail frames use a simple
   inset edge without the SVG backdrop filter. This avoids starting a live
   preview or painting a filtered layer during touch interaction. Editor uses the upstream
@@ -347,8 +349,12 @@ treating the API level as the gate.
   Select a zoom or audio block to reach its delete button in the inspector
   header. In Manual mode, pause and drag the preview to set focus. The webcam
   and annotation controls have their own gestures. Existing captions remain
-  editable. Android omits automatic caption generation and desktop motion
-  presets. Automatically adding zooms to new takes remains a user setting.
+  editable. On arm64 Android devices, automatic captions use on-device Whisper
+  Base or Small. Android shows the model download size and progress, verifies
+  new downloads, and migrates saved Parakeet selections to Whisper Base.
+  Caption generation can include audio from an enabled webcam overlay.
+  Android hides desktop motion presets. Automatically adding zooms to new
+  takes remains a user setting.
   Dragging and resizing the webcam uses local transforms during each gesture.
   The editor saves the layout on release. MP4 defaults to HD on the emulator
   or FHD on a phone at 60 fps with Quality encoding. Choose HD or FHD,

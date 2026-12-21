@@ -1166,6 +1166,15 @@ class NativeBridge(
             captionExecutor,
         )
         "deleteWhisperSmallModel" -> autoCaptions.deleteModel("whisper-small")
+        // Legacy per-model method names from the desktop preload. Android has
+        // no Parakeet engine, so these resolve through the same canonical
+        // Whisper Base alias as a saved "parakeet-v3" caption-model selection.
+        "getParakeetModelStatus" -> autoCaptions.getModelStatus("parakeet-v3")
+        "downloadParakeetModel" -> java.util.concurrent.CompletableFuture.supplyAsync(
+            { autoCaptions.downloadModel("parakeet-v3") },
+            captionExecutor,
+        )
+        "deleteParakeetModel" -> autoCaptions.deleteModel("parakeet-v3")
         "generateAutoCaptions" -> {
             val payload = args.optJSONObject(0) ?: JSONObject()
             val rawVideoPath = payload.optString("videoPath", "")
@@ -1181,6 +1190,7 @@ class NativeBridge(
                 val visibleRanges = parseVisibleRangesJson(payload.optJSONArray("webcamVisibleRanges"))
                 val modelId = usableString(payload, "captionModelId") ?: "whisper-base"
                 val requestedModelPath = usableString(payload, "whisperModelPath")
+                    ?: usableString(payload, "parakeetModelPath")
                 val language = usableString(payload, "language") ?: "auto"
                 val webcamTimeOffsetMs = payload.optLong("webcamTimeOffsetMs", 0L)
                 val webcamMuted = payload.optBoolean("webcamMuted", false)

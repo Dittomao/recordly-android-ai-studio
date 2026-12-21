@@ -21,6 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +34,7 @@ internal data class CaptionModelSpec(
     val fileName: String,
     val downloadUrl: String,
     val expectedBytes: Long,
+    val sha256: String,
 )
 
 internal data class CaptionWord(
@@ -96,6 +98,7 @@ class AutoCaptions(
         val valid = isValidModelFile(file, spec)
         return JSONObject().apply {
             put("success", true)
+            put("modelId", spec.id)
             put("exists", valid)
             put("path", if (valid) file.absolutePath else JSONObject.NULL)
             put("status", if (valid) "downloaded" else "idle")
@@ -105,11 +108,15 @@ class AutoCaptions(
 
     fun downloadModel(modelId: String?): JSONObject {
         val spec = modelSpecFor(modelId)
+        // Echo the caller's model id in progress events: the renderer filters
+        // progress by the id it selected, and legacy selections (parakeet-v3)
+        // resolve to a Whisper spec here without changing what the UI asked for.
+        val progressId = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: spec.id
         val lock = downloadLocks.getOrPut(spec.id) { Any() }
         synchronized(lock) {
             val target = modelFileFor(spec)
             if (isValidModelFile(target, spec)) {
-                emitProgress(spec.id, "downloaded", 100, target.absolutePath, null)
+                emitProgress(progressId, "downloaded", 100, target.absolutePath, null)
                 return JSONObject().apply {
                     put("success", true)
                     put("path", target.absolutePath)
@@ -121,14 +128,14 @@ class AutoCaptions(
             val freeBytes = runCatching { StatFs(modelsDir.absolutePath).availableBytes }.getOrNull()
             if (freeBytes != null && freeBytes < requiredBytes) {
                 val msg = "Not enough storage space to download this caption model."
-                emitProgress(spec.id, "error", 0, null, msg)
+                emitProgress(progressId, "error", 0, null, msg)
                 return failure(msg)
             }
             val part = File(modelsDir, "${spec.fileName}.part")
             val cancelFlag = AtomicBoolean(false)
             downloadCancels[spec.id] = cancelFlag
 
-            emitProgress(spec.id, "downloading", 0, null, null)
+            emitProgress(progressId, "downloading", 0, null, null)
 
             var conn: HttpURLConnection? = null
             try {
@@ -139,6 +146,7 @@ class AutoCaptions(
                 }
 
                 val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: spec.expectedBytes
+                val digest = MessageDigest.getInstance("SHA-256")
                 val buffer = ByteArray(64 * 1024)
                 var downloaded = 0L
                 var lastPct = 0
@@ -153,6 +161,7 @@ class AutoCaptions(
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             downloaded += read
 
                             val pct = ((downloaded * 100L) / max(1L, contentLength)).toInt().coerceIn(0, 99)
@@ -160,7 +169,7 @@ class AutoCaptions(
                             if (pct >= lastPct + 2 || now - lastEmitAt >= 250L) {
                                 lastPct = pct
                                 lastEmitAt = now
-                                emitProgress(spec.id, "downloading", pct, null, null)
+                                emitProgress(progressId, "downloading", pct, null, null)
                             }
                         }
                         output.fd.sync()
@@ -172,6 +181,9 @@ class AutoCaptions(
                         "Incomplete model download ($downloaded of ${spec.expectedBytes} bytes)"
                     )
                 }
+                if (sha256Hex(digest) != spec.sha256) {
+                    throw IllegalStateException("Downloaded caption model failed its integrity check")
+                }
 
                 if (target.exists() && !target.delete()) {
                     throw IllegalStateException("Could not replace existing caption model")
@@ -180,7 +192,7 @@ class AutoCaptions(
                     throw IllegalStateException("Could not finalize downloaded caption model")
                 }
 
-                emitProgress(spec.id, "downloaded", 100, target.absolutePath, null)
+                emitProgress(progressId, "downloaded", 100, target.absolutePath, null)
                 return JSONObject().apply {
                     put("success", true)
                     put("path", target.absolutePath)
@@ -189,7 +201,7 @@ class AutoCaptions(
                 part.delete()
                 val msg = error.message ?: "Model download failed"
                 Log.w(TAG, "caption model download failed for ${spec.id}: $msg", error)
-                emitProgress(spec.id, "error", 0, null, msg)
+                emitProgress(progressId, "error", 0, null, msg)
                 return JSONObject().apply {
                     put("success", false)
                     put("error", msg)
@@ -203,6 +215,7 @@ class AutoCaptions(
 
     fun deleteModel(modelId: String?): JSONObject {
         val spec = modelSpecFor(modelId)
+        val progressId = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: spec.id
         downloadCancels[spec.id]?.set(true)
         val lock = downloadLocks.getOrPut(spec.id) { Any() }
         synchronized(lock) {
@@ -217,7 +230,7 @@ class AutoCaptions(
             val targetDeleted = !target.exists() || target.delete()
             val ok = partDeleted && targetDeleted
             if (ok) {
-                emitProgress(spec.id, "idle", 0, null, null)
+                emitProgress(progressId, "idle", 0, null, null)
             }
             return JSONObject().apply {
                 put("success", ok)
@@ -498,28 +511,47 @@ class AutoCaptions(
         internal const val TARGET_SAMPLE_RATE = 16_000
         internal const val MAX_CUE_CHARS = 42
 
+        // Pinned Hugging Face revision so the expected sizes/digests below can
+        // never drift under a moving `main` artifact.
+        internal const val MODEL_REVISION = "5359861c739e955e79d9a303bcbc70fb988958b1"
+
         internal val WHISPER_BASE = CaptionModelSpec(
             id = "whisper-base",
             fileName = "ggml-base-q5_1.bin",
-            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/$MODEL_REVISION/ggml-base-q5_1.bin",
             expectedBytes = 59_707_625L,
+            sha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
         )
 
         internal val WHISPER_SMALL = CaptionModelSpec(
             id = "whisper-small",
             fileName = "ggml-small-q5_1.bin",
-            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/$MODEL_REVISION/ggml-small-q5_1.bin",
             expectedBytes = 190_085_487L,
+            sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         )
 
         internal val MODEL_CATALOG = listOf(WHISPER_BASE, WHISPER_SMALL)
     }
 }
 
-internal fun modelSpecFor(modelId: String?): CaptionModelSpec = when (modelId?.trim()) {
+/**
+ * Canonical Android caption model ids are the two Whisper builds. Legacy
+ * renderer selections such as `parakeet-v3` (the desktop default) resolve to
+ * Whisper Base here; progress events still echo the requested id (see
+ * [AutoCaptions.downloadModel]) so existing UI filters keep working.
+ */
+internal fun canonicalCaptionModelId(modelId: String?): String =
+    if (modelId?.trim()?.lowercase(Locale.ROOT) == "whisper-small") "whisper-small" else "whisper-base"
+
+internal fun modelSpecFor(modelId: String?): CaptionModelSpec = when (canonicalCaptionModelId(modelId)) {
     "whisper-small" -> AutoCaptions.WHISPER_SMALL
     else -> AutoCaptions.WHISPER_BASE
 }
+
+/** Lowercase hex SHA-256 of everything fed into [digest] so far. */
+internal fun sha256Hex(digest: MessageDigest): String =
+    digest.digest().joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
 /**
  * Converts interleaved 16-bit PCM frames to mono and resamples to [outputRate] Hz
