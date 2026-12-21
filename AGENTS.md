@@ -394,7 +394,7 @@ stop handoff still need dedicated device checks.
 
 ## Reliability and security pass (2026-12-21)
 
-Uncommitted working-tree fixes after a full code audit. Gates green:
+Committed in `472fc58` after a full code audit. Gates green:
 `node --test bridge/bridge.test.mjs bridge/android.test.mjs` (32), strict
 parity (127/208 methods implemented, 81 fallback, 0 events missing),
 `:app:testDebugUnitTest` (235 tests), `:app:assembleDebug`,
