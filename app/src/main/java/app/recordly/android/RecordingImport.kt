@@ -190,9 +190,13 @@ internal object RecordingImport {
     private val VIDEO_FORMAT_KEYS = listOf(
         MediaFormat.KEY_WIDTH, MediaFormat.KEY_HEIGHT,
         MediaFormat.KEY_COLOR_STANDARD, MediaFormat.KEY_COLOR_RANGE, MediaFormat.KEY_COLOR_TRANSFER,
-        MediaFormat.KEY_PIXEL_ASPECT_RATIO_WIDTH, MediaFormat.KEY_PIXEL_ASPECT_RATIO_HEIGHT,
+        KEY_SAR_WIDTH, KEY_SAR_HEIGHT,
     )
+    private const val KEY_SAR_WIDTH = "sar-width"
+    private const val KEY_SAR_HEIGHT = "sar-height"
     private val VIDEO_CONFIG_KEYS = listOf("csd-0", "csd-1", "csd-2")
+
+    internal fun normalizeRotation(rawDegrees: Int): Int = ((rawDegrees % 360) + 360) % 360
 
     private fun sameBytes(a: MediaFormat, b: MediaFormat, key: String): Boolean {
         val left = a.getByteBuffer(key)?.let(::bytesOf) ?: return b.getByteBuffer(key) == null
@@ -359,8 +363,8 @@ internal object RecordingImport {
             get() {
                 val width = formatInt(videoFormat, MediaFormat.KEY_WIDTH)
                 val height = formatInt(videoFormat, MediaFormat.KEY_HEIGHT)
-                val sarX = formatInt(videoFormat, MediaFormat.KEY_PIXEL_ASPECT_RATIO_WIDTH).coerceAtLeast(1)
-                val sarY = formatInt(videoFormat, MediaFormat.KEY_PIXEL_ASPECT_RATIO_HEIGHT).coerceAtLeast(1)
+                val sarX = formatInt(videoFormat, KEY_SAR_WIDTH).coerceAtLeast(1)
+                val sarY = formatInt(videoFormat, KEY_SAR_HEIGHT).coerceAtLeast(1)
                 val displayWidth = (width * sarX.toDouble() / sarY).roundToInt().coerceAtLeast(1)
                 return if (rotationDegrees == 90 || rotationDegrees == 270) FrameSize(height, displayWidth)
                 else FrameSize(displayWidth, height)
@@ -406,7 +410,7 @@ internal object RecordingImport {
                         audioTrack = audioTrack.takeIf { it >= 0 },
                         audioFormat = audioFormat,
                         durationMs = durationMs(file),
-                        rotationDegrees = formatInt(videoFormat, MediaFormat.KEY_ROTATION),
+                        rotationDegrees = normalizeRotation(formatInt(videoFormat, MediaFormat.KEY_ROTATION)),
                     )
                 } catch (error: Throwable) {
                     runCatching { extractor.release() }

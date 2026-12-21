@@ -194,4 +194,70 @@ class AutoCaptionsTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun buildCuesFromSegments_splitsLongCjkAndNoSpaceRunsWithoutInsertingSpaces() {
+        val longCjk = "こんにちは世界これはとても長い日本語の字幕テストです画面からはみ出さないように分割します"
+        val cues = buildCuesFromSegments(
+            listOf(Triple(0L, 4_000L, longCjk)),
+            maxCueChars = 16,
+        )
+        assertTrue("Expected CJK sentence to split into multiple cues", cues.size >= 3)
+        cues.forEach { cue ->
+            assertTrue("CJK cue should stay within limit: ${cue.text}", cue.text.codePointCount(0, cue.text.length) <= 16)
+            assertTrue("CJK cue should not contain artificial spaces: ${cue.text}", !cue.text.contains(' '))
+            assertTrue("CJK tokens should have leadingSpace=false", cue.words.all { !it.leadingSpace })
+        }
+        assertEquals(longCjk, cues.joinToString("") { it.text })
+
+        // Mixed English + CJK keeps spaces between Latin words.
+        val mixed = buildCuesFromSegments(listOf(Triple(0L, 2_000L, "Hello world test")))
+        assertEquals(1, mixed.size)
+        assertEquals("Hello world test", mixed[0].text)
+        assertEquals(listOf(false, true, true), mixed[0].words.map { it.leadingSpace })
+    }
+
+    @Test
+    fun decodePcmToShortArray_decodes8Bit16Bit24Bit32BitAndFloatSafely() {
+        // 8-bit unsigned PCM: 128 = 0, 255 = +32512, 0 = -32768
+        val pcm8 = ByteBuffer.wrap(byteArrayOf(128.toByte(), 255.toByte(), 0.toByte()))
+        val out8 = AudioToWavDecoder.decodePcmToShortArray(pcm8, 3, android.media.AudioFormat.ENCODING_PCM_8BIT)
+        assertEquals(0.toShort(), out8[0])
+        assertEquals(32512.toShort(), out8[1])
+        assertEquals((-32768).toShort(), out8[2])
+
+        // 16-bit signed LE PCM
+        val pcm16 = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putShort(1234).putShort(-5678).apply { flip() }
+        val out16 = AudioToWavDecoder.decodePcmToShortArray(pcm16, 4, android.media.AudioFormat.ENCODING_PCM_16BIT)
+        assertEquals(1234.toShort(), out16[0])
+        assertEquals((-5678).toShort(), out16[1])
+
+        // 24-bit signed LE packed PCM: +0x400000 -> +0x4000 (16384), -0x200000 -> -0x2000 (-8192)
+        val pcm24 = ByteBuffer.wrap(byteArrayOf(0x00, 0x00, 0x40, 0x00, 0x00, 0xE0.toByte()))
+        val out24 = AudioToWavDecoder.decodePcmToShortArray(pcm24, 6, android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED)
+        assertEquals(0x4000.toShort(), out24[0])
+        assertEquals((-0x2000).toShort(), out24[1])
+
+        // 32-bit signed LE PCM
+        val pcm32 = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x12340000)
+            .putInt(-0x10000000)
+            .apply { flip() }
+        val out32 = AudioToWavDecoder.decodePcmToShortArray(pcm32, 8, android.media.AudioFormat.ENCODING_PCM_32BIT)
+        assertEquals(0x1234.toShort(), out32[0])
+        assertEquals((-0x1000).toShort(), out32[1])
+
+        // Float PCM including NaN and Infinity
+        val pcmF = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putFloat(0.5f)
+            .putFloat(Float.NaN)
+            .putFloat(Float.POSITIVE_INFINITY)
+            .putFloat(-2.0f)
+            .apply { flip() }
+        val outF = AudioToWavDecoder.decodePcmToShortArray(pcmF, 16, android.media.AudioFormat.ENCODING_PCM_FLOAT)
+        assertEquals(16384.toShort(), outF[0])
+        assertEquals(0.toShort(), outF[1])
+        assertEquals(0.toShort(), outF[2])
+        assertEquals((-32767).toShort(), outF[3])
+    }
 }

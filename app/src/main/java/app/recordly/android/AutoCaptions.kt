@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.StatFs
 import android.util.Log
 import dev.ffmpegkit.whisper.Whisper
 import dev.ffmpegkit.whisper.WhisperConfig
@@ -38,6 +39,7 @@ internal data class CaptionWord(
     val text: String,
     val startMs: Long,
     val endMs: Long,
+    val leadingSpace: Boolean = true,
 )
 
 internal data class CaptionCue(
@@ -70,6 +72,24 @@ class AutoCaptions(
     private val downloadLocks = ConcurrentHashMap<String, Any>()
     private val downloadCancels = ConcurrentHashMap<String, AtomicBoolean>()
 
+    init {
+        sweepStaleFiles()
+    }
+
+    private fun sweepStaleFiles() {
+        val now = System.currentTimeMillis()
+        scratchDir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.endsWith(".pcm") || file.name.endsWith(".wav"))) {
+                runCatching { file.delete() }
+            }
+        }
+        modelsDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".part") && now - file.lastModified() > STALE_PART_MS) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
     fun getModelStatus(modelId: String?): JSONObject {
         val spec = modelSpecFor(modelId)
         val file = modelFileFor(spec)
@@ -97,6 +117,13 @@ class AutoCaptions(
             }
 
             modelsDir.mkdirs()
+            val requiredBytes = spec.expectedBytes + MODEL_DOWNLOAD_HEADROOM_BYTES
+            val freeBytes = runCatching { StatFs(modelsDir.absolutePath).availableBytes }.getOrNull()
+            if (freeBytes != null && freeBytes < requiredBytes) {
+                val msg = "Not enough storage space to download this caption model."
+                emitProgress(spec.id, "error", 0, null, msg)
+                return failure(msg)
+            }
             val part = File(modelsDir, "${spec.fileName}.part")
             val cancelFlag = AtomicBoolean(false)
             downloadCancels[spec.id] = cancelFlag
@@ -290,12 +317,13 @@ class AutoCaptions(
             val cuesJson = JSONArray().apply {
                 for (cue in cues) {
                     val wordsJson = JSONArray().apply {
-                        for (word in cue.words) {
+                        cue.words.forEachIndexed { wordIndex, word ->
                             put(
                                 JSONObject().apply {
                                     put("text", word.text)
                                     put("startMs", word.startMs)
                                     put("endMs", word.endMs)
+                                    put("leadingSpace", wordIndex > 0 && word.leadingSpace)
                                 }
                             )
                         }
@@ -439,6 +467,7 @@ class AutoCaptions(
                 readTimeout = 60_000
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/octet-stream")
+                setRequestProperty("Accept-Encoding", "identity")
                 connect()
             }
             val code = conn.responseCode
@@ -464,6 +493,8 @@ class AutoCaptions(
     companion object {
         private const val TAG = "AutoCaptions"
         private const val MAX_REDIRECTS = 6
+        private const val MODEL_DOWNLOAD_HEADROOM_BYTES = 32L * 1024L * 1024L
+        private const val STALE_PART_MS = 60L * 60L * 1000L
         internal const val TARGET_SAMPLE_RATE = 16_000
         internal const val MAX_CUE_CHARS = 42
 
@@ -587,6 +618,79 @@ private val WHITESPACE_REGEX = Regex("""\s+""")
  * segments on word boundaries so captions fit comfortably on phone screens, and
  * synthesizes monotonic weighted word-level highlight timestamps.
  */
+private data class CaptionToken(
+    val text: String,
+    val leadingSpace: Boolean,
+)
+
+private fun isNoSpaceScriptCodePoint(cp: Int): Boolean {
+    val block = Character.UnicodeBlock.of(cp) ?: return false
+    return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
+        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B ||
+        block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS ||
+        block == Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION ||
+        block == Character.UnicodeBlock.HIRAGANA ||
+        block == Character.UnicodeBlock.KATAKANA ||
+        block == Character.UnicodeBlock.BOPOMOFO ||
+        block == Character.UnicodeBlock.THAI ||
+        block == Character.UnicodeBlock.LAO ||
+        block == Character.UnicodeBlock.KHMER ||
+        block == Character.UnicodeBlock.MYANMAR ||
+        block == Character.UnicodeBlock.HALFWIDTH_AND_FULLWIDTH_FORMS
+}
+
+private fun tokenizeForCaptions(cleaned: String, maxCueChars: Int): List<CaptionToken> {
+    val rawTokens = cleaned.split(" ").filter { it.isNotBlank() }
+    val out = ArrayList<CaptionToken>(rawTokens.size)
+    val unitLimit = maxCueChars.coerceAtLeast(16)
+    for (raw in rawTokens) {
+        val codePointCount = raw.codePointCount(0, raw.length)
+        var hasNoSpaceScript = false
+        var scan = 0
+        while (scan < raw.length) {
+            val cp = raw.codePointAt(scan)
+            if (isNoSpaceScriptCodePoint(cp)) {
+                hasNoSpaceScript = true
+                break
+            }
+            scan += Character.charCount(cp)
+        }
+        val shouldSplit = codePointCount > unitLimit || (hasNoSpaceScript && codePointCount > 6)
+        if (!shouldSplit) {
+            out += CaptionToken(raw, leadingSpace = out.isNotEmpty())
+            continue
+        }
+        // Group no-space script runs into compact code-point units (1 char for CJK/no-space
+        // words longer than 6 chars, or maxCueChars chunks for ultra-long Latin tokens).
+        val groupSize = if (hasNoSpaceScript) 2 else unitLimit
+        var idx = 0
+        var firstPiece = true
+        while (idx < raw.length) {
+            var end = idx
+            var count = 0
+            while (end < raw.length && count < groupSize) {
+                end += Character.charCount(raw.codePointAt(end))
+                count++
+            }
+            val piece = raw.substring(idx, end)
+            out += CaptionToken(piece, leadingSpace = firstPiece && out.isNotEmpty())
+            firstPiece = false
+            idx = end
+        }
+    }
+    return out
+}
+
+private fun joinCaptionTokens(tokens: List<CaptionToken>): String {
+    val sb = StringBuilder()
+    tokens.forEachIndexed { idx, token ->
+        if (idx > 0 && token.leadingSpace) sb.append(' ')
+        sb.append(token.text)
+    }
+    return sb.toString()
+}
+
 internal fun buildCuesFromSegments(
     segments: List<Triple<Long, Long, String>>,
     maxCueChars: Int = AutoCaptions.MAX_CUE_CHARS,
@@ -601,14 +705,14 @@ internal fun buildCuesFromSegments(
             .trim()
         if (cleaned.isEmpty()) continue
 
-        val tokens = cleaned.split(" ").filter { it.isNotBlank() }
+        val tokens = tokenizeForCaptions(cleaned, maxCueChars)
         if (tokens.isEmpty()) continue
 
         val startMs = max(rawStart, previousEndMs)
         val endMs = max(rawEnd, startMs + max(tokens.size * 60L, 250L))
         val chunks = splitTokensIntoCueChunks(tokens, maxCueChars)
         val chunkWeights = chunks.map { words ->
-            words.sumOf { wordWeight(it) }.coerceAtLeast(1.0)
+            words.sumOf { wordWeight(it.text) }.coerceAtLeast(1.0)
         }
         val totalWeight = chunkWeights.sum().coerceAtLeast(1.0)
 
@@ -626,7 +730,7 @@ internal fun buildCuesFromSegments(
                 id = "cap-${cues.size + 1}",
                 startMs = cursorMs,
                 endMs = safeEndMs,
-                text = chunkWords.joinToString(" "),
+                text = joinCaptionTokens(chunkWords),
                 words = words,
             )
             cursorMs = safeEndMs
@@ -637,17 +741,19 @@ internal fun buildCuesFromSegments(
     return cues
 }
 
-private fun splitTokensIntoCueChunks(tokens: List<String>, maxChars: Int): List<List<String>> {
+private fun splitTokensIntoCueChunks(tokens: List<CaptionToken>, maxChars: Int): List<List<CaptionToken>> {
     val limit = maxChars.coerceAtLeast(16)
-    val chunks = mutableListOf<List<String>>()
-    var current = mutableListOf<String>()
+    val chunks = mutableListOf<List<CaptionToken>>()
+    var current = mutableListOf<CaptionToken>()
     var currentLen = 0
     for (token in tokens) {
-        val nextLen = if (current.isEmpty()) token.length else currentLen + 1 + token.length
+        val cpLen = token.text.codePointCount(0, token.text.length)
+        val gap = if (current.isNotEmpty() && token.leadingSpace) 1 else 0
+        val nextLen = currentLen + gap + cpLen
         if (current.isNotEmpty() && nextLen > limit) {
             chunks += current
             current = mutableListOf(token)
-            currentLen = token.length
+            currentLen = cpLen
         } else {
             current += token
             currentLen = nextLen
@@ -658,7 +764,7 @@ private fun splitTokensIntoCueChunks(tokens: List<String>, maxChars: Int): List<
 }
 
 private fun wordWeight(word: String): Double {
-    val base = word.length.coerceAtLeast(1).toDouble()
+    val base = word.codePointCount(0, word.length).coerceAtLeast(1).toDouble()
     val last = word.lastOrNull() ?: return base
     val pauseBonus = when (last) {
         '.', '!', '?', '。', '！', '？' -> 2.0
@@ -669,18 +775,18 @@ private fun wordWeight(word: String): Double {
 }
 
 private fun allocateWordTimestamps(
-    words: List<String>,
+    words: List<CaptionToken>,
     startMs: Long,
     endMs: Long,
 ): List<CaptionWord> {
     if (words.isEmpty()) return emptyList()
     val totalSpan = max(words.size.toLong(), endMs - startMs)
-    val weights = words.map { wordWeight(it) }
+    val weights = words.map { wordWeight(it.text) }
     val totalWeight = weights.sum().coerceAtLeast(1.0)
 
     val out = ArrayList<CaptionWord>(words.size)
     var cursor = startMs
-    words.forEachIndexed { idx, word ->
+    words.forEachIndexed { idx, token ->
         val wordEnd = if (idx == words.lastIndex) {
             startMs + totalSpan
         } else {
@@ -690,7 +796,12 @@ private fun allocateWordTimestamps(
             (cursor + proportional).coerceAtMost(maxAllowed)
         }
         val safeEnd = max(wordEnd, cursor + 1L)
-        out += CaptionWord(text = word, startMs = cursor, endMs = safeEnd)
+        out += CaptionWord(
+            text = token.text,
+            startMs = cursor,
+            endMs = safeEnd,
+            leadingSpace = idx > 0 && token.leadingSpace,
+        )
         cursor = safeEnd
     }
     return out
@@ -1044,20 +1155,54 @@ internal object AudioToWavDecoder {
         pcmEncoding: Int,
     ): ShortArray {
         val le = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
-        return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-            val count = sizeBytes / 4
-            val floatBuf = le.asFloatBuffer()
-            ShortArray(count) { i ->
-                val sample = floatBuf.get(i).coerceIn(-1f, 1f)
-                (sample * Short.MAX_VALUE).roundToInt()
-                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    .toShort()
+        val safeSize = sizeBytes.coerceIn(0, le.remaining())
+        return decodePcmToShortArray(le, safeSize, pcmEncoding)
+    }
+
+    internal fun decodePcmToShortArray(
+        buffer: ByteBuffer,
+        sizeBytes: Int,
+        pcmEncoding: Int,
+    ): ShortArray {
+        val le = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
+        val safeSize = sizeBytes.coerceIn(0, le.remaining())
+        return when (pcmEncoding) {
+            AudioFormat.ENCODING_PCM_FLOAT -> {
+                val count = safeSize / 4
+                val floatBuf = le.asFloatBuffer()
+                ShortArray(count) { i ->
+                    val raw = floatBuf.get(i)
+                    val sample = if (raw.isFinite()) raw.coerceIn(-1f, 1f) else 0f
+                    (sample * Short.MAX_VALUE).roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
             }
-        } else {
-            val count = sizeBytes / 2
-            val out = ShortArray(count)
-            le.asShortBuffer().get(out)
-            out
+            AudioFormat.ENCODING_PCM_8BIT -> {
+                ShortArray(safeSize) { i ->
+                    (((le.get(i).toInt() and 0xFF) - 128) shl 8).toShort()
+                }
+            }
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+                val count = safeSize / 3
+                ShortArray(count) { i ->
+                    val b1 = le.get(i * 3 + 1).toInt() and 0xFF
+                    val b2 = le.get(i * 3 + 2).toInt()
+                    ((b2 shl 8) or b1).toShort()
+                }
+            }
+            AudioFormat.ENCODING_PCM_32BIT -> {
+                val count = safeSize / 4
+                ShortArray(count) { i ->
+                    (le.getInt(i * 4) shr 16).toShort()
+                }
+            }
+            else -> {
+                val count = safeSize / 2
+                val out = ShortArray(count)
+                le.asShortBuffer().get(out)
+                out
+            }
         }
     }
 

@@ -14,6 +14,7 @@ import android.util.TypedValue
 import android.view.Choreographer
 import android.view.View
 import android.view.View.BaseSavedState
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -403,9 +404,9 @@ class HalogenTimerView @JvmOverloads constructor(
         val minutes = (totalSeconds / 60) % 60
         val hours = totalSeconds / 3600
         return if (hours > 0) {
-            "%d:%02d:%02d".format(hours, minutes, seconds)
+            "%d:%02d:%02d".format(Locale.US, hours, minutes, seconds)
         } else {
-            "%d:%02d".format(totalSeconds / 60, seconds)
+            "%d:%02d".format(Locale.US, totalSeconds / 60, seconds)
         }
     }
 

@@ -1605,20 +1605,39 @@ object CameraBubble {
         } ?: sizes.first()
     }
 
-    private fun frontCameraId(manager: CameraManager): String? =
-        manager.cameraIdList.firstOrNull { id ->
-            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                CameraCharacteristics.LENS_FACING_FRONT
-        } ?: manager.cameraIdList.firstOrNull()
+    private fun frontCameraId(manager: CameraManager): String? {
+        val ids = runCatching { manager.cameraIdList }.getOrNull() ?: return null
+        return ids.firstOrNull { id ->
+            runCatching {
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                    CameraCharacteristics.LENS_FACING_FRONT
+            }.getOrDefault(false)
+        } ?: ids.firstOrNull { id ->
+            runCatching { manager.getCameraCharacteristics(id) }.isSuccess
+        }
+    }
 
     private fun streamSizes(app: Context): Array<Size> {
         val manager = app.getSystemService(CameraManager::class.java) ?: return arrayOf(Size(640, 480))
         val id = cameraId ?: frontCameraId(manager) ?: return arrayOf(Size(640, 480))
         cameraId = id
-        val chars = manager.getCameraCharacteristics(id)
+        val chars = runCatching { manager.getCameraCharacteristics(id) }.getOrNull()
+            ?: return arrayOf(Size(640, 480))
         characteristics = chars
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         return map?.getOutputSizes(SurfaceTexture::class.java)?.takeIf { it.isNotEmpty() }
+            ?: arrayOf(Size(640, 480))
+    }
+
+    private fun recorderStreamSizes(app: Context): Array<Size>? {
+        val manager = app.getSystemService(CameraManager::class.java) ?: return null
+        val id = cameraId ?: frontCameraId(manager) ?: return null
+        cameraId = id
+        val chars = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: return null
+        characteristics = chars
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        return map?.getOutputSizes(MediaRecorder::class.java)?.takeIf { it.isNotEmpty() }
+            ?: map?.getOutputSizes(SurfaceTexture::class.java)?.takeIf { it.isNotEmpty() }
             ?: arrayOf(Size(640, 480))
     }
 
@@ -1840,7 +1859,9 @@ object CameraBubble {
 
     private fun startRecorder(app: Context, handle: TrackHandle) {
         try {
-            val size = chooseRecorderSize(streamSizes(app))
+            val recorderSizes = recorderStreamSizes(app)
+                ?: throw IllegalStateException("No camera available on this device")
+            val size = chooseRecorderSize(recorderSizes)
             // Raw recorder frames stay landscape and unmirrored; this MP4 hint
             // is what lets players/editor show the track in portrait. Keep it
             // on the handle so a pause/resume join can rewrite it.

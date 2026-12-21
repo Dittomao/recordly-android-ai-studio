@@ -127,6 +127,10 @@ class ProjectStore(
         } finally {
             runCatching { retriever.release() }
         } ?: return null
+        if (frame.width <= 0 || frame.height <= 0) {
+            frame.recycle()
+            return null
+        }
         val output = Bitmap.createBitmap(THUMB_WIDTH, THUMB_HEIGHT, Bitmap.Config.ARGB_8888)
         val bytes = try {
             val sourceWidth = minOf(frame.width, frame.height * THUMB_WIDTH / THUMB_HEIGHT)

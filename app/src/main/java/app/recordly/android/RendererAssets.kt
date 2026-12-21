@@ -38,6 +38,7 @@ object RendererAssets {
     private const val BRIDGE_DIR = "bridge-host"
     private const val STAGING_PREFIX = "renderer.tmp-"
     private const val BACKUP_PREFIX = "renderer.old-"
+    private val CLOSING_SCRIPT_TAG = Regex("</script", RegexOption.IGNORE_CASE)
 
     fun install(context: Context): File {
         val target = File(context.filesDir, "renderer")
@@ -201,7 +202,8 @@ object RendererAssets {
     }
 
     /** A `</script` inside inlined source would close the element early. */
-    private fun escape(source: String): String = source.replace("</script", "<\\/script")
+    private fun escape(source: String): String =
+        source.replace(CLOSING_SCRIPT_TAG, "<\\/script")
 
     private fun copyTree(assets: AssetManager, assetPath: String, dir: File) {
         val children = try {

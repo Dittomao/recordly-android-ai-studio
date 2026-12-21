@@ -26,6 +26,7 @@ object Countdown {
     // name `countdown-tick` is what upstream's preload translates to the API
     // name, and `NativeBridge.emit` drops channels nobody subscribed to.
     const val EVENT_TICK = "onCountdownTick"
+    internal const val MAX_COUNTDOWN_SECONDS = 600.0
 
     private val lock = Any()
     private val handler = Handler(Looper.getMainLooper())
@@ -57,7 +58,7 @@ object Countdown {
      */
     fun start(seconds: Double, sink: (String, Any?) -> Unit): CompletableFuture<JSONObject> {
         val future = CompletableFuture<JSONObject>()
-        if (!seconds.isFinite() || seconds < 0) {
+        if (!seconds.isFinite() || seconds < 0 || seconds > MAX_COUNTDOWN_SECONDS) {
             future.complete(failure("Invalid countdown delay"))
             return future
         }

@@ -161,11 +161,13 @@ class SettingsStore(context: Context) {
     fun cameraCenter(): Pair<Float, Float>? {
         val stored = get(PREF_RECORDING) as? JSONObject ?: return null
         if (!stored.has(KEY_CAMERA_CENTER_X) || !stored.has(KEY_CAMERA_CENTER_Y)) return null
-        return stored.optDouble(KEY_CAMERA_CENTER_X, -1.0).toFloat() to
-            stored.optDouble(KEY_CAMERA_CENTER_Y, -1.0).toFloat()
+        val x = stored.optDouble(KEY_CAMERA_CENTER_X, Double.NaN).toFloat()
+        val y = stored.optDouble(KEY_CAMERA_CENTER_Y, Double.NaN).toFloat()
+        return if (x.isFinite() && y.isFinite()) x to y else null
     }
 
     fun setCameraCenter(xFraction: Float, yFraction: Float) {
+        if (!xFraction.isFinite() || !yFraction.isFinite()) return
         mergeRecordingPreferences(
             mapOf(
                 KEY_CAMERA_CENTER_X to xFraction.toDouble(),
@@ -178,8 +180,9 @@ class SettingsStore(context: Context) {
     fun hudCenter(): Pair<Float, Float>? {
         val stored = get(PREF_RECORDING) as? JSONObject ?: return null
         if (!stored.has(KEY_HUD_CENTER_X) || !stored.has(KEY_HUD_CENTER_Y)) return null
-        return stored.optDouble(KEY_HUD_CENTER_X, -1.0).toFloat() to
-            stored.optDouble(KEY_HUD_CENTER_Y, -1.0).toFloat()
+        val x = stored.optDouble(KEY_HUD_CENTER_X, Double.NaN).toFloat()
+        val y = stored.optDouble(KEY_HUD_CENTER_Y, Double.NaN).toFloat()
+        return if (x.isFinite() && y.isFinite()) x to y else null
     }
 
     fun setHudCenter(xFraction: Float, yFraction: Float) {

@@ -9,10 +9,12 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -119,7 +121,16 @@ object ExportStreams {
         val dir = File(context.filesDir, TEMP_DIR).apply { mkdirs() }
         val streamId = UUID.randomUUID().toString()
         val temp = File(dir, "$streamId.$extension")
-        sessions[streamId] = Session(temp)
+        sessions[streamId] = try {
+            Session(temp)
+        } catch (error: IOException) {
+            Log.w(TAG, "cannot open export temp file", error)
+            temp.delete()
+            return failure(
+                if (ExportStoragePolicy.isOutOfSpaceError(error)) ExportStoragePolicy.NOT_ENOUGH_STORAGE_MESSAGE
+                else (error.message ?: "Could not open export stream"),
+            )
+        }
         lastProtectionRefreshMs = System.currentTimeMillis()
         updateExportProtection()
         return JSONObject().apply {
@@ -387,39 +398,46 @@ object ExportStreams {
         }
     }
 
-    private fun serializeSrt(cues: JSONArray): String {
+    internal fun serializeSrt(cues: JSONArray): String {
         val body = StringBuilder()
+        var emitted = 0
         for (index in 0 until cues.length()) {
             val cue = cues.optJSONObject(index) ?: continue
-            if (index > 0) body.append("\n\n")
-            body.append(index + 1).append('\n')
+            if (emitted > 0) body.append("\n\n")
+            emitted++
+            body.append(emitted).append('\n')
             body.append(timestamp(cue.optLong("startMs", 0L), ',')).append(" --> ")
             body.append(timestamp(cue.optLong("endMs", 0L), ',')).append('\n')
-            body.append(cue.optString("text", ""))
+            body.append(sanitizeCueText(cue.optString("text", "")))
         }
         return body.toString()
     }
 
-    private fun serializeVtt(cues: JSONArray): String {
+    internal fun serializeVtt(cues: JSONArray): String {
         val body = StringBuilder("WEBVTT\n\n")
+        var emitted = 0
         for (index in 0 until cues.length()) {
             val cue = cues.optJSONObject(index) ?: continue
-            if (index > 0) body.append("\n\n")
+            if (emitted > 0) body.append("\n\n")
+            emitted++
             body.append(timestamp(cue.optLong("startMs", 0L), '.')).append(" --> ")
             body.append(timestamp(cue.optLong("endMs", 0L), '.')).append('\n')
-            body.append(cue.optString("text", ""))
+            body.append(sanitizeCueText(cue.optString("text", "")))
         }
         return body.toString()
     }
 
+    private fun sanitizeCueText(text: String): String =
+        text.replace("-->", "->")
+
     /** `HH:MM:SS,mmm` for SRT and `HH:MM:SS.mmm` for VTT. */
-    private fun timestamp(valueMs: Long, separator: Char): String {
+    internal fun timestamp(valueMs: Long, separator: Char): String {
         val ms = valueMs.coerceAtLeast(0L)
         val hours = ms / 3_600_000
         val minutes = (ms % 3_600_000) / 60_000
         val seconds = (ms % 60_000) / 1000
         val millis = ms % 1000
-        return "%02d:%02d:%02d%c%03d".format(hours, minutes, seconds, separator, millis)
+        return "%02d:%02d:%02d%c%03d".format(Locale.US, hours, minutes, seconds, separator, millis)
     }
 
     // ------------------------------------------------------------------ //
@@ -513,24 +531,57 @@ object ExportStreams {
         return if (candidate.path.startsWith(prefix)) candidate else null
     }
 
-    private fun sanitizeName(context: Context, fileName: String): String {
-        val cleaned = fileName.replace(ILLEGAL_NAME_CHARS, "").trim()
-        return cleaned.ifEmpty { "${context.getString(R.string.app_name)} export.mp4" }
+    private fun sanitizeName(context: Context, fileName: String): String =
+        sanitizeExportFileName(fileName, "${context.getString(R.string.app_name)} export.mp4")
+
+    internal fun sanitizeExportFileName(fileName: String, fallback: String): String {
+        val cleaned = fileName
+            .replace(ILLEGAL_NAME_CHARS, "")
+            .trim { it <= ' ' || it == '.' }
+        if (cleaned.isEmpty()) return fallback
+        val dot = cleaned.lastIndexOf('.')
+        val rawStem = if (dot > 0) cleaned.substring(0, dot).trimEnd(' ', '.') else cleaned
+        val rawExt = if (dot > 0) cleaned.substring(dot + 1).trim() else ""
+        val stem = truncateUtf8(rawStem.ifEmpty { "export" }, MAX_EXPORT_STEM_BYTES)
+        val ext = truncateUtf8(rawExt, 16)
+        return if (ext.isEmpty()) stem else "$stem.$ext"
+    }
+
+    private fun truncateUtf8(value: String, maxBytes: Int): String {
+        if (value.toByteArray(Charsets.UTF_8).size <= maxBytes) return value
+        val out = StringBuilder(value.length)
+        var used = 0
+        var i = 0
+        while (i < value.length) {
+            val cp = value.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val chunk = value.substring(i, i + charCount)
+            val bytes = chunk.toByteArray(Charsets.UTF_8).size
+            if (used + bytes > maxBytes) break
+            out.append(chunk)
+            used += bytes
+            i += charCount
+        }
+        return out.toString()
     }
 
     private fun uniqueFile(dir: File, fileName: String): File {
         var candidate = File(dir, fileName)
         if (!candidate.exists()) return candidate
-        val stem = fileName.substringBeforeLast('.')
-        val extension = fileName.substringAfterLast('.', "")
+        val dot = fileName.lastIndexOf('.')
+        val stem = if (dot > 0) fileName.substring(0, dot) else fileName
+        val extension = if (dot > 0) fileName.substring(dot + 1) else ""
         var index = 2
         while (candidate.exists()) {
             val suffix = if (extension.isEmpty()) "" else ".$extension"
-            candidate = File(dir, "$stem-$index$suffix")
+            val cappedStem = truncateUtf8(stem, (MAX_EXPORT_STEM_BYTES - suffix.length - 12).coerceAtLeast(16))
+            candidate = File(dir, "$cappedStem-$index$suffix")
             index++
         }
         return candidate
     }
+
+    private const val MAX_EXPORT_STEM_BYTES = 200
 
     /**
      * Failures carry both keys: `error` is the machine-readable one, and

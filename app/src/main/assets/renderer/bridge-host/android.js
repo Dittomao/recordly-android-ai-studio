@@ -555,8 +555,19 @@
 			// Serialize the session's lifecycle transitions on the JS bridge thread.
 			// The general worker pool can finish a quick stop before its start.
 			if (method === "setExportInProgress" && typeof host.setExportActive === "function") {
-				host.setExportActive(JSON.parse(argsJson)[0] === true);
-				window.__recordlyNativeResolve(String(id), '{"success":true}');
+				var active = false;
+				try {
+					var parsed = JSON.parse(argsJson);
+					active = Array.isArray(parsed) && parsed[0] === true;
+				} catch (_) {
+					active = false;
+				}
+				try {
+					host.setExportActive(active);
+				} catch (_) {}
+				if (typeof window.__recordlyNativeResolve === "function") {
+					window.__recordlyNativeResolve(String(id), '{"success":true}');
+				}
 				return;
 			}
 			host.invoke(String(id), String(method), String(argsJson));

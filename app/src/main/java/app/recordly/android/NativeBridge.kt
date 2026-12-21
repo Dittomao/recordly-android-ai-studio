@@ -1176,12 +1176,12 @@ class NativeBridge(
                     put("error", "Recording file could not be opened.")
                 }
             } else {
-                val rawWebcamPath = payload.optString("webcamPath", "").takeIf { it.isNotBlank() }
+                val rawWebcamPath = usableString(payload, "webcamPath")
                 val webcamFile = rawWebcamPath?.let { resolveMediaArg(it) }
                 val visibleRanges = parseVisibleRangesJson(payload.optJSONArray("webcamVisibleRanges"))
-                val modelId = payload.optString("captionModelId", "whisper-base")
-                val requestedModelPath = payload.optString("whisperModelPath", "").takeIf { it.isNotBlank() }
-                val language = payload.optString("language", "auto")
+                val modelId = usableString(payload, "captionModelId") ?: "whisper-base"
+                val requestedModelPath = usableString(payload, "whisperModelPath")
+                val language = usableString(payload, "language") ?: "auto"
                 val webcamTimeOffsetMs = payload.optLong("webcamTimeOffsetMs", 0L)
                 val webcamMuted = payload.optBoolean("webcamMuted", false)
                 val webcamLoop = payload.optBoolean("webcamLoop", false)
@@ -1954,7 +1954,15 @@ class NativeBridge(
                 put("permissions", JSONObject().apply {
                     put("microphone", permissionState(Manifest.permission.RECORD_AUDIO))
                     put("camera", permissionState(Manifest.permission.CAMERA))
-                    put("notifications", permissionState(Manifest.permission.POST_NOTIFICATIONS))
+                    put("notifications", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        permissionState(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        if (androidx.core.app.NotificationManagerCompat.from(appContext).areNotificationsEnabled()) {
+                            "granted"
+                        } else {
+                            "denied"
+                        }
+                    })
                     put(
                         "overlay",
                         runCatching {
@@ -2067,8 +2075,10 @@ class NativeBridge(
                 }
                 totalDecodedBytes += bytes.size
                 val target = File(dir, "${index}_$safeName")
-                runCatching { target.writeBytes(bytes) }
+                val wrote = runCatching { target.writeBytes(bytes) }
                     .onFailure { Log.w(TAG, "cannot write feedback attachment ${target.name}", it) }
+                    .isSuccess
+                if (!wrote) continue
                 val uri = runCatching {
                     androidx.core.content.FileProvider.getUriForFile(
                         appContext,
@@ -3319,7 +3329,7 @@ class NativeBridge(
                 val path = raw.substringAfter("://").substringAfter('/', "")
                     .substringBefore('?').substringBefore('#')
                 val decoded = runCatching {
-                    java.net.URLDecoder.decode(path.removePrefix("media/"), "UTF-8")
+                    java.net.URLDecoder.decode(path.removePrefix("media/").replace("+", "%2B"), "UTF-8")
                 }.getOrNull() ?: return null
                 media.resolve(decoded) ?: return null
             }
@@ -3453,7 +3463,7 @@ class NativeBridge(
                 .substringBefore('?').substringBefore('#')
             if (path.startsWith("media/")) {
                 val decoded = runCatching {
-                    java.net.URLDecoder.decode(path.removePrefix("media/"), "UTF-8")
+                    java.net.URLDecoder.decode(path.removePrefix("media/").replace("+", "%2B"), "UTF-8")
                 }.getOrNull() ?: return null
                 return media.resolve(decoded)
             }

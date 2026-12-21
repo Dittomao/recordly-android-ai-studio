@@ -344,10 +344,12 @@ class MainActivity : ComponentActivity() {
             private val sendProgress = Runnable {
                 val progress = pendingProgress ?: return@Runnable
                 pendingProgress = null
+                if (isFinishing || isDestroyed) return@Runnable
                 webView.evaluateJavascript("window.__recordlyBackPreview?.progress($progress)", null)
             }
 
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                if (isFinishing || isDestroyed) return
                 previewing = !SileoOverlay.isShowing()
                 if (previewing) {
                     val direction = if (backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT) -1 else 1
@@ -356,7 +358,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                if (!previewing) return
+                if (!previewing || isFinishing || isDestroyed) return
                 if (pendingProgress == null) webView.postOnAnimation(sendProgress)
                 pendingProgress = backEvent.progress.coerceIn(0f, 1f)
             }
@@ -370,10 +372,12 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackCancelled() {
                 if (!previewing) return
                 endPreview()
+                if (isFinishing || isDestroyed) return
                 webView.evaluateJavascript("window.__recordlyBackPreview?.cancel()", null)
             }
 
             override fun handleOnBackPressed() {
+                if (isFinishing || isDestroyed) return
                 if (SileoOverlay.handleBack()) {
                     handleOnBackCancelled()
                     return

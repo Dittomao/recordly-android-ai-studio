@@ -50,6 +50,7 @@ internal class MicrophoneCapture private constructor(
     private val recorder: AudioRecord,
     private val codec: MediaCodec,
     private val muxer: MediaMuxer,
+    private val sampleRate: Int,
 ) {
     val finished = CountDownLatch(1)
 
@@ -124,22 +125,22 @@ internal class MicrophoneCapture private constructor(
                         recorder.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
                         AudioRecord.SUCCESS
                     ) {
-                        timestamp.nanoTime / 1000L - timestamp.framePosition * 1_000_000L / SAMPLE_RATE
+                        timestamp.nanoTime / 1000L - timestamp.framePosition * 1_000_000L / sampleRate
                     } else {
                         // Some devices do not expose AudioTimestamp during startup.
-                        System.nanoTime() / 1000L - frames * 1_000_000L / SAMPLE_RATE
+                        System.nanoTime() / 1000L - frames * 1_000_000L / sampleRate
                     }
                 }
-                val ptsUs = originUs + framesRead * 1_000_000L / SAMPLE_RATE
+                val ptsUs = originUs + framesRead * 1_000_000L / sampleRate
                 framesRead += frames
                 val stopBoundary = stopAtUs
                 val usableFrames = if (stopBoundary == Long.MAX_VALUE) frames else minOf(
                     frames.toLong(),
-                    (stopBoundary - ptsUs).coerceAtLeast(0L) * SAMPLE_RATE / 1_000_000L,
+                    (stopBoundary - ptsUs).coerceAtLeast(0L) * sampleRate / 1_000_000L,
                 ).toInt()
                 if (usableFrames > 0) {
                     queuePcm(pcm, usableFrames * BYTES_PER_FRAME, ptsUs)
-                    endPtsUs = ptsUs + usableFrames * 1_000_000L / SAMPLE_RATE
+                    endPtsUs = ptsUs + usableFrames * 1_000_000L / sampleRate
                 }
                 drainOutput()
             }
@@ -229,7 +230,7 @@ internal class MicrophoneCapture private constructor(
 
     companion object {
         private const val TAG = "MicrophoneCapture"
-        private const val SAMPLE_RATE = 48_000
+        private val CANDIDATE_SAMPLE_RATES = intArrayOf(48_000, 44_100)
         private const val BYTES_PER_FRAME = 2
         private const val FRAMES_PER_READ = 1024
         private const val BIT_RATE = 128_000
@@ -253,26 +254,52 @@ internal class MicrophoneCapture private constructor(
             var codec: MediaCodec? = null
             var muxer: MediaMuxer? = null
             try {
-                val minimum = AudioRecord.getMinBufferSize(
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                )
-                if (minimum <= 0) throw IOException("This device does not support microphone recording")
-                recorder = AudioRecord.Builder()
-                    .setAudioSource(MediaRecorder.AudioSource.MIC)
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .build(),
+                var selectedRate = -1
+                var selectedMin = -1
+                for (rate in CANDIDATE_SAMPLE_RATES) {
+                    val minSize = AudioRecord.getMinBufferSize(
+                        rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     )
-                    .setBufferSizeInBytes(maxOf(minimum * 2, FRAMES_PER_READ * BYTES_PER_FRAME * 4))
-                    .build()
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    throw IOException("Could not initialize the microphone")
+                    if (minSize > 0) {
+                        selectedRate = rate
+                        selectedMin = minSize
+                        break
+                    }
                 }
+                if (selectedRate <= 0 || selectedMin <= 0) {
+                    throw IOException("This device does not support microphone recording")
+                }
+                val candidateRates = CANDIDATE_SAMPLE_RATES.dropWhile { it != selectedRate }
+                var openedRate = selectedRate
+                var builtRecorder: AudioRecord? = null
+                for (rate in candidateRates) {
+                    val minSize = AudioRecord.getMinBufferSize(
+                        rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    )
+                    if (minSize <= 0) continue
+                    val candidate = runCatching {
+                        AudioRecord.Builder()
+                            .setAudioSource(MediaRecorder.AudioSource.MIC)
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setSampleRate(rate)
+                                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .build(),
+                            )
+                            .setBufferSizeInBytes(maxOf(minSize * 2, FRAMES_PER_READ * BYTES_PER_FRAME * 4))
+                            .build()
+                    }.getOrNull()
+                    if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        builtRecorder = candidate
+                        openedRate = rate
+                        break
+                    }
+                    runCatching { candidate?.release() }
+                }
+                recorder = builtRecorder ?: throw IOException("Could not initialize the microphone")
                 codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-                val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1)
+                val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, openedRate, 1)
                     .apply {
                         setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                         setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
@@ -285,7 +312,7 @@ internal class MicrophoneCapture private constructor(
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     throw IOException("Could not start the microphone")
                 }
-                val capture = MicrophoneCapture(file, recorder, codec, muxer)
+                val capture = MicrophoneCapture(file, recorder, codec, muxer, openedRate)
                 Thread({ capture.encode() }, "recordly-microphone").apply { isDaemon = true }.start()
                 return capture
             } catch (error: Throwable) {

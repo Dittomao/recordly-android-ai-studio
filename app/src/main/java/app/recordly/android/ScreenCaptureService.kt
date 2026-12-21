@@ -2839,9 +2839,11 @@ class ScreenCaptureService : Service() {
             val h = ((targetH * pct / 100) / hAlign * hAlign).coerceAtLeast(hAlign)
             if (caps.isSizeSupported(w, h)) return w to h
         }
-        val maxW = (caps.supportedWidths.upper / wAlign * wAlign).coerceAtLeast(wAlign)
-        val maxH = (caps.supportedHeights.upper / hAlign * hAlign).coerceAtLeast(hAlign)
-        return minOf(targetW, maxW) to minOf(targetH, maxH)
+        val minW = (caps.supportedWidths.lower / wAlign * wAlign).coerceAtLeast(wAlign)
+        val minH = (caps.supportedHeights.lower / hAlign * hAlign).coerceAtLeast(hAlign)
+        val maxW = (caps.supportedWidths.upper / wAlign * wAlign).coerceAtLeast(minW)
+        val maxH = (caps.supportedHeights.upper / hAlign * hAlign).coerceAtLeast(minH)
+        return targetW.coerceIn(minW, maxW) to targetH.coerceIn(minH, maxH)
     }
 
     private fun findAvcVideoCapabilities(): MediaCodecInfo.VideoCapabilities? = runCatching {
@@ -2860,6 +2862,7 @@ class ScreenCaptureService : Service() {
         includeRepeatAfter: Boolean,
         segmentWidth: Int = encodeWidth,
         segmentHeight: Int = encodeHeight,
+        includeMaxBFrames: Boolean = true,
     ): MediaFormat = MediaFormat.createVideoFormat(
         MediaFormat.MIMETYPE_VIDEO_AVC,
         segmentWidth,
@@ -2882,7 +2885,9 @@ class ScreenCaptureService : Service() {
         // A second between keyframes: the editor seeks while trimming, and each
         // pause boundary starts a new file so it starts on one anyway.
         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+        if (includeMaxBFrames) {
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+        }
         if (includeRepeatAfter) {
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, STATIC_FRAME_REPEAT_US)
         }
@@ -2906,22 +2911,37 @@ class ScreenCaptureService : Service() {
         val capabilities = runCatching {
             codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
         }.getOrNull() ?: findAvcVideoCapabilities()
-        try {
-            codec.configure(
-                encoderFormat(capabilities, includeRepeatAfter = true, segmentWidth, segmentHeight),
-                null,
-                null,
-                MediaCodec.CONFIGURE_FLAG_ENCODE,
-            )
-        } catch (error: Throwable) {
-            Log.w(TAG, "retrying encoder configure without KEY_REPEAT_PREVIOUS_FRAME_AFTER", error)
-            codec.configure(
-                encoderFormat(capabilities, includeRepeatAfter = false, segmentWidth, segmentHeight),
-                null,
-                null,
-                MediaCodec.CONFIGURE_FLAG_ENCODE,
-            )
+        val attempts = listOf(
+            true to true,
+            false to true,
+            false to false,
+        )
+        var lastError: Throwable? = null
+        for ((repeatAfter, maxBFrames) in attempts) {
+            try {
+                codec.configure(
+                    encoderFormat(
+                        capabilities = capabilities,
+                        includeRepeatAfter = repeatAfter,
+                        segmentWidth = segmentWidth,
+                        segmentHeight = segmentHeight,
+                        includeMaxBFrames = maxBFrames,
+                    ),
+                    null,
+                    null,
+                    MediaCodec.CONFIGURE_FLAG_ENCODE,
+                )
+                return
+            } catch (error: Throwable) {
+                lastError = error
+                Log.w(
+                    TAG,
+                    "retrying encoder configure (repeatAfter=$repeatAfter, maxBFrames=$maxBFrames)",
+                    error,
+                )
+            }
         }
+        throw lastError ?: IllegalStateException("Could not configure video encoder")
     }
 
     /**
@@ -3413,13 +3433,14 @@ class ScreenCaptureService : Service() {
             }.onFailure { Log.w(TAG, "cannot update the finishing notification", it) }.isSuccess
         }
         return try {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
+            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                     (if (microphoneEnabled) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) or
-                    (if (cameraEnabled) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0),
-            )
+                    (if (cameraEnabled) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            startForeground(NOTIFICATION_ID, notification, serviceType)
             true
         } catch (error: Throwable) {
             Log.e(TAG, "startForeground failed", error)

@@ -100,7 +100,7 @@ object SileoOverlay {
     private const val COMPACT_DP = 182
     private const val HUD_COMPACT_WIDTH_DP = 118
     private const val HUD_PANEL_WIDTH_DP = 268
-    private const val HUD_PANEL_HEIGHT_DP = 56
+    private const val HUD_PANEL_HEIGHT_DP = 64
 
     private const val INITIAL_BODY_HEIGHT_DP = 248
 
@@ -414,7 +414,7 @@ object SileoOverlay {
         }
         hudPanelPause = pause
         val buttonParams = { marginEnd: Int ->
-            LinearLayout.LayoutParams(0, dp(40f), 1f).apply { this.marginEnd = marginEnd }
+            LinearLayout.LayoutParams(0, dp(48f), 1f).apply { this.marginEnd = marginEnd }
         }
         card.addView(pause, buttonParams(dp(6f)))
         card.addView(stop, buttonParams(dp(6f)))
