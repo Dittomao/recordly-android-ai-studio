@@ -23,10 +23,22 @@ const STRINGS_SOURCE = join(PROJECT_ROOT, "app", "src", "main", "res", "values",
 
 const skipBuild = process.argv.includes("--skip-build");
 
-function run(command, args, cwd) {
-	const strings = readFileSync(STRINGS_SOURCE, "utf8");
-	const appName = strings.match(/<string name="app_name">([A-Za-z0-9 ]+)<\/string>/)?.[1].trim();
+function decodeXmlEntities(value) {
+	const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+	return value.replace(/&(amp|lt|gt|quot|apos);/g, (_, entity) => entities[entity]);
+}
+
+function androidAppName(strings) {
+	// Attributes may surround name=, and the label can carry XML entities or
+	// non-ASCII text; keep the whole value and decode the common entities.
+	const match = strings.match(/<string\b[^>]*\bname\s*=\s*["']app_name["'][^>]*>([^<]*)<\/string>/);
+	const appName = match ? decodeXmlEntities(match[1]).trim() : "";
 	if (!appName) throw new Error(`Missing Android app_name in ${STRINGS_SOURCE}`);
+	return appName;
+}
+
+function run(command, args, cwd) {
+	const appName = androidAppName(readFileSync(STRINGS_SOURCE, "utf8"));
 	console.log(`> ${command} ${args.join(" ")}`);
 	execFileSync(command, args, {
 		cwd,

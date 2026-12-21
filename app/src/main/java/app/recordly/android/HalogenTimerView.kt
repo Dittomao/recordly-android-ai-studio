@@ -174,9 +174,12 @@ class HalogenTimerView @JvmOverloads constructor(
 
     /** Freezes both the clock and the wave at their current values. */
     fun pause() {
-        if (!isRunning) return
-        accumulatedMs = currentElapsedMs(frameTimeMs())
-        isRunning = false
+        if (isRunning) {
+            accumulatedMs = currentElapsedMs(frameTimeMs())
+            isRunning = false
+        }
+        // Pausing before start must still mark the view paused and freeze the
+        // preview wave; the elapsed value stays at its accumulated reading.
         paused = true
         setWaveAdvancing(false)
         syncFrameLoop()
@@ -292,11 +295,22 @@ class HalogenTimerView @JvmOverloads constructor(
         if (state is SavedState) {
             super.onRestoreInstanceState(state.superState)
             accumulatedMs = state.elapsedMs
+            // Reset the wave base directly so restoring a paused/attached HUD
+            // resumes from the saved phase instead of accumulating attach time.
+            waveAdvancing = false
             waveAccumulatedMs = state.waveMs
             paused = state.paused && !state.running
             lastFormatted = null
             updateContentDescription()
-            if (state.running) start()
+            if (state.running) {
+                start()
+            } else {
+                isRunning = false
+            }
+            // Re-evaluate the wave and frame loop after the restored state:
+            // a restored paused HUD must stay frozen instead of animating.
+            setWaveAdvancing(wantsWave())
+            syncFrameLoop()
             requestLayout()
             invalidate()
         } else {

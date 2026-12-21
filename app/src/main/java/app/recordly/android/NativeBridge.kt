@@ -1,6 +1,7 @@
 package app.recordly.android
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -39,6 +40,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -243,6 +245,7 @@ class NativeBridge(
         Thread(runnable, "recordly-bridge").apply { isDaemon = true }
     }
     private val subscriptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val closed = AtomicBoolean(false)
 
     @Volatile
     private var currentVideo: File? = null
@@ -255,9 +258,13 @@ class NativeBridge(
     /** Outputs of [importRecording] that the renderer has not accepted yet. */
     private val pendingImports: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** Set by `cancelRecordingImport`; cleared at the start of every import. */
+    /**
+     * Per-import cancellation token. Only the import currently holding
+     * [importLock] publishes its token here, so an overlapping cancel/start
+     * can never cancel a different import.
+     */
     @Volatile
-    private var importCancelled = false
+    private var activeImportCancel: AtomicBoolean? = null
 
     /** Only one concatenation writes at a time; each is disk-bound. */
     private val importLock = Any()
@@ -268,6 +275,17 @@ class NativeBridge(
         // process death, off the main thread and throttled to once an hour;
         // the sweep itself also only touches files older than an hour.
         worker.execute { sweepOrphanMediaFiles(force = false) }
+    }
+
+    /**
+     * Releases the bridge's worker threads. Called by [MainActivity] in
+     * `onDestroy`; later invokes are ignored and no callbacks fire after close.
+     */
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        activeImportCancel?.set(true)
+        subscriptions.clear()
+        worker.shutdownNow()
     }
 
     /**
@@ -302,42 +320,56 @@ class NativeBridge(
 
     @JavascriptInterface
     fun invoke(id: String, method: String, argsJson: String) {
-        worker.execute {
-            val result = try {
-                dispatch(method, parseArgs(argsJson))
-            } catch (error: Throwable) {
-                Log.d(TAG, "unhandled method: $method (${error.message})")
-                onResolve(id, rejectPayload(error.message ?: "unimplemented: $method"))
-                return@execute
-            }
-            // Capture answers slowly and sometimes minutes later (the consent
-            // dialog is the user's to answer). A future keeps a pool thread
-            // free while that is outstanding.
-            if (result is java.util.concurrent.CompletableFuture<*>) {
-                result.whenComplete { value, error ->
-                    if (error != null) {
-                        onReject(id, error.message ?: "request failed")
-                    } else {
-                        resolve(id, value)
+        if (closed.get()) return
+        try {
+            worker.execute {
+                if (closed.get()) return@execute
+                val result = try {
+                    dispatch(method, parseArgs(argsJson))
+                } catch (error: Throwable) {
+                    Log.d(TAG, "unhandled method: $method (${error.message})")
+                    if (!closed.get()) {
+                        onResolve(id, rejectPayload(error.message ?: "unimplemented: $method"))
                     }
+                    return@execute
                 }
-            } else {
-                resolve(id, result)
+                // Capture answers slowly and sometimes minutes later (the consent
+                // dialog is the user's to answer). A future keeps a pool thread
+                // free while that is outstanding.
+                if (result is java.util.concurrent.CompletableFuture<*>) {
+                    result.whenComplete { value, error ->
+                        if (!closed.get()) {
+                            if (error != null) {
+                                onReject(id, error.message ?: "request failed")
+                            } else {
+                                resolve(id, value)
+                            }
+                        }
+                    }
+                } else {
+                    resolve(id, result)
+                }
             }
+        } catch (rejected: RejectedExecutionException) {
+            // The bridge was closed while a JS call was still arriving.
         }
     }
 
     private fun resolve(id: String, value: Any?) {
+        if (closed.get()) return
         val payload = toJson(value)
         if (payload != null) onResolve(id, payload) else onReject(id, "no result")
     }
 
     @JavascriptInterface
-    fun getSync(method: String, argsJson: String): String? = try {
-        toJson(dispatchSync(method, parseArgs(argsJson)))
-    } catch (error: Throwable) {
-        Log.w(TAG, "sync method failed: $method", error)
-        null
+    fun getSync(method: String, argsJson: String): String? {
+        if (closed.get()) return null
+        return try {
+            toJson(dispatchSync(method, parseArgs(argsJson)))
+        } catch (error: Throwable) {
+            Log.w(TAG, "sync method failed: $method", error)
+            null
+        }
     }
 
     @JavascriptInterface
@@ -1066,7 +1098,7 @@ class NativeBridge(
         )
 
         "cancelRecordingImport" -> {
-            importCancelled = true
+            activeImportCancel?.set(true)
             // Also abort a SAF document copy in flight (video/audio picker):
             // its chunked copy polls this flag and deletes the partial file.
             DocumentPicker.cancelActiveCopy()
@@ -1778,19 +1810,25 @@ class NativeBridge(
     private fun appendExportDiagnostic(entry: String) {
         val line = entry.replace(Regex("[\\r\\n]+"), " ").trim().take(2000)
         if (line.isEmpty()) return
-        runCatching {
-            val file = exportDiagnosticsFile()
-            file.appendText("$line\n")
-            if (file.length() > 256 * 1024) {
-                val kept = file.readLines().filter { it.isNotBlank() }.takeLast(60)
-                file.writeText(kept.joinToString("\n", postfix = "\n"))
-            }
-        }.onFailure { Log.w(TAG, "cannot append export diagnostic", it) }
+        // Multiple bridge worker threads append here; serialize the whole
+        // read/truncate/write cycle so concurrent writers cannot drop lines.
+        synchronized(exportDiagnosticsLock) {
+            runCatching {
+                val file = exportDiagnosticsFile()
+                file.appendText("$line\n")
+                if (file.length() > 256 * 1024) {
+                    val kept = file.readLines().filter { it.isNotBlank() }.takeLast(60)
+                    writeTextAtomically(file, kept.joinToString("\n", postfix = "\n"))
+                }
+            }.onFailure { Log.w(TAG, "cannot append export diagnostic", it) }
+        }
     }
 
-    private fun readExportDiagnostics(): List<String> = runCatching {
-        exportDiagnosticsFile().readLines().filter { it.isNotBlank() }.takeLast(60)
-    }.getOrDefault(emptyList())
+    private fun readExportDiagnostics(): List<String> = synchronized(exportDiagnosticsLock) {
+        runCatching {
+            exportDiagnosticsFile().readLines().filter { it.isNotBlank() }.takeLast(60)
+        }.getOrDefault(emptyList())
+    }
 
     /**
      * Native half of the feedback bug report. Every subsection is optional
@@ -1919,22 +1957,39 @@ class NativeBridge(
         }
         val files = payload.optJSONArray("files")
         if (files != null && files.length() > 0) {
+            if (files.length() > MAX_FEEDBACK_FILES) {
+                Log.w(TAG, "feedback: using first $MAX_FEEDBACK_FILES of ${files.length()} attachments")
+            }
             val dir = File(appContext.cacheDir, "feedback").apply { mkdirs() }
             // (entry name, staged file, content uri) per accepted file.
             val staged = ArrayList<Triple<String, File, Uri>>()
-            for (index in 0 until files.length()) {
+            var totalDecodedBytes = 0L
+            val limit = minOf(files.length(), MAX_FEEDBACK_FILES)
+            for (index in 0 until limit) {
                 val entry = files.optJSONObject(index) ?: continue
                 val rawName = entry.optString("name")
                     .substringAfterLast('/').substringAfterLast('\\')
                 val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
                     .ifBlank { "attachment" }.take(120)
+                val encoded = entry.optString("dataBase64")
+                if (encoded.isEmpty()) continue
+                if (encoded.length > MAX_FEEDBACK_ENCODED_CHARS) {
+                    Log.w(TAG, "feedback: skipping oversized attachment $safeName (${encoded.length} chars)")
+                    continue
+                }
                 val bytes = runCatching {
-                    android.util.Base64.decode(
-                        entry.optString("dataBase64"),
-                        android.util.Base64.DEFAULT,
-                    )
+                    android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
                 }.getOrNull() ?: continue
                 if (bytes.isEmpty()) continue
+                if (bytes.size > MAX_FEEDBACK_FILE_BYTES) {
+                    Log.w(TAG, "feedback: skipping oversized attachment $safeName (${bytes.size} bytes)")
+                    continue
+                }
+                if (totalDecodedBytes + bytes.size > MAX_FEEDBACK_TOTAL_BYTES) {
+                    Log.w(TAG, "feedback: skipping remaining attachments after ${totalDecodedBytes}-byte budget")
+                    break
+                }
+                totalDecodedBytes += bytes.size
                 val target = File(dir, "${index}_$safeName")
                 runCatching { target.writeBytes(bytes) }
                     .onFailure { Log.w(TAG, "cannot write feedback attachment ${target.name}", it) }
@@ -2194,16 +2249,42 @@ class NativeBridge(
             }
         }
 
+        if (CaptureSession.isRecording()) {
+            return failure("Stop recording before deleting recordings")
+        }
         val file = runCatching { File(raw).canonicalFile }.getOrNull() ?: return rejection()
         val dir = runCatching { recordingsDir.canonicalFile }.getOrNull() ?: return rejection()
         if (!file.path.startsWith(dir.path + File.separator)) return rejection()
         if (!file.name.startsWith(RECORDING_PREFIX)) return rejection()
 
-        discardRecordingFiles(file)
-        val current = currentVideo?.let { runCatching { it.canonicalFile }.getOrNull() }
-        if (current != null && current.path == file.path) {
-            currentVideo = null
-            currentSession = null
+        synchronized(trashLock) {
+            // Hold the project store monitor across the reference check and the
+            // deletion so a concurrent project save cannot start referencing
+            // this recording after the check and before its files disappear.
+            val rejected = projects.withLibraryLock {
+                val saved = projects.referencedMediaCanonicalPathsForProtection()
+                    ?: return@withLibraryLock failure("Could not check whether saved projects use this recording")
+                val related = relatedRecordingCanonicalPaths(file)
+                if (related.any { it in saved }) {
+                    return@withLibraryLock failure(
+                        "Kept ${file.name}: a saved project uses it. Delete the project first if you no longer need it.",
+                    )
+                }
+                val live = liveRecordingCanonicalPaths()
+                if (related.any { it in live }) {
+                    return@withLibraryLock failure(
+                        "Kept ${file.name}: it is open in Studio. Switch projects before deleting this recording.",
+                    )
+                }
+                discardRecordingFiles(file)
+                val current = currentVideo?.let { runCatching { it.canonicalFile }.getOrNull() }
+                if (current != null && current.path == file.path) {
+                    currentVideo = null
+                    currentSession = null
+                }
+                null
+            }
+            if (rejected != null) return rejected
         }
         return JSONObject().put("success", true)
     }
@@ -2265,10 +2346,11 @@ class NativeBridge(
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                 .format(java.util.Date())
             val output = File(dir, "import-$stamp-${java.util.UUID.randomUUID().toString().take(6)}.mp4")
-            importCancelled = false
+            val cancelToken = AtomicBoolean(false)
+            activeImportCancel = cancelToken
 
             val result = try {
-                RecordingImport.combine(appContext, current, recording, output) { importCancelled }
+                RecordingImport.combine(appContext, current, recording, output) { cancelToken.get() }
             } catch (error: RecordingImport.Failure) {
                 discardImportOutput(output)
                 return failure(
@@ -2288,6 +2370,8 @@ class NativeBridge(
                         error.message ?: "Could not combine the recordings"
                     },
                 )
+            } finally {
+                if (activeImportCancel === cancelToken) activeImportCancel = null
             }
 
             val url = urlFor(result.file)
@@ -2321,13 +2405,17 @@ class NativeBridge(
      * the project and must survive.
      */
     private fun finishRecordingImport(keepPath: String, commit: Boolean): JSONObject {
-        for (path in pendingImports.toList()) {
-            if (path == keepPath) {
-                if (commit) pendingImports.remove(path)
-                continue
+        // Same lock as importRecording: a concurrent import's output is added
+        // to pendingImports under this lock, so finish cannot delete it.
+        synchronized(importLock) {
+            for (path in pendingImports.toList()) {
+                if (path == keepPath) {
+                    if (commit) pendingImports.remove(path)
+                    continue
+                }
+                discardImportOutput(File(path))
+                pendingImports.remove(path)
             }
-            discardImportOutput(File(path))
-            pendingImports.remove(path)
         }
         return JSONObject().put("success", true)
     }
@@ -2626,61 +2714,86 @@ class NativeBridge(
         val key = files.map { it.path }.sorted().joinToString("\u0000")
 
         if (!removed) {
-            val batch = undoBatches[key]
-                ?: return failure("This removal can no longer be undone.")
-            for (file in batch.files) {
-                if (file.exists()) {
-                    return failure("A file with this name already exists. Restore it another way.")
-                }
-            }
-            val restored = mutableListOf<File>()
-            try {
+            synchronized(trashLock) {
+                val batch = undoBatches[key]
+                    ?: return failure("This removal can no longer be undone.")
                 for (file in batch.files) {
-                    move(File(batch.bundle, file.name), file)
-                    restored += file
+                    if (file.exists()) {
+                        return failure("A file with this name already exists. Restore it another way.")
+                    }
                 }
-            } catch (error: Throwable) {
-                // Put back what was already restored, so a failed undo leaves
-                // the bundle intact instead of half-applied.
-                restored.forEach { runCatching { move(it, File(batch.bundle, it.name)) } }
-                return failure(error.message ?: "Could not restore the recordings")
-            }
-            undoBatches.remove(key)
-            batch.bundle.deleteRecursively()
-            return JSONObject().apply {
-                put("success", true)
-                put("value", JSONObject.NULL)
+                val restored = mutableListOf<File>()
+                try {
+                    for (file in batch.files) {
+                        move(File(batch.bundle, file.name), file)
+                        restored += file
+                    }
+                } catch (error: Throwable) {
+                    // Put back what was already restored, so a failed undo leaves
+                    // the bundle intact instead of half-applied.
+                    restored.forEach { runCatching { move(it, File(batch.bundle, it.name)) } }
+                    return failure(error.message ?: "Could not restore the recordings")
+                }
+                undoBatches.remove(key)
+                batch.bundle.deleteRecursively()
+                return JSONObject().apply {
+                    put("success", true)
+                    put("value", JSONObject.NULL)
+                }
             }
         }
 
+        if (CaptureSession.isRecording()) {
+            return failure("Stop recording before removing recordings")
+        }
         for (file in files) {
             if (!file.isFile) return failure("Recording is missing or is not a regular file")
         }
 
-        // A sidecar belongs to exactly one recording; adjacent recordings'
-        // sidecars are never pulled in.
-        val names = files.map { it.name }
-        val moving = (recordingsDir.listFiles() ?: emptyArray())
-            .filter { it.isFile && names.any { video -> belongsToRecording(it.name, video) } }
+        synchronized(trashLock) {
+            // The reference check and the staging move must be atomic against a
+            // concurrent project save (see deleteRecording).
+            return projects.withLibraryLock {
+                val saved = projects.referencedMediaCanonicalPathsForProtection()
+                    ?: return@withLibraryLock failure("Could not check whether saved projects use these recordings")
+                // A sidecar belongs to exactly one recording; adjacent recordings'
+                // sidecars are never pulled in.
+                val names = files.map { it.name }
+                val moving = (recordingsDir.listFiles() ?: emptyArray())
+                    .filter { it.isFile && names.any { video -> belongsToRecording(it.name, video) } }
+                val live = liveRecordingCanonicalPaths()
+                val related = (files + moving).flatMapTo(LinkedHashSet()) { relatedRecordingCanonicalPaths(it) }
+                if (related.any { it in saved }) {
+                    return@withLibraryLock failure(
+                        "Kept the selected recordings: a saved project uses them. Delete the project first if you no longer need them.",
+                    )
+                }
+                if (related.any { it in live }) {
+                    return@withLibraryLock failure(
+                        "Kept the selected recordings: one is open in Studio. Switch projects before removing it.",
+                    )
+                }
 
-        sweepTrashBundles()
-        val bundle = File(recordingsDir, ".recordly-trash-" + java.util.UUID.randomUUID())
-        if (!bundle.mkdirs()) return failure("Could not stage the recordings")
-        val moved = mutableListOf<File>()
-        try {
-            for (file in moving) {
-                move(file, File(bundle, file.name))
-                moved += file
+                sweepTrashBundlesLocked()
+                val bundle = File(recordingsDir, ".recordly-trash-" + java.util.UUID.randomUUID())
+                if (!bundle.mkdirs()) return@withLibraryLock failure("Could not stage the recordings")
+                val moved = mutableListOf<File>()
+                try {
+                    for (file in moving) {
+                        move(file, File(bundle, file.name))
+                        moved += file
+                    }
+                } catch (error: Throwable) {
+                    moved.forEach { runCatching { move(File(bundle, it.name), it) } }
+                    bundle.deleteRecursively()
+                    return@withLibraryLock failure(error.message ?: "Could not stage the recordings")
+                }
+                undoBatches[key] = TrashBatch(bundle, moved)
+                JSONObject().apply {
+                    put("success", true)
+                    put("value", JSONObject.NULL)
+                }
             }
-        } catch (error: Throwable) {
-            moved.forEach { runCatching { move(File(bundle, it.name), it) } }
-            bundle.deleteRecursively()
-            return failure(error.message ?: "Could not stage the recordings")
-        }
-        undoBatches[key] = TrashBatch(bundle, moved)
-        return JSONObject().apply {
-            put("success", true)
-            put("value", JSONObject.NULL)
         }
     }
 
@@ -2703,14 +2816,94 @@ class NativeBridge(
      * the library either way), and this is what reclaims it.
      */
     private fun sweepTrashBundles() {
-        undoBatches.clear()
-        (recordingsDir.listFiles() ?: emptyArray())
+        synchronized(trashLock) { sweepTrashBundlesLocked() }
+    }
+
+    /**
+     * Deletes staged bundles that nothing references any more and drops only
+     * their undo entries. A bundle containing a recording (or sidecar) a saved
+     * project or the live Studio source still uses is kept untouched.
+     */
+    private fun sweepTrashBundlesLocked() = projects.withLibraryLock {
+        val saved = projects.referencedMediaCanonicalPathsForProtection()
+        if (saved == null) {
+            Log.w(TAG, "trash sweep skipped: saved project references are unavailable")
+            return@withLibraryLock
+        }
+        val protected = saved + liveRecordingCanonicalPaths()
+        val bundles = (recordingsDir.listFiles() ?: emptyArray())
             .filter { it.isDirectory && it.name.startsWith(TRASH_PREFIX) }
-            .forEach { bundle ->
-                if (!bundle.deleteRecursively()) {
-                    Log.w(TAG, "could not delete the staged bundle ${bundle.name}")
+        if (bundles.isEmpty()) {
+            undoBatches.entries.removeIf { entry -> !entry.value.bundle.exists() }
+            return@withLibraryLock
+        }
+        val deletedBundles = mutableSetOf<String>()
+        for (bundle in bundles) {
+            val children = bundle.listFiles()
+            if (children == null) {
+                Log.w(TAG, "could not inspect staged bundle ${bundle.name}")
+                continue
+            }
+            val keep = children.any { child ->
+                val original = runCatching { File(recordingsDir, child.name).canonicalFile }.getOrNull()
+                original != null && relatedRecordingCanonicalPaths(original).any { it in protected }
+            }
+            if (keep) {
+                Log.i(TAG, "keeping staged bundle ${bundle.name}: its recordings are still referenced")
+                continue
+            }
+            if (bundle.deleteRecursively()) {
+                val canonical = runCatching { bundle.canonicalPath }.getOrNull() ?: bundle.path
+                deletedBundles += canonical
+            } else {
+                Log.w(TAG, "could not delete the staged bundle ${bundle.name}")
+            }
+        }
+        undoBatches.entries.removeIf { entry ->
+            val batch = entry.value.bundle
+            val canonical = runCatching { batch.canonicalPath }.getOrNull() ?: batch.path
+            canonical in deletedBundles || !batch.exists()
+        }
+    }
+
+    /**
+     * A recording plus every sidecar name this host writes beside it (plus the
+     * common companion-audio layouts), resolved to canonical paths.
+     */
+    private fun relatedRecordingCanonicalPaths(video: File): Set<String> {
+        val base = video.path.substringBeforeLast('.')
+        val files = LinkedHashSet<File>()
+        files += video
+        files += File(video.path + CURSOR_SIDECAR_SUFFIX)
+        for (suffix in DISCARD_SUFFIXES) files += File(base + suffix)
+        files += File(base + ".recording-session.json")
+        files += File(base + ".system.webm")
+        files += File(base + ".mic.webm")
+        files += File(base + "-webcam.mp4")
+        files += File(base + "-webcam.json")
+        video.parentFile?.listFiles()?.forEach { child ->
+            if (child.isFile && belongsToRecording(child.name, video.name)) files += child
+        }
+        return files.mapNotNullTo(mutableSetOf()) { candidate ->
+            runCatching { candidate.canonicalPath }.getOrNull()
+        }
+    }
+
+    /** Canonical paths of the live editor source and its sidecars. */
+    private fun liveRecordingCanonicalPaths(): Set<String> {
+        val result = mutableSetOf<String>()
+        currentVideo?.let { video ->
+            val canonical = runCatching { video.canonicalFile }.getOrNull()
+            if (canonical != null) result += relatedRecordingCanonicalPaths(canonical)
+        }
+        currentSession?.let { session ->
+            for (key in arrayOf("videoPath", "webcamPath", "micPath", "systemAudioPath")) {
+                usableString(session, key)?.let { raw ->
+                    resolveProtectedMedia(raw)?.let(result::add)
                 }
             }
+        }
+        return result
     }
 
     // ------------------------------------------------------------------ //
@@ -2829,8 +3022,7 @@ class NativeBridge(
 
     private fun protectedCanonical(file: File): String? {
         val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return null
-        val root = runCatching { media.ownedFile("").canonicalFile }.getOrNull() ?: return null
-        return canonical.path.takeIf { it.startsWith(root.path + File.separator) }
+        return canonical.path.takeIf { media.isWithinRootOrKnownLink(canonical) }
     }
 
     /** Renames across the same filesystem; falls back to copy + delete. */
@@ -2841,6 +3033,36 @@ class NativeBridge(
         source.copyTo(target, overwrite = true)
         if (!source.delete()) Log.w(TAG, "cannot remove ${source.name} after moving it")
     }
+
+    /** Writes a temp sibling then atomically replaces [file] with it. */
+    private fun writeAtomically(file: File, bytes: ByteArray) {
+        val dir = file.absoluteFile.parentFile ?: file.absoluteFile
+        dir.mkdirs()
+        val temp = File(dir, ".${file.name}.${java.util.UUID.randomUUID()}.tmp")
+        try {
+            temp.writeBytes(bytes)
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (error: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } catch (error: Throwable) {
+            runCatching { temp.delete() }
+            throw error
+        }
+    }
+
+    private fun writeTextAtomically(file: File, text: String) =
+        writeAtomically(file, text.toByteArray(Charsets.UTF_8))
 
     private fun failure(message: String): JSONObject = JSONObject().apply {
         put("success", false)
@@ -2878,7 +3100,7 @@ class NativeBridge(
         } else {
             null
         } ?: extractThumbnail(canonical)?.also { bytes ->
-            runCatching { cached.writeBytes(bytes) }
+            runCatching { writeAtomically(cached, bytes) }
                 .onFailure { Log.w(TAG, "cannot cache the thumbnail for ${canonical.name}", it) }
         } ?: return null
 
@@ -2967,6 +3189,7 @@ class NativeBridge(
      * `WallpaperManager.drawable` is refused on some devices and profiles; that
      * is answered as `{success:false}` and the editor keeps its own background.
      */
+    @SuppressLint("MissingPermission") // Lint false positive: WallpaperManager.drawable needs no runtime permission and is wrapped in runCatching.
     private fun desktopWallpaper(): JSONObject {
         fun failure() = JSONObject().put("success", false)
 
@@ -2998,7 +3221,7 @@ class NativeBridge(
         val dir = media.ownedFile("desktop-wallpapers").apply { mkdirs() }
         val target = File(dir, "$digest.png")
         if (!target.isFile || target.length() != bytes.size.toLong()) {
-            runCatching { target.writeBytes(bytes) }
+            runCatching { writeAtomically(target, bytes) }
                 .onFailure { Log.w(TAG, "cannot store the desktop wallpaper", it) }
         }
         return JSONObject().apply {
@@ -3017,14 +3240,23 @@ class NativeBridge(
 
         val candidate = when {
             raw.startsWith("http://127.0.0.1") || raw.startsWith("http://localhost") -> {
-                val path = raw.substringAfter("://").substringAfter('/', "").substringBefore('?')
-                media.resolve(java.net.URLDecoder.decode(path.removePrefix("media/"), "UTF-8"))
-                    ?: return null
+                val path = raw.substringAfter("://").substringAfter('/', "")
+                    .substringBefore('?').substringBefore('#')
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(path.removePrefix("media/"), "UTF-8")
+                }.getOrNull() ?: return null
+                media.resolve(decoded) ?: return null
             }
-            raw.startsWith("file://") -> File(java.net.URI(raw).path ?: return null)
+            raw.startsWith("file://") -> runCatching {
+                java.net.URI(raw).path?.let(::File)
+            }.getOrNull() ?: return null
             else -> File(raw)
         }
-        return candidate.takeIf { it.isFile }
+        val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
+        if (!canonical.isFile) return null
+        // Plain paths and file:// URLs are renderer-controlled: accept only
+        // files inside the media root or already-known linked targets.
+        return canonical.takeIf { media.isWithinRootOrKnownLink(it) }
     }
 
     private fun urlFor(file: File): String? {
@@ -3086,10 +3318,22 @@ class NativeBridge(
         } else {
             bitmap
         }
-        java.io.FileOutputStream(target).use { out ->
-            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+        return try {
+            val out = java.io.ByteArrayOutputStream()
+            if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)) {
+                return false
+            }
+            // Temp sibling + rename: concurrent readers never see a partial
+            // cache file, and two same-key generators cannot interleave bytes.
+            writeAtomically(target, out.toByteArray())
+            target.length() > 0L
+        } catch (error: Throwable) {
+            Log.w(TAG, "cannot write thumbnail ${target.name}", error)
+            false
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+            bitmap.recycle()
         }
-        return target.length() > 0L
     }
 
     /** Decodes with the sample size that lands nearest [MAX_THUMBNAIL_EDGE]. */
@@ -3129,18 +3373,41 @@ class NativeBridge(
     private fun resolveAssetArg(raw: String): File? {
         if (raw.isEmpty()) return null
         if (raw.startsWith("http://127.0.0.1") || raw.startsWith("http://localhost")) {
-            val path = raw.substringAfter("://").substringAfter('/', "").substringBefore('?')
+            val path = raw.substringAfter("://").substringAfter('/', "")
+                .substringBefore('?').substringBefore('#')
+            if (path.startsWith("media/")) {
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(path.removePrefix("media/"), "UTF-8")
+                }.getOrNull() ?: return null
+                return media.resolve(decoded)
+            }
             return MediaRegistry.resolveUnder(assetRoot, path)
         }
         if (raw.startsWith("file://")) {
-            return runCatching { File(java.net.URI(raw).path ?: return null) }.getOrNull()
+            val file = runCatching {
+                java.net.URI(raw).path?.let(::File)
+            }.getOrNull() ?: return null
+            return allowedAssetFile(file)
         }
         // A web path (`/wallpapers/x.jpg`) is ALSO an "absolute" File on
         // Android, so existence decides: a real file wins, otherwise treat the
         // leading slash as the asset root.
         val direct = File(raw)
-        if (direct.isAbsolute && direct.isFile) return direct
+        if (direct.isAbsolute && direct.isFile) return allowedAssetFile(direct)
         return MediaRegistry.resolveUnder(assetRoot, raw.trimStart('/'))
+    }
+
+    /**
+     * A renderer-supplied file for an asset lookup: only files inside the
+     * installed renderer tree or the media root (imported wallpapers) qualify.
+     */
+    private fun allowedAssetFile(file: File): File? {
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return null
+        if (!canonical.isFile) return null
+        val assetCanonical = runCatching { assetRoot.canonicalFile }.getOrNull()
+        val inAsset = assetCanonical != null &&
+            canonical.path.startsWith(assetCanonical.path + File.separator)
+        return canonical.takeIf { inAsset || media.isWithinRootOrKnownLink(it) }
     }
 
     private fun telemetrySidecar(explicit: String?): File? {
@@ -3197,7 +3464,9 @@ class NativeBridge(
             put("samples", samples ?: JSONArray())
         }
         return try {
-            sidecar.writeText(body.toString())
+            // Atomic write: a crash or concurrent reader must never observe a
+            // half-written cursor sidecar.
+            writeTextAtomically(sidecar, body.toString())
             // Upstream resolves with the samples it just stored, not a count.
             JSONObject().apply {
                 put("success", true)
@@ -3219,6 +3488,7 @@ class NativeBridge(
 
     /** Called by native components (capture service, telemetry) to notify JS. */
     fun emit(channel: String, payload: Any?) {
+        if (closed.get()) return
         if (!subscriptions.contains(channel)) return
         val json = toJson(payload) ?: "null"
         onEmit(channel, json)
@@ -3295,6 +3565,9 @@ class NativeBridge(
         if (!closed.optBoolean("success", false)) return closed
         val raw = closed.optString("tempPath", "")
         if (raw.isEmpty()) return failure("The wallpaper stream has no file")
+        // This consumer moves the temp itself (never finalize/discard), so the
+        // closed watermark must not linger in memory forever.
+        ExportStreams.forgetClosed(raw)
 
         val temp = File(raw)
         if (!temp.isFile || temp.length() == 0L) {
@@ -3373,11 +3646,7 @@ class NativeBridge(
 
     /** `{...existing, ...patch}`, matching `recordingPreferencesStore.update`. */
     private fun mergePreferences(patch: JSONObject) {
-        val keys = patch.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            settings.mergeRecordingPreference(key, patch.opt(key))
-        }
+        settings.mergeRecordingPreferences(patch)
     }
 
     /**
@@ -3547,6 +3816,19 @@ class NativeBridge(
             Regex(".*\\.(?:system|mic|microphone|audio|webcam)\\.(?:wav|webm|mp4|m4a)(?:\\.json)?$", RegexOption.IGNORE_CASE)
 
         const val TRASH_PREFIX = ".recordly-trash-"
+
+        // Feedback attachment caps: keep base64 decode and the feedback cache
+        // bounded so a hostile/huge bug report cannot OOM the bridge.
+        const val MAX_FEEDBACK_FILES = 20
+        const val MAX_FEEDBACK_FILE_BYTES = 10 * 1024 * 1024
+        const val MAX_FEEDBACK_TOTAL_BYTES = 25 * 1024 * 1024
+        const val MAX_FEEDBACK_ENCODED_CHARS = 14 * 1024 * 1024
+
+        /** Serializes removals/undo batches and trash-bundle sweeps. */
+        val trashLock = Any()
+
+        /** Serializes export-diagnostic appends and truncation across bridges. */
+        val exportDiagnosticsLock = Any()
 
         /**
          * Removal batches, process-wide on purpose: the web layer is reloaded

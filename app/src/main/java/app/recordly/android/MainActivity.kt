@@ -13,6 +13,8 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -35,6 +37,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.io.File
+import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -79,6 +82,17 @@ class MainActivity : ComponentActivity() {
     private var safeInsetBottomDp = 0f
     private var safeInsetLeftDp = 0f
     private var bridge: NativeBridge? = null
+
+    /** The exact emitter lambda installed into [CaptureSession], so teardown
+     *  clears only the one this activity installed. */
+    private var captureEmitter: ((String, JSONObject) -> Unit)? = null
+
+    /** Set by [onRenderProcessGone] after the dead WebView was torn down so
+     *  [onDestroy] never destroys it a second time. */
+    private var rendererDestroyed = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val permissionRequestLock = Any()
 
     /** This instance's capture hooks, so onDestroy only detaches its own. */
     private var captureHooks: CaptureSession.Hooks? = null
@@ -175,16 +189,20 @@ class MainActivity : ComponentActivity() {
     private var microphoneRequest: CompletableFuture<Boolean>? = null
     private val microphoneLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            microphoneRequest?.complete(granted)
-            microphoneRequest = null
+            val request = synchronized(permissionRequestLock) {
+                microphoneRequest.also { microphoneRequest = null }
+            }
+            request?.complete(granted)
         }
 
     /** Camera counterpart for the bubble toggle in the recorder setup. */
     private var cameraRequest: CompletableFuture<Boolean>? = null
     private val cameraLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            cameraRequest?.complete(granted)
-            cameraRequest = null
+            val request = synchronized(permissionRequestLock) {
+                cameraRequest.also { cameraRequest = null }
+            }
+            request?.complete(granted)
         }
 
     private val documentLauncher =
@@ -318,6 +336,7 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
         settingsStore.registerListener(chromeThemeListener)
         applyWindowChrome()
+        restoreRecordingFlagsIfNeeded()
 
         rendererBack = object : OnBackPressedCallback(true) {
             private var previewing = false
@@ -388,8 +407,48 @@ class MainActivity : ComponentActivity() {
 
         Thread({
             try {
-                val host = AppHost.ensure(this)
-                runOnUiThread { attachBridge(host.baseUrl, host.media, host.rendererRoot, host.token) }
+                val appHost = AppHost.ensure(this)
+                // Construct the bridge off the UI thread: its init migrates
+                // legacy recordings and sweeps orphan media from disk.
+                val host = NativeBridge(
+                    context = this,
+                    baseUrl = { appHost.baseUrl },
+                    media = appHost.media,
+                    assetRoot = appHost.rendererRoot,
+                    onResolve = { id, payloadJson ->
+                        postJs(
+                            "window.__recordlyNativeResolve(" +
+                                JSONObject.quote(id) + "," + JSONObject.quote(payloadJson) + ")",
+                        )
+                    },
+                    onReject = { id, message ->
+                        postJs(
+                            "window.__recordlyNativeReject(" +
+                                JSONObject.quote(id) + "," + JSONObject.quote(message) + ")",
+                        )
+                    },
+                    onEmit = { channel, payloadJson ->
+                        postJs(
+                            "window.__recordlyNativeEmit(" +
+                                JSONObject.quote(channel) + "," + JSONObject.quote(payloadJson) + ")",
+                        )
+                    },
+                    tokenProvider = { appHost.token },
+                    requestMicrophonePermission = ::requestMicrophoneAccess,
+                )
+                runOnUiThread {
+                    if (isDestroyed || isFinishing || !::webView.isInitialized) {
+                        host.close()
+                        return@runOnUiThread
+                    }
+                    attachBridge(
+                        host = host,
+                        baseUrl = appHost.baseUrl,
+                        media = appHost.media,
+                        assetRoot = appHost.rendererRoot,
+                        token = appHost.token,
+                    )
+                }
             } catch (error: Throwable) {
                 Log.e(TAG, "startup failed", error)
                 runOnUiThread { showFatal(error) }
@@ -400,20 +459,32 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         ExportForegroundService.removeActiveListener(exportActiveListener)
         settingsStore.unregisterListener(chromeThemeListener)
-        microphoneRequest?.complete(false)
-        microphoneRequest = null
-        cameraRequest?.complete(false)
-        cameraRequest = null
+        val pendingPermissions = synchronized(permissionRequestLock) {
+            val microphone = microphoneRequest
+            val camera = cameraRequest
+            microphoneRequest = null
+            cameraRequest = null
+            microphone to camera
+        }
+        pendingPermissions.first?.complete(false)
+        pendingPermissions.second?.complete(false)
         // An uncancelled callback leaves the page's input permanently busy.
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
         mailResultCallback?.invoke(RESULT_CANCELED)
         mailResultCallback = null
         CaptureSession.detach(captureHooks)
+        CaptureSession.clearEmitter(captureEmitter)
+        captureEmitter = null
+        // Shut the bridge's worker pool down before its WebView is torn down.
+        bridge?.close()
+        bridge = null
         SileoOverlay.detach(this)
         DocumentPicker.detach(this)
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webView.destroy()
+        if (!rendererDestroyed && ::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
         // The loopback server is owned by [AppHost] and outlives individual
         // activity instances on purpose; it is freed with the process.
         super.onDestroy()
@@ -450,6 +521,7 @@ class MainActivity : ComponentActivity() {
         applyExportRendererPriority(exportActive)
         updateKeepScreenOn()
         applyWindowChrome()
+        restoreRecordingFlagsIfNeeded()
         // Revoking "Display over other apps" from system settings removes the
         // window on some builds and leaves our state pointing at it on others.
         SileoOverlay.hideIfPermissionMissing(this)
@@ -473,39 +545,69 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Prompt for the microphone from the activity that can show the dialog. */
-    private fun requestMicrophoneAccess(): CompletableFuture<Boolean> {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            return CompletableFuture.completedFuture(true)
-        }
-        microphoneRequest?.let { return it }
+    /**
+     * Shared runtime-permission request path. Callers arrive on the bridge's
+     * worker threads, while permission checks and `ActivityResultLauncher`
+     * launches must run on the main thread. The future is created under
+     * [permissionRequestLock] so concurrent callers share one pending prompt,
+     * and is returned immediately while the check/launch is posted to main.
+     */
+    private fun requestRuntimePermission(
+        permission: String,
+        pending: () -> CompletableFuture<Boolean>?,
+        setPending: (CompletableFuture<Boolean>?) -> Unit,
+        launch: (String) -> Unit,
+    ): CompletableFuture<Boolean> {
+        if (isDestroyed || isFinishing) return CompletableFuture.completedFuture(false)
+        synchronized(permissionRequestLock) { pending() }?.let { return it }
         val result = CompletableFuture<Boolean>()
-        microphoneRequest = result
-        try {
-            microphoneLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        } catch (error: Exception) {
-            microphoneRequest = null
-            result.completeExceptionally(error)
+        synchronized(permissionRequestLock) {
+            pending()?.let { return it }
+            setPending(result)
+        }
+        mainHandler.post {
+            fun clearPending() {
+                synchronized(permissionRequestLock) {
+                    if (pending() === result) setPending(null)
+                }
+            }
+            when {
+                isDestroyed || isFinishing -> {
+                    clearPending()
+                    result.complete(false)
+                }
+                checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED -> {
+                    clearPending()
+                    result.complete(true)
+                }
+                else -> try {
+                    launch(permission)
+                } catch (error: Exception) {
+                    clearPending()
+                    result.completeExceptionally(error)
+                }
+            }
         }
         return result
     }
 
+    /** Prompt for the microphone from the activity that can show the dialog. */
+    private fun requestMicrophoneAccess(): CompletableFuture<Boolean> =
+        requestRuntimePermission(
+            permission = Manifest.permission.RECORD_AUDIO,
+            pending = { microphoneRequest },
+            setPending = { microphoneRequest = it },
+            launch = { microphoneLauncher.launch(it) },
+        )
+
     /** Prompt for the camera from the activity that can show the dialog. */
-    private fun requestCameraAccess(): CompletableFuture<Boolean> {
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            return CompletableFuture.completedFuture(true)
-        }
-        cameraRequest?.let { return it }
-        val result = CompletableFuture<Boolean>()
-        cameraRequest = result
-        try {
-            cameraLauncher.launch(Manifest.permission.CAMERA)
-        } catch (error: Exception) {
-            cameraRequest = null
-            result.completeExceptionally(error)
-        }
-        return result
-    }
+    private fun requestCameraAccess(): CompletableFuture<Boolean> =
+        requestRuntimePermission(
+            permission = Manifest.permission.CAMERA,
+            pending = { cameraRequest },
+            setPending = { cameraRequest = it },
+            launch = { cameraLauncher.launch(it) },
+        )
 
     /** Keep system bars transparent and flip their icon/pill contrast with the active theme. */
     @Suppress("DEPRECATION")
@@ -672,6 +774,22 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * Activity recreation/return during a live take must restore the capture
+     * protection flag so the recorder surface stays out of the recording.
+     * Unlike [enterRecordingChrome] this does not move the task back.
+     */
+    private fun restoreRecordingFlagsIfNeeded() {
+        if (isDestroyed || isFinishing) return
+        if (CaptureSession.isRecording() && hudCaptureProtectionEnabled()) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            // Mirror state both ways: a recreated activity whose take ended
+            // before its hooks attached must not stay permanently secure.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    /**
      * Brings Recordly back after a take ends.
      *
      * The recording was started from this app and then backgrounded, so ending
@@ -745,43 +863,27 @@ class MainActivity : ComponentActivity() {
     // Bridge wiring
     // ------------------------------------------------------------------ //
 
+    /**
+     * UI/WebView half of startup. [host] is already constructed on the startup
+     * thread; this runs on main and only installs it into the WebView.
+     */
     private fun attachBridge(
+        host: NativeBridge,
         baseUrl: String,
-        registry: MediaRegistry,
+        media: MediaRegistry,
         assetRoot: File,
         token: String,
     ) {
+        if (isDestroyed || isFinishing || !::webView.isInitialized) return
         this.baseUrl = baseUrl
-        val host = NativeBridge(
-            context = this,
-            baseUrl = { baseUrl },
-            media = registry,
-            assetRoot = assetRoot,
-            onResolve = { id, payloadJson ->
-                postJs(
-                    "window.__recordlyNativeResolve(" +
-                        JSONObject.quote(id) + "," + JSONObject.quote(payloadJson) + ")",
-                )
-            },
-            onReject = { id, message ->
-                postJs(
-                    "window.__recordlyNativeReject(" +
-                        JSONObject.quote(id) + "," + JSONObject.quote(message) + ")",
-                )
-            },
-            onEmit = { channel, payloadJson ->
-                postJs(
-                    "window.__recordlyNativeEmit(" +
-                        JSONObject.quote(channel) + "," + JSONObject.quote(payloadJson) + ")",
-                )
-            },
-            tokenProvider = { token },
-            requestMicrophonePermission = ::requestMicrophoneAccess,
-        )
         bridge = host
         // The capture service outlives page reloads, so it reaches the page
         // through whichever bridge is current.
-        CaptureSession.emitter = { channel, payload -> host.emit(channel, payload) }
+        val emitter: (String, JSONObject) -> Unit = { channel, payload ->
+            host.emit(channel, payload)
+        }
+        captureEmitter = emitter
+        CaptureSession.emitter = emitter
         // Bind before loadUrl: the interface must exist while the document is
         // being parsed, and the shell snapshots it in the head.
         webView.addJavascriptInterface(host, HOST_NAME)
@@ -800,7 +902,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun postJs(script: String) {
-        webView.post { webView.evaluateJavascript(script, null) }
+        if (isDestroyed || isFinishing || !::webView.isInitialized) return
+        webView.post {
+            if (isDestroyed || isFinishing) return@post
+            webView.evaluateJavascript(script, null)
+        }
     }
 
     // ------------------------------------------------------------------ //
@@ -916,9 +1022,14 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             // Returning true keeps the app alive; the WebView itself is dead.
             Log.e(TAG, "renderer process gone (crashed=${detail.didCrash()})")
-            (view.parent as? ViewGroup)?.removeView(view)
-            view.destroy()
-            recreate()
+            if (!rendererDestroyed) {
+                rendererDestroyed = true
+                (view.parent as? ViewGroup)?.removeView(view)
+                runCatching { view.destroy() }
+            }
+            if (!isFinishing && !isDestroyed && !isChangingConfigurations) {
+                recreate()
+            }
             return true
         }
     }
@@ -943,6 +1054,10 @@ class MainActivity : ComponentActivity() {
     // ------------------------------------------------------------------ //
 
     private fun showFatal(error: Throwable) {
+        if (isDestroyed || isFinishing) {
+            Log.e(TAG, "fatal after the activity was destroyed", error)
+            return
+        }
         val message = TextView(this).apply {
             setBackgroundColor(Color.BLACK)
             setTextColor(Color.WHITE)
@@ -991,10 +1106,138 @@ class MainActivity : ComponentActivity() {
  */
 internal object ExternalUrlPolicy {
 
+    /**
+     * True for loopback and other non-public literal hosts that must never be
+     * handed to the external browser. Handles bracket/trailing-dot forms,
+     * `localhost`, the full 127/8 range, `0.0.0.0`, octal/hex/decimal IPv4
+     * shorthand (`2130706433`, `127.1`, `0177.0.0.1`), IPv4-mapped IPv6 and
+     * private/link-local literals. Arbitrary hostnames are never resolved via
+     * DNS; only strings that parse as numeric IP literals reach [InetAddress].
+     */
     fun isLoopbackHost(host: String?): Boolean {
-        val normalized = host?.trim()?.lowercase() ?: return false
-        return normalized == "127.0.0.1" || normalized == "localhost" ||
-            normalized == "::1" || normalized == "[::1]"
+        var normalized = host?.trim()?.lowercase() ?: return false
+        if (normalized.startsWith("[")) {
+            val closing = normalized.indexOf(']')
+            if (closing <= 1) return false
+            normalized = normalized.substring(1, closing)
+        } else if (normalized.count { it == ':' } == 1) {
+            // host:port (unbracketed IPv6 always has at least two colons).
+            normalized = normalized.substringBefore(':')
+        }
+        while (normalized.endsWith(".")) {
+            normalized = normalized.dropLast(1)
+        }
+        if (normalized.isEmpty()) return false
+        if (normalized == "localhost" || normalized.endsWith(".localhost")) return true
+        parseIpv4(normalized)?.let { return isNonPublicIpv4(it) }
+        if (normalized.contains(':')) {
+            // Strip an IPv6 zone id before parsing (e.g. fe80::1%wlan0).
+            val literal = normalized.substringBefore('%')
+            if (literal.isEmpty() || !looksLikeIpv6Literal(literal)) return false
+            return try {
+                val address = InetAddress.getByName(literal)
+                isNonPublicAddress(address)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return false
+    }
+
+    /** POSIX inet_aton-style IPv4 parser; returns the 32-bit address or null. */
+    private fun parseIpv4(host: String): Int? {
+        val parts = host.split('.')
+        if (parts.isEmpty() || parts.size > 4) return null
+        val values = LongArray(parts.size)
+        for (index in parts.indices) {
+            val raw = parts[index]
+            if (raw.isEmpty()) return null
+            values[index] = parseIpv4Part(raw) ?: return null
+        }
+        if (parts.size == 1) {
+            if (values[0] > 0xFFFFFFFFL) return null
+            return values[0].toInt()
+        }
+        for (index in 0 until parts.size - 1) {
+            if (values[index] > 0xFF) return null
+        }
+        val remainingBytes = 5 - parts.size
+        val maxLast = (1L shl (8 * remainingBytes)) - 1L
+        if (values[parts.size - 1] > maxLast) return null
+        var result = 0L
+        for (index in 0 until parts.size - 1) {
+            result = (result shl 8) or values[index]
+        }
+        result = (result shl (8 * remainingBytes)) or values[parts.size - 1]
+        return result.toInt()
+    }
+
+    private fun parseIpv4Part(raw: String): Long? {
+        val value = when {
+            raw.startsWith("0x") -> {
+                val digits = raw.substring(2)
+                if (digits.isEmpty() || digits.length > 8) return null
+                if (!digits.all { it in '0'..'9' || it in 'a'..'f' }) return null
+                digits.toLongOrNull(16) ?: return null
+            }
+            raw.length > 1 && raw.startsWith("0") -> {
+                if (raw.length > 12) return null
+                if (!raw.all { it in '0'..'7' }) return null
+                raw.toLongOrNull(8) ?: return null
+            }
+            else -> {
+                if (raw.length > 10) return null
+                if (!raw.all { it in '0'..'9' }) return null
+                raw.toLongOrNull(10) ?: return null
+            }
+        }
+        return value
+    }
+
+    private fun isNonPublicIpv4(value: Int): Boolean {
+        val first = (value ushr 24) and 0xFF
+        val second = (value ushr 16) and 0xFF
+        return first == 0 ||
+            first == 10 ||
+            first == 127 ||
+            (first == 169 && second == 254) ||
+            (first == 172 && second in 16..31) ||
+            (first == 192 && second == 168) ||
+            first >= 224
+    }
+
+    private fun looksLikeIpv6Literal(value: String): Boolean {
+        if (value.count { it == ':' } < 2) return false
+        return value.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }
+    }
+
+    private fun isNonPublicAddress(address: InetAddress): Boolean {
+        if (address.isLoopbackAddress || address.isAnyLocalAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = address.address
+        if (bytes.size == 16) {
+            // IPv6 unique-local fc00::/7.
+            if ((bytes[0].toInt() and 0xFE) == 0xFC) return true
+            // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d).
+            val zeroPrefix = (0 until 10).all { bytes[it].toInt() == 0 }
+            if (zeroPrefix) {
+                val mapped = (bytes[10].toInt() and 0xFF) == 0xFF &&
+                    (bytes[11].toInt() and 0xFF) == 0xFF
+                val compatible = bytes[10].toInt() == 0 && bytes[11].toInt() == 0
+                if (mapped || compatible) {
+                    val ipv4 = ((bytes[12].toInt() and 0xFF) shl 24) or
+                        ((bytes[13].toInt() and 0xFF) shl 16) or
+                        ((bytes[14].toInt() and 0xFF) shl 8) or
+                        (bytes[15].toInt() and 0xFF)
+                    if (isNonPublicIpv4(ipv4)) return true
+                }
+            }
+        }
+        return false
     }
 
     fun isSafeExternalScheme(scheme: String?): Boolean = when (scheme?.trim()?.lowercase()) {

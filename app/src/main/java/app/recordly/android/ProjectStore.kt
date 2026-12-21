@@ -200,9 +200,11 @@ class ProjectStore(
         meta.put(LOOK_MIGRATION_FLAG, true)
         meta.put(MOTION_MIGRATION_FLAG, true)
 
-        val thumbnailPath = thumbnailDataUrl?.let { writeThumbnail(id, it) }
-
-        return try {
+        // Prepare the document and decode the thumbnail before touching disk, so
+        // a malformed payload cannot leave a half-written project behind.
+        val portableText: String
+        val thumbnailBytes: ByteArray?
+        try {
             // Deep copy so the caller's object is untouched, then drop the
             // ephemeral origin: what lands on disk must not remember a port.
             val portable = JSONObject(data.toString())
@@ -214,7 +216,49 @@ class ProjectStore(
             // it on save keeps the document self-describing for reopens and for
             // projects authored on desktop with `showCursor: true`.
             TouchPresentation.applyToProject(portable)
-            writeAtomically(file, portable.toString())
+            portableText = portable.toString()
+            thumbnailBytes = thumbnailDataUrl?.let { decodeThumbnail(it) }
+        } catch (error: Exception) {
+            Log.w(TAG, "save failed", error)
+            return failureJson(error.message ?: "Could not save project")
+        }
+
+        val thumbFile = media.ownedFile("$THUMBS/$id.png")
+        // AtomicFile.openRead() restores a crash-left `.bak` into the main
+        // file, so a project that exists only as `.bak` still has previous
+        // content to restore on rollback. Track the content itself, not just
+        // whether the main file existed before.
+        val previousBody: ByteArray? = if (file.isFile || File(file.path + ".bak").isFile) {
+            runCatching { AtomicFile(file).openRead().use { it.readBytes() } }.getOrNull()
+                ?: return failureJson("Could not read the existing project")
+        } else {
+            null
+        }
+        val previousThumb: ByteArray? = if (thumbFile.isFile || File(thumbFile.path + ".bak").isFile) {
+            runCatching { AtomicFile(thumbFile).openRead().use { it.readBytes() } }.getOrNull()
+                ?: return failureJson("Could not read the existing thumbnail")
+        } else {
+            null
+        }
+        var thumbnailWritten = false
+        var bodyWritten = false
+        var metaCommitted = false
+
+        return try {
+            val thumbnailPath = if (thumbnailBytes != null) {
+                try {
+                    writeAtomically(thumbFile, thumbnailBytes)
+                    thumbnailWritten = true
+                    "$THUMBS/$id.png"
+                } catch (error: Exception) {
+                    Log.w(TAG, "cannot write thumbnail", error)
+                    null
+                }
+            } else {
+                null
+            }
+            writeAtomically(file, portableText)
+            bodyWritten = true
             val currentRevision = revision(file)
             val retainedThumbnail = meta.optString("thumbnailPath", "").takeIf {
                 it.isNotEmpty() && meta.optString("thumbnailRevision", "") == currentRevision &&
@@ -229,8 +273,13 @@ class ProjectStore(
                 meta.remove("thumbnailRevision")
             }
             writeMeta(id, meta)
-            if (savedThumbnail == null) media.ownedFile("$THUMBS/$id.png").delete()
-            setCurrentPath(file.path)
+            metaCommitted = true
+            if (savedThumbnail == null) {
+                thumbFile.delete()
+                File(thumbFile.path + ".bak").delete()
+            }
+            runCatching { setCurrentPath(file.path) }
+                .onFailure { Log.w(TAG, "could not record current project path", it) }
 
             JSONObject().apply {
                 put("success", true)
@@ -241,11 +290,41 @@ class ProjectStore(
             }
         } catch (error: Exception) {
             Log.w(TAG, "save failed", error)
-            JSONObject().apply {
-                put("success", false)
-                put("message", error.message ?: "Could not save project")
+            // Best-effort rollback so a failed meta write does not leave a new
+            // body beside stale metadata (or a fresh body on disk with no meta).
+            if (!metaCommitted) runCatching {
+                if (bodyWritten) {
+                    if (previousBody != null) {
+                        writeAtomically(file, previousBody)
+                    } else {
+                        file.delete()
+                        File(file.path + ".bak").delete()
+                    }
+                }
+                if (thumbnailWritten) {
+                    if (previousThumb != null) {
+                        writeAtomically(thumbFile, previousThumb)
+                    } else {
+                        thumbFile.delete()
+                        File(thumbFile.path + ".bak").delete()
+                    }
+                }
+            }.onFailure { Log.w(TAG, "could not roll back failed save", it) }
+            if (!metaCommitted && existing == null) {
+                runCatching { file.delete() }
+                runCatching { File(file.path + ".bak").delete() }
+                runCatching { File(root, "$id$META_SUFFIX").delete() }
+                runCatching { File(root, "$id$META_SUFFIX.bak").delete() }
+                runCatching { thumbFile.delete() }
+                runCatching { File(thumbFile.path + ".bak").delete() }
             }
+            failureJson(error.message ?: "Could not save project")
         }
+    }
+
+    private fun failureJson(message: String): JSONObject = JSONObject().apply {
+        put("success", false)
+        put("message", message)
     }
 
     fun create(data: JSONObject, thumbnailDataUrl: String?): JSONObject =
@@ -255,6 +334,7 @@ class ProjectStore(
      * Save As. `mode = "rename"` renames the current project in place;
      * `"copy"` (the default) writes a new project and leaves the original.
      */
+    @Synchronized
     fun saveNamed(
         data: JSONObject,
         projectName: String,
@@ -365,16 +445,30 @@ class ProjectStore(
         } else {
             emptySet()
         }
+        val currentCanonical = currentPath()?.let { current ->
+            runCatching { File(current).canonicalPath }.getOrDefault(current)
+        }
         for ((path, file) in selected) {
             val id = idOf(file)
-            val removed = file.delete()
+            // AtomicFile keeps a `.bak` shadow; removing only the main body
+            // would let load() resurrect the trashed project from it. Delete
+            // the backup first so a failed backup delete leaves the project
+            // intact rather than half-gone.
+            val backup = File(file.path + ".bak")
+            val backupExisted = backup.isFile
+            val backupDeleted = !backupExisted || backup.delete()
+            val mainExisted = file.isFile
+            val mainDeleted = backupDeleted && (!mainExisted || file.delete())
+            val removed = mainDeleted && backupDeleted && (mainExisted || backupExisted)
             if (removed) {
                 deleted.put(path)
                 if (id != null) {
                     File(root, "$id$META_SUFFIX").delete()
+                    File(root, "$id$META_SUFFIX.bak").delete()
                     media.ownedFile("$THUMBS/$id.png").delete()
+                    media.ownedFile("$THUMBS/$id.png.bak").delete()
                 }
-                if (path == currentPath()) setCurrentPath(null)
+                if (currentCanonical != null && currentCanonical == file.path) setCurrentPath(null)
             } else {
                 // `errors` is a string list upstream; the renderer joins it.
                 errors.put("Could not delete ${file.name}")
@@ -515,9 +609,32 @@ class ProjectStore(
     /** Bring a project chosen through Android's document picker into the library. */
     @Synchronized
     fun importSelected(source: File, displayName: String): JSONObject {
+        if (!source.isFile) {
+            return JSONObject().put("success", false).put("error", "Invalid project file")
+        }
+        if (source.length() > MAX_PROJECT_BYTES) {
+            return JSONObject().put("success", false).put("error", "Project file is too large to import")
+        }
         val project = try {
-            JSONTokener(source.readText().removePrefix("\uFEFF")).nextValue() as? JSONObject
-        } catch (error: Throwable) {
+            val text = java.io.ByteArrayOutputStream().use { out ->
+                source.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_PROJECT_BYTES) {
+                            return JSONObject().put("success", false)
+                                .put("error", "Project file is too large to import")
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+                out.toByteArray().toString(Charsets.UTF_8)
+            }.removePrefix("\uFEFF")
+            JSONTokener(text).nextValue() as? JSONObject
+        } catch (error: Exception) {
             null
         }
         if (project == null || project.optJSONObject("editor") == null) {
@@ -600,9 +717,11 @@ class ProjectStore(
         if (raw.isEmpty()) return null
         val mediaPath = when {
             raw.startsWith(baseUrl() + MediaRegistry.MEDIA_PREFIX) ->
-                raw.removePrefix(baseUrl() + MediaRegistry.MEDIA_PREFIX).substringBefore('?')
+                raw.removePrefix(baseUrl() + MediaRegistry.MEDIA_PREFIX)
+                    .substringBefore('?').substringBefore('#')
             raw.startsWith(MediaRegistry.MEDIA_PREFIX) ->
-                raw.removePrefix(MediaRegistry.MEDIA_PREFIX).substringBefore('?')
+                raw.removePrefix(MediaRegistry.MEDIA_PREFIX)
+                    .substringBefore('?').substringBefore('#')
             else -> null
         }
         val candidate = if (mediaPath != null) {
@@ -649,7 +768,8 @@ class ProjectStore(
                     if (raw.isEmpty()) return
                     val localUrl = raw.startsWith(baseUrl() + MediaRegistry.MEDIA_PREFIX)
                     if (EXTERNAL_SCHEME.containsMatchIn(raw) && !localUrl) return
-                    if (!SOURCE_MEDIA.matches(raw)) return
+                    val pathOnly = raw.substringBefore('?').substringBefore('#')
+                    if (!SOURCE_MEDIA.matches(pathOnly)) return
                     val file = resolveProjectMedia(raw) ?: return
                     addSource(file)
                 }
@@ -667,11 +787,13 @@ class ProjectStore(
 
     /** The library's spelling of a media file: `/data/user/0/...`, never `/data/data/...`. */
     private fun appPathOf(file: File): String? {
-        val exposed = media.expose(file) ?: return null
-        return if (exposed.startsWith(MediaRegistry.LINK_PREFIX)) {
+        // Non-mutating: only files already under the media root or already in
+        // the link index may be named. Never expose/register arbitrary files.
+        val relative = media.libraryRelative(file) ?: return null
+        return if (relative.startsWith(MediaRegistry.LINK_PREFIX)) {
             file.path
         } else {
-            media.ownedFile(exposed).path
+            media.ownedFile(relative).path
         }
     }
 
@@ -836,6 +958,21 @@ class ProjectStore(
     }
 
     /**
+     * Public, serialized form of [referencedMediaCanonicalPaths] for the
+     * bridge's recording removal/trash sweep protection checks.
+     */
+    @Synchronized
+    fun referencedMediaCanonicalPathsForProtection(): Set<String>? =
+        referencedMediaCanonicalPaths()
+
+    /**
+     * Runs [block] while holding this store's monitor, so a caller can keep a
+     * saved-project reference check and the file deletion/move it authorizes
+     * atomic against a concurrent [save]/[trash].
+     */
+    fun <T> withLibraryLock(block: () -> T): T = synchronized(this) { block() }
+
+    /**
      * Canonical paths of every media file any surviving project references, or
      * `null` when a project cannot be read — callers must treat `null` as
      * "references unknown" and delete nothing.
@@ -893,8 +1030,13 @@ class ProjectStore(
         for (index in 0 until protectedSources.length()) {
             val raw = protectedSources.optString(index, "")
             if (raw.isEmpty()) continue
-            val file = resolveProjectMedia(raw) ?: runCatching { File(raw).canonicalFile }.getOrNull()
-            if (file != null && file.isFile) appPathOf(file)?.let(preserved::add)
+            val file = resolveProjectMedia(raw)
+                ?: runCatching { File(raw).canonicalFile }.getOrNull()
+            // Confine plain paths too: never expose or protect arbitrary
+            // app-readable files outside the media root / known links.
+            if (file != null && file.isFile && media.isWithinRootOrKnownLink(file)) {
+                appPathOf(file)?.let(preserved::add)
+            }
         }
         return preserved
     }
@@ -1042,18 +1184,7 @@ class ProjectStore(
 
     /** Accepts a `data:image/png;base64,...` URL and stores the bytes. */
     private fun writeThumbnail(id: String, dataUrl: String): String? {
-        if (!dataUrl.startsWith("data:image/png;base64,", ignoreCase = true)) return null
-        val comma = dataUrl.indexOf(',')
-        val payload = dataUrl.substring(comma + 1)
-        val bytes = try {
-            Base64.decode(payload, Base64.DEFAULT)
-        } catch (error: IllegalArgumentException) {
-            Log.w(TAG, "invalid thumbnail data URL", error)
-            return null
-        }
-        if (bytes.size < PNG_SIGNATURE.size ||
-            !bytes.copyOfRange(0, PNG_SIGNATURE.size).contentEquals(PNG_SIGNATURE)
-        ) return null
+        val bytes = decodeThumbnail(dataUrl) ?: return null
         val relative = "$THUMBS/$id.png"
         return try {
             writeAtomically(media.ownedFile(relative), bytes)
@@ -1064,6 +1195,32 @@ class ProjectStore(
         }
     }
 
+    /** Decodes a thumbnail data URL with size caps before allocating base64 bytes. */
+    private fun decodeThumbnail(dataUrl: String): ByteArray? {
+        if (!dataUrl.startsWith("data:image/png;base64,", ignoreCase = true)) return null
+        if (dataUrl.length > MAX_THUMBNAIL_DATA_URL_CHARS) {
+            Log.w(TAG, "refusing oversized thumbnail data URL (${dataUrl.length} chars)")
+            return null
+        }
+        val comma = dataUrl.indexOf(',')
+        if (comma < 0) return null
+        val payload = dataUrl.substring(comma + 1)
+        val bytes = try {
+            Base64.decode(payload, Base64.DEFAULT)
+        } catch (error: IllegalArgumentException) {
+            Log.w(TAG, "invalid thumbnail data URL", error)
+            return null
+        }
+        if (bytes.size > MAX_THUMBNAIL_BYTES) {
+            Log.w(TAG, "refusing oversized thumbnail (${bytes.size} bytes)")
+            return null
+        }
+        if (bytes.size < PNG_SIGNATURE.size ||
+            !bytes.copyOfRange(0, PNG_SIGNATURE.size).contentEquals(PNG_SIGNATURE)
+        ) return null
+        return bytes
+    }
+
     private companion object {
         const val TAG = "ProjectStore"
         const val KEY_CURRENT = "currentProjectPath"
@@ -1072,6 +1229,9 @@ class ProjectStore(
         const val THUMBS = "thumbs"
         const val THUMB_WIDTH = 640
         const val THUMB_HEIGHT = 480
+        const val MAX_PROJECT_BYTES = 16L * 1024 * 1024
+        const val MAX_THUMBNAIL_DATA_URL_CHARS = 6 * 1024 * 1024
+        const val MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024
 
         /** Playable media a project may reference (`canonicalMediaSources.ts`). */
         val SOURCE_MEDIA = Regex(

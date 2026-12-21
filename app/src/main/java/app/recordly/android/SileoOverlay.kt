@@ -85,6 +85,10 @@ object CameraPermissionNotice {
  * The setup is removed before capture starts. Pause/stop remain in the
  * foreground notification; see `docs/ANDROID.md`.
  */
+// Singleton deliberately owns the overlay window views for the process while a
+// setup/HUD is attached; hideLocked()/detach() remove and clear them, and the
+// activity/root references are WeakReferences.
+@SuppressLint("StaticFieldLeak")
 object SileoOverlay {
 
     private const val TAG = "SileoOverlay"
@@ -143,6 +147,7 @@ object SileoOverlay {
     private var starting = false
 
     private var pendingStartRunnable: Runnable? = null
+    private var readyTimeoutRunnable: Runnable? = null
 
     @Volatile
     private var lastBaseUrl: String? = null
@@ -973,17 +978,40 @@ object SileoOverlay {
         webView.loadUrl("$baseUrl/recorder.html")
 
         // A page that never reports ready would otherwise stay open silently.
-        main.postDelayed({
-            if (host === entry && !entry.ready) {
+        val readyTimeout = Runnable {
+            if (host === entry && !entry.ready && !entry.finished.get()) {
                 Log.w(TAG, "recorder page did not become ready")
                 hideLocked()
                 CaptureSession.showHud()
             }
-        }, READY_TIMEOUT_MS)
+        }
+        readyTimeoutRunnable = readyTimeout
+        main.postDelayed(readyTimeout, READY_TIMEOUT_MS)
     }
 
     private fun hideLocked() {
         hideHudPanel(immediate = true)
+        readyTimeoutRunnable?.let { main.removeCallbacks(it) }
+        readyTimeoutRunnable = null
+        // A setup torn down before its 480 ms start delay fires (close, Back,
+        // Home/background, activity detach, readiness fallback) must withdraw
+        // that queued start: otherwise CaptureSession.start() would still run
+        // and bring up the consent dialog after the user already backed out.
+        // A successful start has already cleared pendingStartRunnable and is
+        // in CaptureSession's pending-start/recording state, which is left
+        // untouched here (showRecordingHud calls hideLocked as its handoff).
+        pendingStartRunnable?.let { pending ->
+            main.removeCallbacks(pending)
+            pendingStartRunnable = null
+            if (
+                !CaptureSession.isRecording() &&
+                CaptureSession.phase == CaptureSession.Phase.IDLE &&
+                !CaptureSession.isStarting()
+            ) {
+                starting = false
+                CaptureSession.clearOverlayTake()
+            }
+        }
         val current = host ?: return
         if (!current.finished.compareAndSet(false, true)) return
         host = null
@@ -1037,6 +1065,8 @@ object SileoOverlay {
             main.post {
                 if (host !== entry) return@post
                 entry.ready = true
+                readyTimeoutRunnable?.let { main.removeCallbacks(it) }
+                readyTimeoutRunnable = null
                 // The pill is already at the top. This only tells the page
                 // which phase it is in; there is no window travel to animate.
                 entry.webView?.evaluateJavascript(
@@ -1260,7 +1290,7 @@ object SileoOverlay {
 
         @JavascriptInterface
         fun close() {
-            main.post { if (host === entry) hideLocked() }
+            main.post { if (host === entry || host == null) hideLocked() }
         }
 
         @JavascriptInterface
@@ -1324,6 +1354,7 @@ object SileoOverlay {
                 override fun run() {
                     if (pendingStartRunnable !== this) return
                     pendingStartRunnable = null
+                    if (host !== entry || entry.finished.get() || !starting) return
                     val request = try {
                         CaptureSession.start(context, microphone)
                     } catch (error: Throwable) {

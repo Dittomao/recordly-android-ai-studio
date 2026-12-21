@@ -210,6 +210,16 @@ object CaptureSession {
     @Volatile
     var emitter: ((String, JSONObject) -> Unit)? = null
 
+    /**
+     * Clears [emitter] only if it is still [expected], so a destroyed activity
+     * cannot detach a newer bridge installed during recreation.
+     */
+    fun clearEmitter(expected: ((String, JSONObject) -> Unit)?) {
+        synchronized(lock) {
+            if (emitter === expected) emitter = null
+        }
+    }
+
     // --- activity wiring (set by MainActivity, cleared with it) ---------- //
 
     /**
@@ -263,6 +273,14 @@ object CaptureSession {
     // --- in-flight requests --------------------------------------------- //
 
     private val lock = Any()
+
+    /**
+     * Serializes pause/resume service calls and their phase transitions so two
+     * concurrent commands cannot leave [phase] opposite to the service.
+     * Separate from [lock] because the service calls block.
+     */
+    private val commandLock = Any()
+
     private var pendingStart: CompletableFuture<JSONObject>? = null
     private var pendingMicrophone = false
     private var pendingPermissions: CompletableFuture<Map<String, Boolean>>? = null
@@ -581,42 +599,42 @@ object CaptureSession {
     // Pause / resume
     // ------------------------------------------------------------------ //
 
-    fun pause(): JSONObject {
+    fun pause(): JSONObject = synchronized(commandLock) {
         if (phase != Phase.RECORDING) {
-            return if (phase == Phase.PAUSED) JSONObject().put("success", true)
+            return@synchronized if (phase == Phase.PAUSED) JSONObject().put("success", true)
             else failure("No screen recording is active")
         }
         val started = ScreenCaptureService.pauseCapture()
         if (!started) {
             Log.w(TAG, "pause was refused by the capture service (phase=$phase)")
             noteDiag("pause refused phase=$phase")
-            return failure("Could not pause the screen recording")
+            return@synchronized failure("Could not pause the screen recording")
         }
         synchronized(lock) {
             if (phase == Phase.RECORDING) phase = Phase.PAUSED
         }
         Log.i(TAG, "paused")
         noteDiag("paused")
-        return JSONObject().put("success", true)
+        JSONObject().put("success", true)
     }
 
-    fun resume(): JSONObject {
+    fun resume(): JSONObject = synchronized(commandLock) {
         if (phase != Phase.PAUSED) {
-            return if (phase == Phase.RECORDING) JSONObject().put("success", true)
+            return@synchronized if (phase == Phase.RECORDING) JSONObject().put("success", true)
             else failure("No screen recording is active")
         }
         val error = ScreenCaptureService.resumeCapture()
         if (error != null) {
             Log.w(TAG, "resume failed: $error (phase=$phase)")
             noteDiag("resume failed: $error")
-            return failure(error)
+            return@synchronized failure(error)
         }
         synchronized(lock) {
             if (phase == Phase.PAUSED) phase = Phase.RECORDING
         }
         Log.i(TAG, "resumed")
         noteDiag("resumed")
-        return JSONObject().put("success", true)
+        JSONObject().put("success", true)
     }
 
     /**
@@ -687,10 +705,7 @@ object CaptureSession {
 
     /** Called by the service once the file is on disk. */
     fun onCaptureStopped(file: File?) {
-        phase = Phase.IDLE
         if (file != null) {
-            lastOutput = file
-            synchronized(lock) { lastOutputClaimed = false }
             lastTakeSizeBytes = file.length()
             lastTakeDurationMs = CaptureMath.durationMs(file)
             lastTakeEndedAtMs = System.currentTimeMillis()
@@ -702,24 +717,44 @@ object CaptureSession {
             noteDiag("recording stopped with no video")
         }
         val result = if (file != null) ok(file) else failure("The recording produced no video")
-        val wasFallbackOwned = synchronized(lock) {
-            fallbackStopOwned.also { fallbackStopOwned = false }
+        var openEditor = false
+        var wasFallbackOwned = false
+        var adopted = false
+        var pendingStopFuture: CompletableFuture<JSONObject>? = null
+        // Update output, claims, recoverability and finish the pending stop
+        // under one lock. phase = IDLE is published LAST, inside the same
+        // lock, so a concurrent stop/start cannot observe IDLE before the
+        // output and ownership state are recorded.
+        synchronized(lock) {
+            if (file != null) {
+                lastOutput = file
+                lastOutputClaimed = false
+            }
+            wasFallbackOwned = fallbackStopOwned.also { fallbackStopOwned = false }
+            openEditor = openEditorOnStop.also { openEditorOnStop = false }
+            // Ownership, once: a JS-owned stop is adopted by the waiting page;
+            // a fallback-owned or overlay stop — and a stop nobody was waiting
+            // for — is delivered natively. Completing the fallback's own future
+            // must not count as adoption: nobody with a page is awaiting it,
+            // which is exactly how the file used to be lost while the activity
+            // sat running (recoverable was never set, so the next launch was
+            // the first chance to open it).
+            val jsOwned = !wasFallbackOwned && !openEditor
+            pendingStopFuture = pendingStop.also { pendingStop = null }
+            val success = result.optBoolean("success", false)
+            adopted = success && pendingStopFuture != null
+            if (adopted && jsOwned) {
+                lastOutputClaimed = true
+            }
+            val nativeDelivered = file != null && (openEditor || wasFallbackOwned || !adopted)
+            if (nativeDelivered) {
+                recoverable = file
+            }
+            phase = Phase.IDLE
         }
-        val openEditor = openEditorOnStop
-        openEditorOnStop = false
-        // Ownership, once: a JS-owned stop is adopted by the waiting page;
-        // a fallback-owned or overlay stop — and a stop nobody was waiting
-        // for — is delivered natively. Completing the fallback's own future
-        // must not count as adoption: nobody with a page is awaiting it,
-        // which is exactly how the file used to be lost while the activity
-        // sat running (recoverable was never set, so the next launch was
-        // the first chance to open it).
-        val jsOwned = !wasFallbackOwned && !openEditor
-        val adopted = finishStop(result, markClaimedByPage = jsOwned)
-        val nativeDelivered = file != null && (openEditor || wasFallbackOwned || !adopted)
-        if (nativeDelivered) {
-            synchronized(lock) { recoverable = file }
-        }
+        // Complete the stop future outside the lock (waiters may immediately
+        // call back into CaptureSession).
+        pendingStopFuture?.complete(result)
         emit(EVENT_RECORDING_STATE, JSONObject().put("recording", false))
         // The running activity adopts any queued recoverable here (claim-
         // guarded), and the finished hook below is the second, idempotent

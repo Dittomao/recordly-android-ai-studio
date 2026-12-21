@@ -86,13 +86,41 @@ class SettingsStore(context: Context) {
         const val KEY_CAMERA_CENTER_Y = "cameraCenterY"
         const val KEY_HUD_CENTER_X = "hudCenterX"
         const val KEY_HUD_CENTER_Y = "hudCenterY"
+
+        /**
+         * Process-wide lock: multiple components (bridge, Sileo overlay, camera
+         * bubble, capture service, activity) each construct their own
+         * SettingsStore, so a per-instance monitor would not prevent a
+         * read-modify-write race on [PREF_RECORDING].
+         */
+        private val RECORDING_PREFS_LOCK = Any()
     }
 
     fun mergeRecordingPreference(key: String, value: Any?) {
-        val current = get(PREF_RECORDING)
-        val merged = if (current is JSONObject) JSONObject(current.toString()) else JSONObject()
-        merged.put(key, value ?: JSONObject.NULL)
-        set(PREF_RECORDING, merged)
+        mergeRecordingPreferences(mapOf(key to value))
+    }
+
+    fun mergeRecordingPreferences(values: Map<String, Any?>) {
+        if (values.isEmpty()) return
+        synchronized(RECORDING_PREFS_LOCK) {
+            val current = get(PREF_RECORDING)
+            val merged = if (current is JSONObject) JSONObject(current.toString()) else JSONObject()
+            for ((key, value) in values) merged.put(key, value ?: JSONObject.NULL)
+            set(PREF_RECORDING, merged)
+        }
+    }
+
+    fun mergeRecordingPreferences(patch: JSONObject) {
+        synchronized(RECORDING_PREFS_LOCK) {
+            val current = get(PREF_RECORDING)
+            val merged = if (current is JSONObject) JSONObject(current.toString()) else JSONObject()
+            val keys = patch.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                merged.put(key, patch.opt(key) ?: JSONObject.NULL)
+            }
+            set(PREF_RECORDING, merged)
+        }
     }
 
     fun preferredMicrophoneEnabled(defaultValue: Boolean = true): Boolean {
@@ -138,8 +166,12 @@ class SettingsStore(context: Context) {
     }
 
     fun setCameraCenter(xFraction: Float, yFraction: Float) {
-        mergeRecordingPreference(KEY_CAMERA_CENTER_X, xFraction.toDouble())
-        mergeRecordingPreference(KEY_CAMERA_CENTER_Y, yFraction.toDouble())
+        mergeRecordingPreferences(
+            mapOf(
+                KEY_CAMERA_CENTER_X to xFraction.toDouble(),
+                KEY_CAMERA_CENTER_Y to yFraction.toDouble(),
+            ),
+        )
     }
 
     /** Recording HUD position as display fractions, or null before first drag. */
@@ -151,7 +183,11 @@ class SettingsStore(context: Context) {
     }
 
     fun setHudCenter(xFraction: Float, yFraction: Float) {
-        mergeRecordingPreference(KEY_HUD_CENTER_X, xFraction.toDouble())
-        mergeRecordingPreference(KEY_HUD_CENTER_Y, yFraction.toDouble())
+        mergeRecordingPreferences(
+            mapOf(
+                KEY_HUD_CENTER_X to xFraction.toDouble(),
+                KEY_HUD_CENTER_Y to yFraction.toDouble(),
+            ),
+        )
     }
 }

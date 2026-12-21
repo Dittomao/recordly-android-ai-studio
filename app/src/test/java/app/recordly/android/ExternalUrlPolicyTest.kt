@@ -70,6 +70,58 @@ class ExternalUrlPolicyTest {
     }
 
     @Test
+    fun alternateLoopbackAndShorthandLiterals_areBlocked() {
+        val bypassHosts = listOf(
+            "127.0.0.2",
+            "127.255.255.254",
+            "0.0.0.0",
+            "2130706433",
+            "127.1",
+            "0177.0.0.1",
+            "017700000001",
+            "0x7f000001",
+            "0177.0.1",
+            "localhost.",
+            "LOCALHOST.",
+            "::ffff:127.0.0.1",
+            "[::1]",
+            "::1",
+            "::0.0.0.0",
+            "::ffff:0.0.0.0",
+            "10.0.0.1",
+            "192.168.1.1",
+            "169.254.1.1",
+            "127.0.0.1.",
+        )
+        for (host in bypassHosts) {
+            assertTrue("isLoopbackHost($host)", ExternalUrlPolicy.isLoopbackHost(host))
+            assertFalse(
+                "shouldOpenExternally($host)",
+                ExternalUrlPolicy.shouldOpenExternally("https", host, true),
+            )
+        }
+    }
+
+    @Test
+    fun publicHosts_remainAllowed() {
+        val publicHosts = listOf(
+            "recordly.app",
+            "example.com",
+            "sub.example.com",
+            "8.8.8.8",
+            "8.8.8.8.",
+            "1.1.1.1",
+        )
+        for (host in publicHosts) {
+            assertFalse("isLoopbackHost($host)", ExternalUrlPolicy.isLoopbackHost(host))
+            assertTrue(
+                "shouldOpenExternally($host)",
+                ExternalUrlPolicy.shouldOpenExternally("https", host, true),
+            )
+        }
+    }
+
+    @Test
     fun safeExternalSchemes() {
         assertTrue(ExternalUrlPolicy.isSafeExternalScheme("http"))
         assertTrue(ExternalUrlPolicy.isSafeExternalScheme("https"))

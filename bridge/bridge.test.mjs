@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("./bridge.js", import.meta.url), "utf8");
 
-function createBridge({ handleNative, fetch, token }) {
+function createBridge({ handleNative, fetch, token, getSync, subscribe, globals, epoch } = {}) {
 	const calls = [];
 	const storage = new Map();
 	const window = {
@@ -14,18 +14,25 @@ function createBridge({ handleNative, fetch, token }) {
 		__recordlyNative: {
 			invoke(id, method, argsJson) {
 				const args = JSON.parse(argsJson);
-				calls.push({ method, args });
-				Promise.resolve(handleNative(method, args)).then((result) => {
-					window.__recordlyNativeResolve(id, JSON.stringify(result));
-				});
+				calls.push({ id, method, args });
+				Promise.resolve()
+					.then(() => handleNative(method, args))
+					.then(
+						(result) => window.__recordlyNativeResolve(id, JSON.stringify(result)),
+						(error) => window.__recordlyNativeReject(id, error && error.message ? error.message : String(error)),
+					);
 			},
-			getSync(method) {
+			getSync(method, argsJson) {
+				if (getSync) return getSync(method, argsJson);
 				if (method === "getBridgeToken" && token) return JSON.stringify(token);
 				return "null";
 			},
-			subscribe() {},
+			subscribe(channel) {
+				if (subscribe) subscribe(channel);
+			},
 		},
 	};
+	if (epoch !== undefined) window.__recordlyBridgeEpoch = epoch;
 	if (!handleNative) delete window.__recordlyNative;
 	vm.runInNewContext(source, {
 		window,
@@ -39,8 +46,28 @@ function createBridge({ handleNative, fetch, token }) {
 		console: { warn() {}, error() {} },
 		ArrayBuffer,
 		Uint8Array,
+		...(globals || {}),
 	});
-	return { api: window.electronAPI, calls };
+	return { api: window.electronAPI, calls, window };
+}
+
+function fakeTimers() {
+	let next = 0;
+	const active = new Map();
+	const cleared = [];
+	return {
+		setTimeout(callback, ms) {
+			const id = ++next;
+			active.set(id, { callback, ms });
+			return id;
+		},
+		clearTimeout(id) {
+			cleared.push(id);
+			active.delete(id);
+		},
+		active,
+		cleared,
+	};
 }
 
 test("the browser export card can use its own filename without a native suggestion", async () => {
@@ -173,4 +200,196 @@ test("readLocalFile fetches native URL bytes into result.data", async () => {
 	assert.equal(result.success, true);
 	assert.ok(result.data instanceof Uint8Array);
 	assert.deepEqual([...result.data], [10, 20, 30]);
+});
+
+test("request ids carry a per-document epoch so stale completions miss fresh calls", async () => {
+	const oldBridge = createBridge({
+		handleNative: () => ({ success: true, path: "/old" }),
+	});
+	await oldBridge.api.getCurrentVideoPath();
+	const oldId = oldBridge.calls[0].id;
+
+	const freshBridge = createBridge({
+		handleNative: () => new Promise(() => {}),
+	});
+	const pendingCall = freshBridge.api.getCurrentVideoPath();
+	const freshId = freshBridge.calls[0].id;
+	assert.notEqual(freshId, oldId);
+	let settled = false;
+	pendingCall.then(() => { settled = true; }, () => { settled = true; });
+
+	// NativeBridge echoes the old document's id into the new page after reload.
+	freshBridge.window.__recordlyNativeResolve(oldId, JSON.stringify({ success: true, path: "/stale" }));
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(settled, false, "a stale id must not settle a new document's call");
+
+	freshBridge.window.__recordlyNativeResolve(freshId, JSON.stringify({ success: true, path: "/fresh" }));
+	const freshResult = await pendingCall;
+	assert.equal(freshResult.success, true);
+	assert.equal(freshResult.path, "/fresh");
+});
+
+test("an injected bridge epoch namespaces request ids", async () => {
+	const { api, calls } = createBridge({
+		epoch: "doc-a",
+		handleNative: () => ({ success: true, path: "/video.mp4" }),
+	});
+	await api.getCurrentVideoPath();
+	await api.getCurrentVideoPath();
+	assert.deepEqual(calls.map(({ id }) => id), ["doc-a:1", "doc-a:2"]);
+});
+
+test("native rejection does not report optimistic success for mutating methods", async () => {
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method + " exploded"); },
+	});
+	const cases = [
+		["saveProjectFile", [{}, "take", "/projects/take.recordly"]],
+		["createProjectFile", [{}]],
+		["trashProjectFiles", [["/projects/a.recordly"]]],
+		["deleteRecordingFile", ["/recordings/a.mp4"]],
+		["finishRecordingImport", []],
+		["setApplicationPreferences", [{ showInDock: false }]],
+		["setRecordingPreferences", [{ microphoneEnabled: true }]],
+	];
+	for (const [method, args] of cases) {
+		const result = await api[method](...args);
+		assert.equal(result.success, false, method);
+		assert.match(result.error, /^native call failed: /, method);
+		assert.match(result.error, new RegExp(method + " exploded"), method);
+	}
+});
+
+test("non-mutating native rejection keeps the neutral dev fallback", async () => {
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method + " exploded"); },
+	});
+	const directory = await api.getProjectsDirectory();
+	assert.equal(directory.success, true);
+	assert.equal(directory.path, "/projects");
+	const duplicates = await api.findDuplicateRecordingSources();
+	assert.equal(duplicates.success, true);
+	assert.deepEqual([...duplicates.value], []);
+});
+
+test("a failed native sync write does not report optimistic success", () => {
+	const { api } = createBridge({
+		handleNative: () => ({ success: true }),
+		getSync: (method) => {
+			if (method === "setAppSetting") throw new Error("settings unavailable");
+			return "null";
+		},
+	});
+	const result = api.setAppSetting("k", "v");
+	assert.equal(result, null);
+	assert.ok(!result);
+});
+
+test("findDuplicateRecordingSources dev fallback uses the value key", async () => {
+	const { api } = createBridge({});
+	const result = await api.findDuplicateRecordingSources();
+	assert.equal(result.success, true);
+	assert.deepEqual([...result.value], []);
+});
+
+test("native calls time out instead of hanging forever", async () => {
+	const timers = fakeTimers();
+	const { api } = createBridge({
+		handleNative: () => new Promise(() => {}),
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const call = api.saveProjectFile([], "take", "/projects/take.recordly");
+	assert.equal(timers.active.size, 1);
+	const [timer] = [...timers.active.values()];
+	assert.equal(timer.ms, 30000);
+	timer.callback();
+	const result = await call;
+	assert.equal(result.success, false);
+	assert.match(result.error, /native call timed out: saveProjectFile/);
+	assert.equal(timers.active.size, 0);
+});
+
+test("user-interaction native calls use the long timeout", async () => {
+	const timers = fakeTimers();
+	const { api } = createBridge({
+		handleNative: () => new Promise(() => {}),
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const call = api.relinkProjectRecording("/projects/a.recordly", "/recordings/a.mp4");
+	assert.equal(timers.active.size, 1);
+	const [timer] = [...timers.active.values()];
+	assert.equal(timer.ms, 10 * 60 * 1000);
+	timer.callback();
+	const result = await call;
+	assert.equal(result.success, false);
+	assert.match(result.error, /native call timed out: relinkProjectRecording/);
+});
+
+test("settled native calls clear their timeout", async () => {
+	const timers = fakeTimers();
+	const { api } = createBridge({
+		handleNative: (method) => {
+			if (method === "getCurrentVideoPath") return { success: true, path: "/video.mp4" };
+			throw new Error(method + " exploded");
+		},
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const video = await api.getCurrentVideoPath();
+	assert.equal(video.success, true);
+	assert.equal(video.path, "/video.mp4");
+	assert.equal(timers.active.size, 0);
+	assert.equal(timers.cleared.length, 1);
+	await api.getProjectsDirectory();
+	assert.equal(timers.active.size, 0);
+});
+
+test("event subscriptions retry after a failed native subscribe", () => {
+	let attempts = 0;
+	const { api } = createBridge({
+		handleNative: () => ({ success: true }),
+		subscribe: () => {
+			attempts++;
+			if (attempts === 1) throw new Error("not ready");
+		},
+	});
+	const first = api.onEditorModeChanged(() => {});
+	assert.equal(attempts, 1);
+	const second = api.onEditorModeChanged(() => {});
+	assert.equal(attempts, 2, "the failed channel must be retried");
+	api.onEditorModeChanged(() => {});
+	assert.equal(attempts, 2, "a successful subscription is cached");
+	first();
+	second();
+});
+
+test("a failed or empty bridge token read retries on the next request", async () => {
+	let reads = 0;
+	const posts = [];
+	const { api } = createBridge({
+		handleNative: () => ({ success: true }),
+		getSync: (method) => {
+			if (method !== "getBridgeToken") return "null";
+			reads++;
+			if (reads === 1) throw new Error("token not ready");
+			if (reads === 2) return "null";
+			return JSON.stringify("tok-9");
+		},
+		fetch: async (url) => {
+			posts.push(url);
+			return { status: 200, json: async () => ({ success: true }) };
+		},
+	});
+	await api.writeExportStreamChunk("s", 0, new Uint8Array([1]));
+	assert.equal(reads, 1);
+	assert.ok(!posts[0].includes("token="));
+	await api.writeExportStreamChunk("s", 1, new Uint8Array([1]));
+	assert.equal(reads, 2);
+	assert.ok(!posts[1].includes("token="));
+	await api.writeExportStreamChunk("s", 2, new Uint8Array([1]));
+	assert.equal(reads, 3);
+	assert.ok(posts[2].endsWith("&token=tok-9"));
+	await api.writeExportStreamChunk("s", 3, new Uint8Array([1]));
+	assert.equal(reads, 3, "a valid token is cached");
+	assert.ok(posts[3].endsWith("&token=tok-9"));
 });

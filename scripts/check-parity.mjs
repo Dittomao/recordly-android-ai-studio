@@ -120,24 +120,53 @@ function devDefaultKeys(source) {
 	return [...body.matchAll(/^\t\t([A-Za-z0-9_]+):/gm)].map(entry => entry[1]);
 }
 
-/** The `when (method)` branches of both dispatch functions, not other `when`s. */
-function kotlinDispatchNames(source) {
-	const names = new Set();
-	for (const fn of ["dispatchSync", "dispatch"]) {
-		const start = source.indexOf(`private fun ${fn}(`);
-		if (start < 0) fail(`NativeBridge.kt has no ${fn} function`);
-		const open = source.indexOf("= when (method) {", start);
-		if (open < 0) fail(`NativeBridge.kt ${fn} is not a when(method)`);
-		// Both functions close with a four-space brace; nested blocks are deeper.
-		const close = source.indexOf("\n    }", open);
-		if (close < 0) fail(`NativeBridge.kt ${fn} has no closing brace`);
-		const body = source.slice(open, close);
-		// Dispatch branches sit at exactly eight spaces. A looser pattern also
-		// picks up nested `when (device)` branches inside a branch, which are not
-		// methods.
-		for (const match of body.matchAll(/^ {8}"([A-Za-z0-9_]+)"\s*->/gm)) names.add(match[1]);
-	}
-	return names;
+function syncMethodKeys(source) {
+	const match = /var SYNC_METHODS = \{([\s\S]*?)\};/.exec(source);
+	if (!match) fail("bridge.js has no SYNC_METHODS object");
+	return [...match[1].matchAll(/^\t\t([A-Za-z0-9_]+):/gm)].map(entry => entry[1]);
+}
+
+/** The `when (method)` branches of one dispatch function, not other `when`s. */
+function kotlinWhenNames(source, fn) {
+	const start = source.indexOf(`private fun ${fn}(`);
+	if (start < 0) fail(`NativeBridge.kt has no ${fn} function`);
+	const open = source.indexOf("= when (method) {", start);
+	if (open < 0) fail(`NativeBridge.kt ${fn} is not a when(method)`);
+	// Both functions close with a four-space brace; nested blocks are deeper.
+	const close = source.indexOf("\n    }", open);
+	if (close < 0) fail(`NativeBridge.kt ${fn} has no closing brace`);
+	const body = source.slice(open, close);
+	// Dispatch branches sit at exactly eight spaces. A looser pattern also
+	// picks up nested `when (device)` branches inside a branch, which are not
+	// methods.
+	return new Set([...body.matchAll(/^ {8}"([A-Za-z0-9_]+)"\s*->/gm)].map(match => match[1]));
+}
+
+function kotlinInterfaceMethods(source) {
+	return new Set(
+		[...source.matchAll(/@JavascriptInterface\s+fun\s+([A-Za-z0-9_]+)\s*\(/g)].map(match => match[1]),
+	);
+}
+
+/** `host.foo` references in bridge/android.js — the direct JS-interface surface. */
+function hostMethodRefs(source) {
+	return new Set([...source.matchAll(/\bhost\.([A-Za-z0-9_]+)/g)].map(match => match[1]));
+}
+
+/** Keys exposed on window.__recordlyNative by bridge/android.js. */
+function androidNativeMethods(source) {
+	const start = source.indexOf("window.__recordlyNative = {");
+	if (start < 0) fail("bridge/android.js has no window.__recordlyNative object");
+	const open = source.indexOf("{", start);
+	const end = source.indexOf("\n\t};", open);
+	if (end < 0) fail("bridge/android.js window.__recordlyNative has no closing brace");
+	const body = source.slice(open, end);
+	return new Set([...body.matchAll(/^\t\t([A-Za-z0-9_]+):/gm)].map(match => match[1]));
+}
+
+/** `native.<method>` calls in bridge.js — what the shim expects the host to provide. */
+function bridgeNativeTransportRefs(source) {
+	return new Set([...source.matchAll(/\bnative\.([A-Za-z0-9_]+)/g)].map(match => match[1]));
 }
 
 function duplicates(values) {
@@ -175,15 +204,26 @@ const inventory = inventoryRows.slice(1).map(row => ({
 }));
 const inventoryNames = new Set(inventory.map(entry => entry.method));
 const inventoryEvents = new Set(inventory.filter(entry => /^on[A-Z]/.test(entry.method)).map(entry => entry.method));
+const inventoryMethods = new Set([...inventoryNames].filter(name => !inventoryEvents.has(name)));
 const categories = new Map(inventory.map(entry => [entry.method, entry.category]));
 
 const bridgeSource = read("bridge/bridge.js");
 const methodNames = stringArray(bridgeSource, "METHOD_NAMES");
 const eventChannels = stringArray(bridgeSource, "EVENT_CHANNELS");
 const devDefaults = devDefaultKeys(bridgeSource);
+const syncMethods = syncMethodKeys(bridgeSource);
 const bridgeSurface = new Set([...methodNames, ...devDefaults, ...eventChannels]);
 
-const kotlinNames = kotlinDispatchNames(read("app/src/main/java/app/recordly/android/NativeBridge.kt"));
+const kotlinSource = read("app/src/main/java/app/recordly/android/NativeBridge.kt");
+const kotlinSyncNames = kotlinWhenNames(kotlinSource, "dispatchSync");
+const kotlinAsyncNames = kotlinWhenNames(kotlinSource, "dispatch");
+const kotlinNames = new Set([...kotlinSyncNames, ...kotlinAsyncNames]);
+const kotlinInterface = kotlinInterfaceMethods(kotlinSource);
+
+const androidSource = read("bridge/android.js");
+const hostRefs = hostMethodRefs(androidSource);
+const androidNative = androidNativeMethods(androidSource);
+const nativeTransport = bridgeNativeTransportRefs(bridgeSource);
 
 // --------------------------------------------------------------------------
 // Compare
@@ -193,12 +233,55 @@ const missingFromBridge = diff(inventoryNames, bridgeSurface);
 const missingEvents = diff(inventoryEvents, new Set(eventChannels));
 const bridgeExtras = sorted([...bridgeSurface].filter(name => !inventoryNames.has(name) && !ANDROID_ONLY.has(name)));
 const kotlinExtras = sorted([...kotlinNames].filter(name => !inventoryNames.has(name) && !ANDROID_ONLY.has(name)));
-const unimplemented = diff(inventoryNames, kotlinNames);
+
+// Count implementation over real methods only: event channels are push
+// channels, never dispatch branches, so they must not inflate the fallback list.
+const implementedMethods = sorted([...inventoryMethods].filter(name => kotlinNames.has(name)));
+const unimplementedMethods = diff(inventoryMethods, kotlinNames);
 
 const duplicateFailures = [
 	...duplicates(methodNames).map(name => `METHOD_NAMES: ${name}`),
 	...duplicates(eventChannels).map(name => `EVENT_CHANNELS: ${name}`),
 	...duplicates(devDefaults).map(name => `DEV_DEFAULTS: ${name}`),
+	...duplicates(syncMethods).map(name => `SYNC_METHODS: ${name}`),
+];
+
+const eventOverlaps = [
+	...sorted(eventChannels.filter(name => methodNames.includes(name))).map(
+		name => `event channel also listed in METHOD_NAMES: ${name}`,
+	),
+	...sorted(eventChannels.filter(name => devDefaults.includes(name))).map(
+		name => `event channel also listed in DEV_DEFAULTS: ${name}`,
+	),
+];
+
+const bridgeSyncSet = new Set(syncMethods);
+const syncFailures = [
+	...diff(bridgeSyncSet, kotlinSyncNames).map(name => `bridge sync method missing from Kotlin dispatchSync: ${name}`),
+	...sorted([...kotlinSyncNames].filter(name => !bridgeSyncSet.has(name) && !ANDROID_ONLY.has(name))).map(
+		name => `Kotlin dispatchSync method outside bridge SYNC_METHODS: ${name}`,
+	),
+	...sorted([...kotlinSyncNames].filter(name => kotlinAsyncNames.has(name))).map(
+		name => `Kotlin method appears in both dispatchSync and dispatch: ${name}`,
+	),
+	...sorted([...bridgeSyncSet].filter(name => !bridgeSurface.has(name))).map(
+		name => `bridge SYNC_METHODS entry is not in the bridge surface: ${name}`,
+	),
+];
+
+const interfaceFailures = [
+	...sorted([...hostRefs].filter(name => !kotlinInterface.has(name))).map(
+		name => `android.js host method missing from NativeBridge @JavascriptInterface: ${name}`,
+	),
+	...sorted([...androidNative].filter(name => !kotlinInterface.has(name))).map(
+		name => `android.js __recordlyNative method missing from NativeBridge @JavascriptInterface: ${name}`,
+	),
+	...sorted([...nativeTransport].filter(name => !androidNative.has(name))).map(
+		name => `bridge.js native transport call missing from android.js __recordlyNative: ${name}`,
+	),
+	...sorted([...nativeTransport].filter(name => !kotlinInterface.has(name))).map(
+		name => `bridge.js native transport call missing from NativeBridge @JavascriptInterface: ${name}`,
+	),
 ];
 
 /**
@@ -225,11 +308,15 @@ const strictFailures = [
 	...bridgeExtras.map(name => `bridge exposes a name outside the inventory: ${name}`),
 	...kotlinExtras.map(name => `Kotlin dispatches a name outside the inventory: ${name}`),
 	...duplicateFailures.map(name => `duplicate bridge name: ${name}`),
+	...eventOverlaps,
+	...syncFailures,
+	...interfaceFailures,
 	...assetFailures,
 ];
 
 const byCategory = new Map();
 for (const entry of inventory) {
+	if (inventoryEvents.has(entry.method)) continue;
 	if (kotlinNames.has(entry.method)) continue;
 	const bucket = byCategory.get(entry.category) || [];
 	bucket.push(entry.method);
@@ -239,6 +326,7 @@ for (const entry of inventory) {
 const report = {
 	inventory: {
 		methods: inventory.length,
+		callableMethods: inventoryMethods.size,
 		eventChannels: inventoryEvents.size,
 		categories: Object.fromEntries(
 			[...new Set(inventory.map(entry => entry.category))]
@@ -250,13 +338,18 @@ const report = {
 		methods: methodNames.length,
 		devDefaults: devDefaults.length,
 		eventChannels: eventChannels.length,
+		syncMethods: syncMethods.length,
 		surface: bridgeSurface.size,
 		extras: bridgeExtras,
 	},
 	kotlin: {
 		dispatched: kotlinNames.size,
-		implementedFromInventory: inventoryNames.size - unimplemented.length,
-		unimplemented: unimplemented.length,
+		implementedFromInventory: implementedMethods.length,
+		unimplemented: unimplementedMethods.length,
+		implementedMethods: implementedMethods.length,
+		unimplementedMethods: unimplementedMethods.length,
+		events: inventoryEvents.size,
+		eventsMissingFromBridge: missingEvents.length,
 		unimplementedByCategory: Object.fromEntries([...byCategory].map(([category, names]) => [category, names.length])),
 		extraNames: kotlinExtras,
 	},
@@ -264,6 +357,9 @@ const report = {
 		missingFromBridge,
 		missingEvents,
 		duplicateNames: duplicateFailures,
+		eventOverlaps,
+		syncDrift: syncFailures,
+		interfaceDrift: interfaceFailures,
 		staleAssets: assetFailures,
 	},
 };
@@ -272,13 +368,14 @@ if (ARGS.has("--json")) {
 	console.log(JSON.stringify({ ...report, strictFailures }, null, 2));
 } else {
 	console.log("Recordly bridge parity");
-	console.log(`  inventory : ${report.inventory.methods} methods (${report.inventory.eventChannels} events) ` +
+	console.log(`  inventory : ${report.inventory.methods} entries (${report.inventory.callableMethods} methods + ` +
+		`${report.inventory.eventChannels} events) ` +
 		Object.entries(report.inventory.categories).map(([key, value]) => `${key} ${value}`).join(", "));
 	console.log(`  bridge    : ${report.bridge.methods} methods + ${report.bridge.devDefaults} defaults + ` +
-		`${report.bridge.eventChannels} events = ${report.bridge.surface} names`);
+		`${report.bridge.eventChannels} events = ${report.bridge.surface} names (${report.bridge.syncMethods} sync)`);
 	console.log(`  kotlin    : ${report.kotlin.dispatched} dispatched, ` +
-		`${report.kotlin.implementedFromInventory}/${report.inventory.methods} inventory methods implemented, ` +
-		`${report.kotlin.unimplemented} on fallback`);
+		`${report.kotlin.implementedMethods}/${report.inventory.callableMethods} inventory methods implemented, ` +
+		`${report.kotlin.unimplementedMethods} on fallback`);
 	if (report.kotlin.unimplementedByCategory && Object.keys(report.kotlin.unimplementedByCategory).length > 0) {
 		console.log(`              fallback: ${Object.entries(report.kotlin.unimplementedByCategory)
 			.map(([key, value]) => `${key} ${value}`).join(", ")}`);

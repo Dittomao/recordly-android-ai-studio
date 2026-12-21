@@ -50,6 +50,33 @@ class MediaRegistry(
         return resolveUnder(root, relativePath)
     }
 
+    /**
+     * Non-mutating counterpart to [expose]: resolves [file] only if it is
+     * already inside [root] or is the target of an existing link-index entry.
+     * Never adds a link or rewrites the index.
+     */
+    fun libraryRelative(file: File): String? {
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return null
+        val rootCanonical = runCatching { root.canonicalFile }.getOrNull()
+        if (rootCanonical != null) {
+            val prefix = rootCanonical.path + File.separator
+            if (canonical.path.startsWith(prefix)) {
+                return canonical.path.removePrefix(prefix).replace(File.separatorChar, '/')
+            }
+        }
+        val targetPath = canonical.path
+        synchronized(lock) {
+            for ((key, value) in links) {
+                val existing = runCatching { File(value).canonicalPath }.getOrNull() ?: value
+                if (existing == targetPath) return LINK_PREFIX + key
+            }
+        }
+        return null
+    }
+
+    /** True when [file] is inside [root] or is an existing linked target. */
+    fun isWithinRootOrKnownLink(file: File): Boolean = libraryRelative(file) != null
+
     /** Makes [file] reachable and returns its `/media/...` path. */
     fun expose(file: File): String? {
         val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return null

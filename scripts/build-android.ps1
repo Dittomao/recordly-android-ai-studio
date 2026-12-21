@@ -50,8 +50,9 @@ $rendererAssets = Join-Path $androidRoot 'app\src\main\assets\renderer'
 $bridgeSource = Join-Path $projectRoot 'bridge\bridge.js'
 $androidBridgeSource = Join-Path $projectRoot 'bridge\android.js'
 $bridgeAsset = Join-Path $rendererAssets 'bridge-host\bridge.js'
+$androidBridgeAsset = Join-Path $rendererAssets 'bridge-host\android.js'
 $needsRenderer = $allowRendererRebuild -and (-not (Test-Path -LiteralPath $rendererIndex) -or
-    -not (Test-Path -LiteralPath $bridgeAsset))
+    -not (Test-Path -LiteralPath $bridgeAsset) -or -not (Test-Path -LiteralPath $androidBridgeAsset))
 if ($allowRendererRebuild -and -not $needsRenderer -and (Test-Path -LiteralPath $rendererIndex)) {
     $rendererTime = (Get-Item -LiteralPath $rendererIndex).LastWriteTimeUtc
     $sourceRoot = Join-Path $projectRoot 'recordly-upstream\src'
@@ -134,7 +135,9 @@ foreach ($name in @('JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'GRADLE_USER_HOME', 'GRADL
 }
 try {
     $env:JAVA_HOME = $javaRoot
-    $env:JAVA_TOOL_OPTIONS = "$env:JAVA_TOOL_OPTIONS -Duser.home=$userRoot".Trim()
+    $escapedUserRoot = $userRoot -replace '"', '\"'
+    $userHomeOption = '-Duser.home="' + $escapedUserRoot + '"'
+    $env:JAVA_TOOL_OPTIONS = "$env:JAVA_TOOL_OPTIONS $userHomeOption".Trim()
     $env:GRADLE_USER_HOME = Join-Path $androidRoot '.gradle-home'
     $existingCache = Join-Path $userRoot '.gradle\caches'
     if (Test-Path -LiteralPath $existingCache) { $env:GRADLE_RO_DEP_CACHE = $existingCache }

@@ -209,9 +209,23 @@ object ExportStreams {
         val context = appContext ?: return failure("The app is not running")
         val file = withinTemp(context, tempPath)
             ?: return failure("Temp path is not an app-managed export temp")
-        closedSizes.remove(runCatching { file.canonicalPath }.getOrDefault(file.path))
+        // Keep the truncation guard until the file is really gone: a failed
+        // delete must not let a later finalize treat the temp as unverified.
         if (file.exists() && !file.delete()) return failure("Could not delete the export temp file")
+        closedSizes.remove(runCatching { file.canonicalPath }.getOrDefault(file.path))
         return JSONObject().put("success", true)
+    }
+
+    /**
+     * Drops the closed-stream high-water mark for a temp file another consumer
+     * (e.g. `finishWallpaperImport`) has taken ownership of without calling
+     * [finalize] or [discard].
+     */
+    fun forgetClosed(tempPath: String) {
+        if (tempPath.isEmpty()) return
+        val canonical = runCatching { File(tempPath).canonicalPath }.getOrNull()
+        if (canonical != null) closedSizes.remove(canonical)
+        closedSizes.remove(tempPath)
     }
 
     /**
@@ -287,8 +301,14 @@ object ExportStreams {
         try {
             destination.parentFile?.mkdirs()
             // Both paths live under filesDir. A failed rename must not
-            // consume the source or delete an existing destination.
-            Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            // consume the source or delete an existing destination. An
+            // explicit outputPath may intentionally overwrite an earlier export.
+            Files.move(
+                temp.toPath(),
+                destination.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
         } catch (error: Throwable) {
             removeGalleryEntry(context, galleryUri)
             Log.w(TAG, "cannot move the export into place", error)
@@ -301,6 +321,9 @@ object ExportStreams {
         }
 
         closedSizes.remove(tempKey)
+        // Any previous sidecars beside the destination belong to an earlier
+        // export; drop them even when the video file itself had been removed.
+        removeStaleCaptionSidecars(destination)
         val captionError = writeCaptionSidecars(destination, payload.optJSONObject("captionSidecar"))
 
         return JSONObject().apply {
@@ -339,14 +362,29 @@ object ExportStreams {
             val target = File("${base.path}.$extension")
             val body = if (extension == "srt") serializeSrt(cues) else serializeVtt(cues)
             try {
-                if (target.exists()) throw IllegalStateException("${target.name} already exists")
+                // Overwrite matching sidecars from this export; a stale file
+                // left by an earlier export to the same explicit destination
+                // must not block saving the new captions.
                 target.writeText(body)
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 Log.w(TAG, "cannot write caption sidecar ${target.name}", error)
                 failure = error.message ?: "Could not write ${target.name}"
             }
         }
         return failure
+    }
+
+    /** Removes `.srt`/`.vtt` sidecars left beside an overwritten explicit export. */
+    private fun removeStaleCaptionSidecars(video: File) {
+        val name = video.name
+        val stem = if (name.contains('.')) name.substringBeforeLast('.') else name
+        val base = File(video.parentFile, stem)
+        for (extension in listOf("srt", "vtt")) {
+            val target = File("${base.path}.$extension")
+            if (target.exists() && !target.delete()) {
+                Log.w(TAG, "cannot remove stale caption sidecar ${target.name}")
+            }
+        }
     }
 
     private fun serializeSrt(cues: JSONArray): String {

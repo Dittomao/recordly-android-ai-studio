@@ -392,6 +392,113 @@ deferred setup. Library deletion is permanent. Keep the progress card Back
 confirmation and the hidden Android cursor switch. Live rotation and fallback
 stop handoff still need dedicated device checks.
 
+## Reliability and security pass (2026-12-21)
+
+Uncommitted working-tree fixes after a full code audit. Gates green:
+`node --test bridge/bridge.test.mjs bridge/android.test.mjs` (32), strict
+parity (127/208 methods implemented, 81 fallback, 0 events missing),
+`:app:testDebugUnitTest` (235 tests), `:app:assembleDebug`,
+`:app:assembleRelease`, `:app:lintDebug` (0 errors; 78 warnings), renderer
+focused suite (161 tests in 7 gate files + 44 regression tests) and
+`tsc --noEmit` clean in `recordly-upstream/`, patch reverse-check clean.
+
+- **Path/media security:** `ProjectStore.protectedSourcePaths` no longer calls
+  `MediaRegistry.expose` on arbitrary paths (`libraryRelative` /
+  `isWithinRootOrKnownLink` are non-mutating); `resolveMediaArg` /
+  `resolveAssetArg` confine renderer-supplied paths to the media root, known
+  links or the asset tree; `openExternalUrl` blocks 127/8, 0.0.0.0, numeric
+  IPv4 shorthand, IPv4-mapped IPv6 and `localhost.` variants.
+- **Data protection:** failed segment joins keep source scratch segments for
+  recovery; `setRecordingsRemoved`/`deleteRecording`/trash sweeping serialize
+  under `trashLock`, refuse during capture and skip saved-project/live
+  references; project save rolls back body/thumbnail on metadata failure;
+  `saveNamed` is synchronized; trash deletes AtomicFile `.bak` shadows and
+  compares canonical current paths; tokenized media URLs are collected as
+  project sources; export finalize replaces stale caption sidecars;
+  `finishWallpaperImport` drops closed-size guards.
+- **Capture/session:** pause/resume serialized on `CaptureSession.commandLock`;
+  `onCaptureStopped` publishes `IDLE` last under one lock; duplicate
+  `ACTION_START` no longer resets a live session; stop-time fit/join/transcode
+  runs outside `captureLock`; storage-full tracking spans the whole take;
+  recovery drains the failed microphone and counts camera outcomes once;
+  camera join slots use recorded `startedMonoUs`; `RecordingImport` carries
+  last PTS across clips and handles >8 MiB samples / EOS correctly;
+  `MicrophoneCapture.start` is lint-suppressed with a cleanup guarantee.
+- **CameraBubble:** camera-thread tasks are wrapped (no HandlerThread crash),
+  window-add failure clears dead threads, `stopTrackSegment` fails handles on
+  a dead handler, main thread no longer awaits camera teardown, MediaRecorder
+  is released on prepare failure, and teardown/start use a generation token;
+  static views are WeakReferences; internal inset warning suppressed on API<30
+  fallback.
+- **Telemetry:** home-icon walk checks deadline/cap before every `getChild`;
+  display-size cache invalidates on `SET_SCREEN_SIZE`; late retry clicks
+  honour focus arbitration/dedupe; duplicate binds keep the stall heartbeat;
+  `TelemetryClient` adds failure-aware `samplesOrNull`,
+  `currentPausedTotalMsOrNull` and `alignOriginToChecked` (wired into
+  `ScreenCaptureService` with retries/fallbacks); bounded window map; focus
+  dedupe and button suffix fixes; recycle leak fixes.
+- **Host/bridge:** `NativeBridge` is constructed off the UI thread and closed
+  on `onDestroy`; startup/attach callbacks check destroyed state; static
+  emitter cleared; permission prompts post to main and share one future;
+  `FLAG_SECURE` restored on recreation mid-take; `onRenderProcessGone` guarded;
+  `ExportForegroundService` rolls back active state and handles Android 15
+  `onTimeout`; `RendererAssets` installs via staging swap and stamps only on
+  success; `Countdown` start/cancel race fixed; `HalogenTimerView` pause/restore
+  freezes the wave; `DocumentPicker` clears pending on detach and uses
+  per-request cancel tokens; `SileoOverlay.hideLocked` withdraws a queued
+  480 ms start. `RecordlyServer` uses a bounded queue + request-deadline
+  watchdog; `SettingsStore` merges recording preferences under a process lock;
+  telemetry/diagnostic/thumbnail writes are atomic or synchronized; feedback
+  attachments/projects/thumbnails are size-capped.
+- **Bridge JS/scripts:** request IDs carry a per-document epoch; mutating
+  native failures return `{success:false}` instead of optimistic defaults;
+  native calls time out; subscription/token caches retry on failure;
+  `findDuplicateRecordingSources` fallback shape fixed; predictive Back
+  commit uses live animation progress; parity splits 208 methods from 26
+  events, checks sync dispatch and JS-interface names, rejects overlap;
+  `build-android.ps1` requires `bridge-host/android.js` and quotes
+  `user.home`; `build-renderer.mjs` accepts entity/Unicode `app_name`.
+- **Renderer patch + assets:** paused seek no longer commits the dedup frame
+  key while `video.seeking`; webcam pointer cleanup listens on window
+  blur/visibility/pointercancel and ignores non-primary mouse buttons;
+  `useBackPreview` uses a synchronous ref; `ProjectCard` rename uses a
+  per-edit session token; `RecorderSetup` uses phase/expanded refs and guards
+  delayed host calls; export runner sets `exportError` on early returns.
+  `patches/recordly-android.patch` regenerated (LF, reverse-check clean) and
+  `app/src/main/assets/renderer/` rebuilt with `node scripts/build-renderer.mjs`.
+- **Review-driven follow-ups:** `CameraBubble.stopInternal`/`closeCamera`
+  capture the handle a teardown owns and clear the track slot immediately, so
+  an old teardown/start barrier cannot fail a new take's handle or drop a
+  second stop's latch; timeout cleanup closes only stale camera state.
+  `ScreenCaptureService` fails a pending start accepted during `stopping`
+  instead of stranding `CaptureSession.pendingStart`; `RecordingImport`
+  reports the actual shifted second-clip `sourceStartMs`. `ProjectStore`
+  restores previous body/thumbnail content even when it came from `.bak` and
+  exposes `withLibraryLock`, which `NativeBridge` holds across reference
+  checks + deletion/removal/staging/sweep so a concurrent save cannot race.
+  `ExportStreams.finalize` always clears stale caption sidecars beside the
+  destination. `RecordlyServer` uses a progress-aware idle watchdog (resets on
+  each streamed chunk) instead of a fixed wall-clock cutoff.
+  `ExportForegroundService` does not roll back an already-active service on a
+  failed refresh start. `RendererAssets` restores a crash-left backup and
+  cleans stale staging/backup trees. `MainActivity` mirrors `FLAG_SECURE` both
+  ways on create/resume.
+- **Device verification on API 37 emulator (final APK):** `verify-token` and
+  `verify-editor` pass; `verify-autozoom` passes with Tap focus enabled
+  (4 fitted visits, 250 ms lead, depth 2). `verify-cut-room-ui` (main,
+  `--save-recovery`, `--library-deletion`), `verify-onboarding-ui`, and
+  `verify-recorder-ui` pass in Chromium. `verify-mixed-append` and
+  `verify-capture`/`verify-telemetry` hit pre-existing emulator flakiness:
+  baseline HEAD fails `verify-mixed-append` too (Media3 transcode timing), and
+  `verify-capture` showed emulator audio starvation (microphone sample counts
+  far below real time) with unchanged `MicrophoneCapture` code; telemetry
+  verification was blocked by a 3s SystemUI accessibility stall / Settings UI
+  dump. Re-run those on a quiet emulator/device.
+- Still open (product/release decisions, not done here): `targetSdk 36` and
+  Play declarations, forced Vite dev flags, unused media permissions,
+  caption/GIF-optimize/cloud features on fallback, dependency upgrades,
+  instrumentation tests and remaining emulator/device verifier runs.
+
 ## Touch editor handoff (2026-12-18)
 
 - Cut Room renders TouchTimelineControls in the tool row. Preserve ruler

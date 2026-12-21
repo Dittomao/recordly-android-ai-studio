@@ -36,27 +36,100 @@ object RendererAssets {
      * with "android.js is missing from the asset copy".
      */
     private const val BRIDGE_DIR = "bridge-host"
+    private const val STAGING_PREFIX = "renderer.tmp-"
+    private const val BACKUP_PREFIX = "renderer.old-"
 
     fun install(context: Context): File {
         val target = File(context.filesDir, "renderer")
+        // A process kill between moving the old renderer aside and moving the
+        // staged one into place leaves a complete `renderer.old-*` backup and
+        // no target. Restore it before attempting a fresh install.
+        restoreBackupIfMissing(context.filesDir, target)
         val stamp = File(target, STAMP)
         val wanted = installStamp(context)
 
         if (stamp.isFile && runCatching { stamp.readText().trim() }.getOrNull() == wanted) {
+            cleanupStaleStaging(context.filesDir, deleteBackups = true)
             return target
         }
 
         Log.i(TAG, "installing renderer $wanted")
-        target.deleteRecursively()
-        if (!target.mkdirs() && !target.isDirectory) {
-            throw IOException("cannot create ${target.path}")
-        }
+        cleanupStaleStaging(context.filesDir, deleteBackups = target.exists())
+        val staging = File(context.filesDir, "$STAGING_PREFIX${System.nanoTime()}")
+        staging.deleteRecursively()
+        try {
+            if (!staging.mkdirs() && !staging.isDirectory) {
+                throw IOException("cannot create ${staging.path}")
+            }
 
-        copyTree(context.assets, ASSET_ROOT, target)
-        prepareShell(target)
-        stamp.writeText(wanted)
-        Log.i(TAG, "renderer installed at ${target.path}")
-        return target
+            copyTree(context.assets, ASSET_ROOT, staging)
+            prepareShell(staging)
+            verifyInstalledTree(staging)
+            // Stamp only the staged, fully prepared tree; a failure before
+            // the swap leaves any previous installation and its stamp intact.
+            File(staging, STAMP).writeText(wanted)
+
+            val backup = File(context.filesDir, "$BACKUP_PREFIX${System.nanoTime()}")
+            if (target.exists()) {
+                if (!target.renameTo(backup)) {
+                    throw IOException("cannot move the previous renderer aside")
+                }
+            }
+            if (!staging.renameTo(target)) {
+                // Restore the previous renderer if the swap failed.
+                if (backup.exists() && !backup.renameTo(target)) {
+                    Log.e(TAG, "cannot restore previous renderer backup ${backup.name}")
+                }
+                throw IOException("cannot install the renderer at ${target.path}")
+            }
+            backup.deleteRecursively()
+            Log.i(TAG, "renderer installed at ${target.path}")
+            return target
+        } catch (error: Throwable) {
+            staging.deleteRecursively()
+            throw error
+        }
+    }
+
+    /** Restores the newest complete backup when an interrupted swap left no target. */
+    private fun restoreBackupIfMissing(filesDir: File, target: File) {
+        if (target.exists()) return
+        val backups = filesDir.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith(BACKUP_PREFIX) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        val newest = backups.firstOrNull() ?: return
+        if (!newest.renameTo(target)) {
+            Log.w(TAG, "cannot restore previous renderer backup ${newest.name}")
+            return
+        }
+        Log.i(TAG, "restored previous renderer from ${newest.name}")
+        backups.drop(1).forEach { runCatching { it.deleteRecursively() } }
+    }
+
+    /** Best-effort removal of staging/backup trees left by an interrupted install. */
+    private fun cleanupStaleStaging(filesDir: File, deleteBackups: Boolean) {
+        runCatching {
+            filesDir.listFiles()?.forEach { entry ->
+                if (entry.name.startsWith(STAGING_PREFIX) ||
+                    (deleteBackups && entry.name.startsWith(BACKUP_PREFIX))
+                ) {
+                    entry.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    private fun verifyInstalledTree(root: File) {
+        val index = File(root, "index.html")
+        if (!index.isFile) {
+            throw IOException("renderer/index.html is missing after the asset copy")
+        }
+        for (name in listOf("android.js", "bridge.js")) {
+            if (!File(File(root, BRIDGE_DIR), name).isFile) {
+                throw IOException("renderer/$BRIDGE_DIR/$name is missing from the asset copy")
+            }
+        }
     }
 
     /**
@@ -134,24 +207,27 @@ object RendererAssets {
         val children = try {
             assets.list(assetPath)
         } catch (error: IOException) {
-            Log.w(TAG, "cannot list $assetPath", error)
-            null
-        } ?: return
+            throw IOException("cannot list $assetPath", error)
+        } ?: throw IOException("cannot list $assetPath")
 
         if (children.isEmpty()) {
-            // AssetManager reports no children for a file. An empty directory is
-            // indistinguishable, so a failed open is logged rather than fatal.
+            // AssetManager reports no children for a file (the built renderer
+            // tree has no empty directories). A missing or unreadable asset is
+            // fatal: silently skipping it would stamp a partial renderer as
+            // installed and serve it until the next app update.
             try {
                 assets.open(assetPath).use { input ->
                     dir.outputStream().use { output -> input.copyTo(output) }
                 }
             } catch (error: IOException) {
-                Log.w(TAG, "cannot copy $assetPath", error)
+                throw IOException("cannot copy $assetPath", error)
             }
             return
         }
 
-        dir.mkdirs()
+        if (!dir.mkdirs() && !dir.isDirectory) {
+            throw IOException("cannot create ${dir.path}")
+        }
         for (child in children) {
             copyTree(assets, "$assetPath/$child", File(dir, child))
         }

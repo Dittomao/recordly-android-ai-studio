@@ -1,5 +1,6 @@
 package app.recordly.android
 
+import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTimestamp
@@ -238,7 +239,15 @@ internal class MicrophoneCapture private constructor(
         /** Blocking reads return 0 only from a stopped/wedged recorder; bound the spin. */
         const val MAX_CONSECUTIVE_EMPTY_READS = 50
 
-        /** Called before the capture activity backgrounds, while microphone access is available. */
+        /**
+         * Called before the capture activity backgrounds, while microphone access is available.
+         *
+         * [ScreenCaptureService] checks RECORD_AUDIO before calling this and
+         * passes no Context here; AudioRecord.Builder.build()/startRecording()
+         * surface a SecurityException if the grant vanished, and the catch
+         * below releases every partially created resource and deletes [file].
+         */
+        @SuppressLint("MissingPermission")
         fun start(file: File): MicrophoneCapture {
             var recorder: AudioRecord? = null
             var codec: MediaCodec? = null

@@ -25,26 +25,25 @@ object DocumentPicker {
         val kind: Kind,
         val includeProjects: Boolean,
         val result: CompletableFuture<JSONObject>,
+        /** Per-request cancel token; the chunked copy polls only this job's flag. */
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
     )
 
     private val lock = Any()
     private var owner: Any? = null
     private var launcher: ((Intent) -> Unit)? = null
     private var pending: Request? = null
+
+    /** The copy job currently scheduled/running, guarded by [lock]. */
+    private var activeCopy: Request? = null
     private val copies = Executors.newSingleThreadExecutor { task ->
         Thread(task, "recordly-document-copy").apply { isDaemon = true }
     }
 
-    /**
-     * Set by [cancelActiveCopy] (the bridge's `cancelRecordingImport`); the
-     * chunked copy polls it and deletes the partial temp file immediately.
-     * Reset when a new picker request opens.
-     */
-    private val copyCancellation = AtomicBoolean(false)
-
-    /** Aborts an in-flight document copy, if any. Safe to call anytime. */
+    /** Aborts the active document copy, if any. Safe to call anytime. */
     fun cancelActiveCopy() {
-        copyCancellation.set(true)
+        val request = synchronized(lock) { activeCopy }
+        request?.cancelled?.set(true)
     }
 
     fun attach(owner: Any, launch: (Intent) -> Unit) = synchronized(lock) {
@@ -52,10 +51,25 @@ object DocumentPicker {
         launcher = launch
     }
 
-    fun detach(owner: Any) = synchronized(lock) {
-        if (this.owner === owner) {
-            this.owner = null
-            launcher = null
+    fun detach(owner: Any) {
+        var pendingToCancel: Request? = null
+        var copyToCancel: Request? = null
+        synchronized(lock) {
+            if (this.owner === owner) {
+                this.owner = null
+                launcher = null
+                pendingToCancel = pending
+                pending = null
+                copyToCancel = activeCopy
+                if (activeCopy === copyToCancel) activeCopy = null
+            }
+        }
+        copyToCancel?.let { request ->
+            request.cancelled.set(true)
+            request.result.complete(canceledResponse("Import cancelled"))
+        }
+        pendingToCancel?.let { request ->
+            request.result.complete(canceledResponse("The file picker was closed"))
         }
     }
 
@@ -76,7 +90,6 @@ object DocumentPicker {
                 result.complete(failure("The app is not in the foreground"))
                 return result
             }
-            copyCancellation.set(false)
             pending = Request(kind, includeProjects, result)
         }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -101,16 +114,49 @@ object DocumentPicker {
         val request = synchronized(lock) { pending.also { pending = null } } ?: return
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
-            request.result.complete(JSONObject().put("success", false).put("canceled", true))
+            request.result.complete(canceledResponse())
             return
         }
-        copies.execute {
-            val response = try {
-                copyDocument(context.applicationContext, uri, request)
-            } catch (error: Throwable) {
-                failure(error.message ?: "Could not import the selected file")
+        val copyAllowed = synchronized(lock) {
+            if (owner == null) {
+                false
+            } else {
+                activeCopy = request
+                true
             }
-            request.result.complete(response)
+        }
+        if (!copyAllowed) {
+            request.result.complete(canceledResponse("The app is no longer in the foreground"))
+            return
+        }
+        val appContext = context.applicationContext
+        try {
+            copies.execute {
+                val response = try {
+                    copyDocument(appContext, uri, request)
+                } catch (error: Throwable) {
+                    if (request.cancelled.get() || error is ImportCancelledException) {
+                        canceledResponse("Import cancelled")
+                    } else {
+                        failure(error.message ?: "Could not import the selected file")
+                    }
+                } finally {
+                    synchronized(lock) { if (activeCopy === request) activeCopy = null }
+                }
+                val delivered = request.result.complete(response)
+                if (!delivered && response.optBoolean("success", false)) {
+                    // The owner detached while the copy was finishing; the
+                    // canceled result won, so discard the unclaimed import.
+                    runCatching {
+                        response.optString("path")
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { File(it).delete() }
+                    }
+                }
+            }
+        } catch (error: Throwable) {
+            synchronized(lock) { if (activeCopy === request) activeCopy = null }
+            request.result.complete(failure(error.message ?: "Could not import the selected file"))
         }
     }
 
@@ -121,6 +167,7 @@ object DocumentPicker {
     }
 
     private fun copyDocument(context: Context, uri: Uri, request: Request): JSONObject {
+        if (request.cancelled.get()) return canceledResponse("Import cancelled")
         val resolver = context.contentResolver
         val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor ->
@@ -165,15 +212,16 @@ object DocumentPicker {
             }
         }
 
+        if (request.cancelled.get()) return canceledResponse("Import cancelled")
         val dir = File(AppHost.mediaRoot(context), "imports").apply { mkdirs() }
         val target = File(dir, "import-${UUID.randomUUID()}.$extension")
         try {
-            if (copyCancellation.get()) throw ImportCancelledException()
+            if (request.cancelled.get()) throw ImportCancelledException()
             val input = resolver.openInputStream(uri)
                 ?: return failure("Could not read the selected document")
             input.use { source ->
                 FileOutputStream(target).use { output ->
-                    ChunkedCopy.copy(source, output, isCancelled = { copyCancellation.get() })
+                    ChunkedCopy.copy(source, output, isCancelled = { request.cancelled.get() })
                     output.fd.sync()
                 }
             }
@@ -190,12 +238,7 @@ object DocumentPicker {
             }
         } catch (error: ImportCancelledException) {
             target.delete()
-            return JSONObject().apply {
-                put("success", false)
-                put("canceled", true)
-                put("error", "Import cancelled")
-                put("message", "Import cancelled")
-            }
+            return canceledResponse("Import cancelled")
         } catch (error: Throwable) {
             target.delete()
             if (ExportStoragePolicy.isOutOfSpaceError(error)) {
@@ -230,6 +273,15 @@ object DocumentPicker {
         put("canceled", false)
         put("error", message)
         put("message", message)
+    }
+
+    private fun canceledResponse(message: String? = null): JSONObject = JSONObject().apply {
+        put("success", false)
+        put("canceled", true)
+        if (message != null) {
+            put("error", message)
+            put("message", message)
+        }
     }
 
 }

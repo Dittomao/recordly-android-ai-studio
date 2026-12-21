@@ -355,19 +355,33 @@
 		if (state.kind) mountDestination(null);
 	}
 
+	function previewProgress(state) {
+		var animation = state.animations[0];
+		var time = animation && animation.currentTime;
+		if (typeof time === "number" && isFinite(time)) {
+			return Math.min(1, Math.max(0, time / 1000));
+		}
+		return state.progress;
+	}
+
 	function settlePreview(commit) {
 		var state = preview;
 		if (state.committing) return;
 		state.committing = commit;
 		state.settling = true;
-		var remaining = commit ? 1 - state.progress : state.progress;
+		var settleId = (state.settleId = (state.settleId || 0) + 1);
+		// A cancel animation can still be moving when the gesture commits, so
+		// read the animation's actual position instead of the last drag sample.
+		var progress = previewProgress(state);
+		state.progress = progress;
+		var remaining = commit ? 1 - progress : progress;
 		var duration = state.reduce ? 70 : Math.min(195, 95 + remaining * 110);
 		state.animations.forEach(function (animation) {
 			animation.playbackRate = (commit ? 1 : -1) * 1000 * remaining / duration;
 			if (remaining) animation.play();
 		});
 		function finish() {
-			if (preview !== state) return;
+			if (preview !== state || state.settleId !== settleId) return;
 			if (commit) {
 				// Never dismiss the next screen if the original target disappeared.
 				var current = backTarget();
@@ -434,11 +448,12 @@
 	};
 
 	window.__recordlyDismissCutRoomOverlay = function () {
-		if (preview && (!preview.settling || preview.committing)) {
-			settlePreview(true);
+		// A commit during a cancel animation reverses from wherever that
+		// animation currently is; an already-committing preview stays put.
+		if (preview) {
+			if (!preview.committing) settlePreview(true);
 			return true;
 		}
-		if (preview) clearPreview(preview);
 		var target = backTarget();
 		if (!target) return false;
 		target.dismiss();

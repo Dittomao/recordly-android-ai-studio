@@ -56,6 +56,8 @@ object TelemetryConnection {
 
     fun refreshSegment() = service?.refreshSegment()
 
+    fun invalidateDisplaySizeCache() = service?.invalidateDisplaySizeCache()
+
     fun markDisconnected(current: TelemetryAccessibilityService, reason: String) {
         if (service !== current) return
         service = null
@@ -126,6 +128,11 @@ object TelemetryContract {
     const val KEY_COUNT = "count"
     const val KEY_DISCONNECTS = "disconnects"
 
+    // Keep the provider reply well under the binder transaction ceiling; a
+    // full tap sidecar can otherwise kill the provider process instead of
+    // surfacing a clean failure to the capture service.
+    private const val MAX_SAMPLES_JSON_CHARS = 700_000
+
     fun authority(context: Context): String = context.packageName + AUTHORITY_SUFFIX
 
     fun dispatch(context: Context, method: String, extras: Bundle): Bundle {
@@ -154,10 +161,15 @@ object TelemetryContract {
                 // needs when taps went missing.
                 result.putString("summary", TouchTelemetry.summary())
             }
-            SET_SCREEN_SIZE -> TouchTelemetry.setScreenSize(
-                extras.getInt(KEY_WIDTH),
-                extras.getInt(KEY_HEIGHT),
-            )
+            SET_SCREEN_SIZE -> {
+                TouchTelemetry.setScreenSize(
+                    extras.getInt(KEY_WIDTH),
+                    extras.getInt(KEY_HEIGHT),
+                )
+                // The capture service's explicit orientation lock supersedes
+                // any cached accessibility-window reading from the old one.
+                TelemetryConnection.invalidateDisplaySizeCache()
+            }
             PAUSE_CLOCK -> result.putLong(
                 KEY_VALUE,
                 TouchTelemetry.pauseClock(
@@ -166,9 +178,26 @@ object TelemetryContract {
                 ),
             )
             RESUME_CLOCK -> result.putLong(KEY_VALUE, TouchTelemetry.resumeClock())
-            ALIGN_ORIGIN -> TouchTelemetry.alignOriginTo(extras.getLong("origin"))
-            SAMPLES -> result.putString(KEY_SAMPLES, TouchTelemetry.samples().toString())
-            PAUSED_TOTAL -> result.putLong(KEY_VALUE, TouchTelemetry.currentPausedTotalMs())
+            ALIGN_ORIGIN -> {
+                val origin = extras.getLong("origin")
+                val aligned = origin > 0L && TouchTelemetry.alignOriginToChecked(origin)
+                result.putBoolean(KEY_OK, aligned)
+                if (!aligned) result.putString("error", "invalid or unavailable origin: $origin")
+            }
+            SAMPLES -> {
+                val json = TouchTelemetry.samples().toString()
+                if (json.length > MAX_SAMPLES_JSON_CHARS) {
+                    result.putBoolean(KEY_OK, false)
+                    result.putString("error", "telemetry samples too large (${json.length} chars)")
+                } else {
+                    result.putBoolean(KEY_OK, true)
+                    result.putString(KEY_SAMPLES, json)
+                }
+            }
+            PAUSED_TOTAL -> {
+                result.putBoolean(KEY_OK, true)
+                result.putLong(KEY_VALUE, TouchTelemetry.currentPausedTotalMs())
+            }
             else -> {
                 result.putBoolean(KEY_OK, false)
                 result.putString("error", "Unknown telemetry method: $method")
@@ -274,22 +303,48 @@ object TelemetryClient {
     }
 
     fun alignOriginTo(originUptime: Long, context: Context? = AppHost.applicationContext()) {
-        call(context, TelemetryContract.ALIGN_ORIGIN, Bundle().apply { putLong("origin", originUptime) })
+        alignOriginToChecked(originUptime, context)
     }
 
-    fun samples(context: Context? = AppHost.applicationContext()): JSONArray {
-        val reply = call(context, TelemetryContract.SAMPLES) ?: return JSONArray()
+    fun alignOriginToChecked(
+        originUptime: Long,
+        context: Context? = AppHost.applicationContext(),
+    ): Boolean {
+        val reply = call(
+            context,
+            TelemetryContract.ALIGN_ORIGIN,
+            Bundle().apply { putLong("origin", originUptime) },
+        ) ?: return false
+        return reply.getBoolean(TelemetryContract.KEY_OK, false)
+    }
+
+    /**
+     * Null when the telemetry process could not answer or the reply was not
+     * a confirmed success. An empty [JSONArray] is still a valid answer
+     * (quiet take), so only a failed provider call or unparseable payload
+     * produces null.
+     */
+    fun samplesOrNull(context: Context? = AppHost.applicationContext()): JSONArray? {
+        val reply = call(context, TelemetryContract.SAMPLES) ?: return null
+        if (!reply.getBoolean(TelemetryContract.KEY_OK, false)) return null
+        val raw = reply.getString(TelemetryContract.KEY_SAMPLES) ?: return null
         return try {
-            JSONArray(reply.getString(TelemetryContract.KEY_SAMPLES) ?: "[]")
+            JSONArray(raw)
         } catch (error: Exception) {
             Log.w(TAG, "could not parse telemetry samples", error)
-            JSONArray()
+            null
         }
     }
 
-    fun currentPausedTotalMs(context: Context? = AppHost.applicationContext()): Long {
-        val reply = call(context, TelemetryContract.PAUSED_TOTAL)
-        return reply?.takeIf { it.getBoolean(TelemetryContract.KEY_OK, false) }
-            ?.getLong(TelemetryContract.KEY_VALUE, 0L) ?: 0L
+    fun samples(context: Context? = AppHost.applicationContext()): JSONArray =
+        samplesOrNull(context) ?: JSONArray()
+
+    fun currentPausedTotalMsOrNull(context: Context? = AppHost.applicationContext()): Long? {
+        val reply = call(context, TelemetryContract.PAUSED_TOTAL) ?: return null
+        if (!reply.getBoolean(TelemetryContract.KEY_OK, false)) return null
+        return reply.getLong(TelemetryContract.KEY_VALUE, 0L)
     }
+
+    fun currentPausedTotalMs(context: Context? = AppHost.applicationContext()): Long =
+        currentPausedTotalMsOrNull(context) ?: 0L
 }

@@ -65,3 +65,7 @@ recordly-upstream/.github/
 recordly-upstream/services/
 recordly-upstream/tests/
 recordly-upstream/src/assets/
+
+# Local agent harness config (not project code)
+.opencode/
+.agents/

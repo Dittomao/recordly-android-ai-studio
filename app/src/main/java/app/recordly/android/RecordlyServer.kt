@@ -15,9 +15,16 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Loopback HTTP server for the Recordly renderer.
@@ -58,11 +65,23 @@ class RecordlyServer(
      * and this hands the socket stream to [ExportStreams].
      */
     private val exportWriter: ((String, Long, InputStream, Long) -> JSONObject)? = null,
+    /** Hard per-request wall-clock deadline; the watchdog closes stalled sockets. */
+    private val requestDeadlineMs: Long = DEFAULT_REQUEST_DEADLINE_MS,
 ) {
     private val socket: ServerSocket = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
-    private val pool: ExecutorService = Executors.newFixedThreadPool(POOL_SIZE) { runnable ->
-        Thread(runnable, "recordly-http").apply { isDaemon = true }
-    }
+    private val pool: ExecutorService = ThreadPoolExecutor(
+        POOL_SIZE,
+        POOL_SIZE,
+        60L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(REQUEST_QUEUE_CAPACITY),
+        { runnable -> Thread(runnable, "recordly-http").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+    private val watchdog: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "recordly-http-watchdog").apply { isDaemon = true }
+        }
 
     private var started = false
     private var warnedMissingBridge = false
@@ -85,6 +104,8 @@ class RecordlyServer(
                 try {
                     pool.execute { handleSafely(client) }
                 } catch (rejected: RuntimeException) {
+                    // Bounded queue is full or the server is stopping: drop
+                    // this connection immediately rather than growing memory.
                     runCatching { client.close() }
                 }
             }
@@ -94,8 +115,10 @@ class RecordlyServer(
 
     fun stop() {
         runCatching { socket.close() }
+        watchdog.shutdownNow()
         pool.shutdownNow()
         runCatching { pool.awaitTermination(500, TimeUnit.MILLISECONDS) }
+        runCatching { watchdog.awaitTermination(500, TimeUnit.MILLISECONDS) }
         Log.i(TAG, "stopped")
     }
 
@@ -104,17 +127,26 @@ class RecordlyServer(
     // ------------------------------------------------------------------ //
 
     private fun handleSafely(client: Socket) {
+        // A stalled writer can otherwise pin a worker forever even with
+        // soTimeout (which only bounds socket reads). The watchdog closes the
+        // socket after requestDeadlineMs with no read/write progress and is
+        // reset as chunks stream, so legitimate long media responses are not
+        // cut off by a fixed wall-clock limit.
+        val requestWatchdog = RequestWatchdog(client)
+        requestWatchdog.start()
         try {
             client.soTimeout = ioTimeoutMs
-            client.use { serve(it) }
+            client.use { serve(it, requestWatchdog) }
         } catch (error: IOException) {
             // Client hung up mid-write (video scrubbing does this constantly).
         } catch (error: Throwable) {
             Log.w(TAG, "request failed", error)
+        } finally {
+            requestWatchdog.cancel()
         }
     }
 
-    private fun serve(client: Socket) {
+    private fun serve(client: Socket, requestWatchdog: RequestWatchdog) {
         val input = BufferedInputStream(client.getInputStream())
         val output = BufferedOutputStream(client.getOutputStream())
 
@@ -144,9 +176,14 @@ class RecordlyServer(
                     writeStatus(output, 405)
 
                 path.startsWith(MEDIA_PREFIX) ->
-                    serveFile(output, request, mediaResolver(path.removePrefix(MEDIA_PREFIX)))
+                    serveFile(
+                        output,
+                        request,
+                        mediaResolver(path.removePrefix(MEDIA_PREFIX)),
+                        touch = requestWatchdog::touch,
+                    )
 
-                else -> serveStatic(output, request, path)
+                else -> serveStatic(output, request, path, requestWatchdog::touch)
             }
         } finally {
             runCatching { output.flush() }
@@ -210,7 +247,12 @@ class RecordlyServer(
         writeJson(output, if (result.optBoolean("success", false)) 200 else 409, result)
     }
 
-    private fun serveStatic(output: OutputStream, request: Request, path: String) {
+    private fun serveStatic(
+        output: OutputStream,
+        request: Request,
+        path: String,
+        touch: () -> Unit = {},
+    ) {
         val file = resolveUnder(webRoot, path)
 
         if (file == null || !file.exists()) {
@@ -237,6 +279,7 @@ class RecordlyServer(
             request,
             file,
             if (path.startsWith("/assets/")) CACHE_IMMUTABLE else CACHE_NEVER,
+            touch,
         )
     }
 
@@ -284,6 +327,7 @@ class RecordlyServer(
         request: Request,
         file: File?,
         cacheControl: String? = null,
+        touch: () -> Unit = {},
     ) {
         if (file == null || !file.isFile) {
             writeStatus(output, 404)
@@ -328,7 +372,7 @@ class RecordlyServer(
         }
 
         if (request.method == "HEAD" || size == 0L) return
-        stream(file, start, end, output)
+        stream(file, start, end, output, touch)
     }
 
     private fun rangeHeaders(
@@ -348,7 +392,13 @@ class RecordlyServer(
     }
 
     /** Streams `[start, end]` inclusive. Seeks; never reads the whole file. */
-    private fun stream(file: File, start: Long, end: Long, output: OutputStream) {
+    private fun stream(
+        file: File,
+        start: Long,
+        end: Long,
+        output: OutputStream,
+        touch: () -> Unit = {},
+    ) {
         RandomAccessFile(file, "r").use { handle ->
             handle.seek(start)
             val buffer = ByteArray(BUFFER_SIZE)
@@ -358,8 +408,56 @@ class RecordlyServer(
                 val read = handle.read(buffer, 0, want)
                 if (read <= 0) break
                 output.write(buffer, 0, read)
+                touch()
                 remaining -= read
             }
+        }
+    }
+
+    /**
+     * Progress-aware request watchdog: closes the client only after
+     * [requestDeadlineMs] with no read/write progress, and is re-armed as
+     * chunks stream so long legitimate media responses complete.
+     */
+    private inner class RequestWatchdog(private val client: Socket) {
+        private val lastProgressNs = AtomicLong(System.nanoTime())
+        private val finished = AtomicBoolean(false)
+
+        @Volatile
+        private var task: ScheduledFuture<*>? = null
+
+        fun start() {
+            if (requestDeadlineMs <= 0L) return
+            schedule(requestDeadlineMs)
+        }
+
+        fun touch() {
+            lastProgressNs.set(System.nanoTime())
+        }
+
+        private fun schedule(delayMs: Long) {
+            val future = runCatching {
+                watchdog.schedule({ check() }, delayMs, TimeUnit.MILLISECONDS)
+            }.onFailure {
+                if (it !is RejectedExecutionException) Log.w(TAG, "cannot arm request watchdog", it)
+            }.getOrNull()
+            task = future
+            if (finished.get()) future?.cancel(false)
+        }
+
+        private fun check() {
+            if (finished.get()) return
+            val idleMs = (System.nanoTime() - lastProgressNs.get()) / 1_000_000L
+            if (idleMs >= requestDeadlineMs) {
+                runCatching { client.close() }
+            } else {
+                schedule((requestDeadlineMs - idleMs).coerceAtLeast(1L))
+            }
+        }
+
+        fun cancel() {
+            finished.set(true)
+            task?.cancel(false)
         }
     }
 
@@ -578,6 +676,8 @@ class RecordlyServer(
     private companion object {
         const val TAG = "RecordlyServer"
         const val POOL_SIZE = 8
+        const val REQUEST_QUEUE_CAPACITY = 64
+        const val DEFAULT_REQUEST_DEADLINE_MS = 60_000L
         const val BUFFER_SIZE = 64 * 1024
         const val ioTimeoutMs = 20_000
         const val MAX_HEADER_BYTES = 32 * 1024

@@ -29,22 +29,74 @@
 	 * Native transport
 	 * ------------------------------------------------------------------ */
 
+	/*
+	 * Each document load gets its own request-ID epoch. NativeBridge outlives
+	 * WebView reloads and echoes ids verbatim, so a late completion from the
+	 * previous page can never collide with a fresh pending call whose counter
+	 * restarted at 1.
+	 */
+	var EPOCH =
+		window.__recordlyBridgeEpoch != null && String(window.__recordlyBridgeEpoch) !== ""
+			? String(window.__recordlyBridgeEpoch)
+			: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 	var pending = new Map();
 	var sequence = 0;
 	var nativeFailureStreak = 0;
 
+	/** Default per-call timeout; user-interaction calls get ten minutes. */
+	var DEFAULT_NATIVE_TIMEOUT_MS = 30000;
+	var LONG_NATIVE_TIMEOUT_MS = 10 * 60 * 1000;
+	var LONG_TIMEOUT_METHODS = {
+		startNativeScreenRecording: true,
+		openVideoFilePicker: true,
+		openAudioFilePicker: true,
+		openWhisperExecutablePicker: true,
+		openWhisperModelPicker: true,
+		relinkProjectRecording: true,
+		googleSignIn: true,
+		requestMediaPermission: true,
+		requestAccessibilityPermission: true,
+		importRecording: true,
+		importWallpaperVideo: true,
+		chooseRecordingsDirectory: true,
+		showRecordingPermissions: true,
+	};
+
 	/** Matches `src/lib/exporter/muxer.ts`; large enough to keep overhead low. */
 	var EXPORT_CHUNK_BYTES = 16 * 1024 * 1024;
 
+	function clearPendingTimer(entry) {
+		if (entry && entry.timer != null && typeof clearTimeout === "function") {
+			clearTimeout(entry.timer);
+			entry.timer = null;
+		}
+	}
+
 	function invokeNative(method, args) {
 		return new Promise(function (resolve, reject) {
-			var id = String(++sequence);
-			pending.set(id, { resolve: resolve, reject: reject });
+			var id = EPOCH + ":" + ++sequence;
+			var timeoutMs = LONG_TIMEOUT_METHODS[method] ? LONG_NATIVE_TIMEOUT_MS : DEFAULT_NATIVE_TIMEOUT_MS;
+			var timer =
+				typeof setTimeout === "function"
+					? setTimeout(function () {
+							var timedOut = pending.get(id);
+							if (!timedOut) return;
+							pending.delete(id);
+							nativeFailureStreak++;
+							clearPendingTimer(timedOut);
+							timedOut.reject(new Error("native call timed out: " + method));
+						}, timeoutMs)
+					: null;
+			pending.set(id, { resolve: resolve, reject: reject, timer: timer });
 			try {
 				native.invoke(id, method, JSON.stringify(args));
 			} catch (error) {
-				pending.delete(id);
-				reject(error);
+				var failed = pending.get(id);
+				if (failed) {
+					pending.delete(id);
+					clearPendingTimer(failed);
+					failed.reject(error);
+				}
 			}
 		});
 	}
@@ -54,6 +106,7 @@
 		var entry = pending.get(id);
 		if (!entry) return;
 		pending.delete(id);
+		clearPendingTimer(entry);
 		nativeFailureStreak = 0;
 		var payload;
 		try {
@@ -74,9 +127,21 @@
 		var entry = pending.get(id);
 		if (!entry) return;
 		pending.delete(id);
+		clearPendingTimer(entry);
 		nativeFailureStreak++;
 		entry.reject(new Error(message || "native call failed"));
 	};
+
+	/* A document unload must not leave stale pending calls or timers behind. */
+	if (HAS_NATIVE && typeof window.addEventListener === "function") {
+		window.addEventListener("pagehide", function () {
+			pending.forEach(function (entry) {
+				clearPendingTimer(entry);
+				entry.reject(new Error("native call cancelled: page unload"));
+			});
+			pending.clear();
+		});
+	}
 
 	/* ------------------------------------------------------------------ *
 	 * Event bus
@@ -94,9 +159,11 @@
 		set.add(callback);
 
 		if (HAS_NATIVE && !subscribedChannels.has(channel)) {
-			subscribedChannels.add(channel);
 			try {
 				native.subscribe(channel);
+				// Only remember successful subscriptions so a failed native
+				// subscribe is retried by the next listener on this channel.
+				subscribedChannels.add(channel);
 			} catch (error) {
 				console.error("[bridge] native subscribe failed:", channel, error);
 			}
@@ -309,7 +376,6 @@
 		openAccessibilityPreferences: ok,
 		openScreenRecordingPreferences: ok,
 		showRecordingPermissions: ok,
-		onRecordingPermissionsRequested: null,
 
 		/* sources */
 		getSources: function () {
@@ -433,7 +499,8 @@
 		},
 		deleteRecordingFile: ok,
 		findDuplicateRecordingSources: function () {
-			return { success: true, matches: [] };
+			// Native returns `{ success, value }`; libraryCleanup reads `.value`.
+			return { success: true, value: [] };
 		},
 		relinkProjectRecording: function () {
 			return { success: false, error: "Unavailable" };
@@ -520,6 +587,136 @@
 		getAnnouncements: function () {
 			return { success: true, announcements: [] };
 		},
+	};
+
+	/*
+	 * Methods that persist files, preferences or app/recording state. A native
+	 * rejection must never fall through to the dev defaults: those answer
+	 * `success: true` without writing anything, which makes the UI believe a
+	 * save/delete/import succeeded. Return an explicit failure instead.
+	 */
+	var MUTATING_METHODS = {
+		/* project / recording files */
+		saveProjectFile: true,
+		saveProjectFileNamed: true,
+		createProjectFile: true,
+		trashProjectFiles: true,
+		trashRecordingSources: true,
+		deleteRecordingFile: true,
+		deleteRecording: true,
+		finishRecordingImport: true,
+		finishRecordingEditor: true,
+		cancelRecordingImport: true,
+		importRecording: true,
+		importWallpaperVideo: true,
+		relinkProjectRecording: true,
+		renameLibraryProject: true,
+		saveExportedVideo: true,
+		writeExportedVideoToPath: true,
+		storeRecordedVideo: true,
+		storeMicrophoneSidecar: true,
+		finishWallpaperImport: true,
+		generateWallpaperThumbnail: true,
+		cacheProjectThumbnail: true,
+		setRecordingsRemoved: true,
+		/* export / stream state */
+		setExportInProgress: true,
+		openExportStream: true,
+		writeExportStreamChunk: true,
+		closeExportStream: true,
+		finalizeExportedVideo: true,
+		discardExportedTemp: true,
+		appendExportDiagnostic: true,
+		appendRecordingFileStream: true,
+		openRecordingFileStream: true,
+		closeRecordingFileStream: true,
+		discardRecordingFileStream: true,
+		muxExportedVideoAudio: true,
+		muxExportedVideoAudioFromPath: true,
+		muxNativeWindowsRecording: true,
+		nativeStaticLayoutExport: true,
+		nativeStaticLayoutExportCancel: true,
+		nativeVideoExportStart: true,
+		nativeVideoExportWriteFrame: true,
+		nativeVideoExportWriteFrames: true,
+		nativeVideoExportFinish: true,
+		nativeVideoExportCancel: true,
+		optimizeGif: true,
+		cancelGifOptimization: true,
+		/* capture / recording lifecycle */
+		selectSource: true,
+		reserveRecordingSession: true,
+		releaseRecordingStartup: true,
+		setRecordingState: true,
+		finishRecordingStartup: true,
+		setCurrentRecordingSession: true,
+		setCurrentVideoPath: true,
+		clearCurrentVideoPath: true,
+		setHasUnsavedChanges: true,
+		cancelCountdown: true,
+		startCountdown: true,
+		startNativeScreenRecording: true,
+		stopNativeScreenRecording: true,
+		pauseNativeScreenRecording: true,
+		resumeNativeScreenRecording: true,
+		recoverNativeScreenRecording: true,
+		startFfmpegRecording: true,
+		stopFfmpegRecording: true,
+		/* preferences, auth, telemetry and settings */
+		setAppSetting: true,
+		setApplicationPreferences: true,
+		setRecordingPreferences: true,
+		setCountdownDelay: true,
+		setCursorScale: true,
+		setAppLocale: true,
+		saveShortcuts: true,
+		setAutomaticUpdateDownloadsEnabled: true,
+		setExperimentalUpdatesEnabled: true,
+		dismissUpdateToast: true,
+		previewUpdateToast: true,
+		downloadAvailableUpdate: true,
+		downloadReleaseVersion: true,
+		deferDownloadedUpdate: true,
+		installDownloadedUpdate: true,
+		skipUpdateVersion: true,
+		authSignOut: true,
+		googleSignIn: true,
+		logAnalyticsEvent: true,
+		authStorageMigrate: true,
+		authStorageSetItem: true,
+		authStorageRemoveItem: true,
+		ackAuthCallbackUrl: true,
+		setCursorTelemetry: true,
+		pauseCursorCapture: true,
+		resumeCursorCapture: true,
+		/* wallpaper, HUD, models, feedback and misc side effects */
+		chooseRecordingsDirectory: true,
+		sendFeedbackEmail: true,
+		writeClipboardText: true,
+		openExternalUrl: true,
+		showRecordingHud: true,
+		hudOverlayRendererReady: true,
+		hudOverlaySetIgnoreMouse: true,
+		hudOverlaySetWebcamPreviewVisible: true,
+		setHudOverlayCaptureProtection: true,
+		hudOverlayClose: true,
+		hudOverlayDrag: true,
+		hudOverlayHide: true,
+		hudOverlaySetInteractiveBounds: true,
+		hudOverlaySetSourceSelectionActive: true,
+		windowControl: true,
+		requestAccessibilityPermission: true,
+		requestMediaPermission: true,
+		startPermissionAccessoryDrag: true,
+		downloadCaptionModel: true,
+		deleteCaptionModel: true,
+		downloadWhisperSmallModel: true,
+		deleteWhisperSmallModel: true,
+		downloadParakeetModel: true,
+		deleteParakeetModel: true,
+		openWhisperExecutablePicker: true,
+		openWhisperModelPicker: true,
+		generateAutoCaptions: true,
 	};
 
 	/* Methods that take a callback and return an unsubscribe function. */
@@ -705,9 +902,13 @@
 		if (!HAS_NATIVE) return "";
 		if (cachedBridgeToken === undefined) {
 			try {
-				cachedBridgeToken = invokeNativeSync("getBridgeToken", []);
+				var token = invokeNativeSync("getBridgeToken", []);
+				// Cache only a real token; a failed/empty read retries next call.
+				if (token !== null && token !== undefined && String(token) !== "") {
+					cachedBridgeToken = token;
+				}
 			} catch (error) {
-				cachedBridgeToken = null;
+				// Leave undefined so the next request asks native again.
 			}
 		}
 		return cachedBridgeToken == null ? "" : String(cachedBridgeToken);
@@ -917,6 +1118,10 @@
 						return invokeNativeSync(name, args);
 					} catch (error) {
 						console.warn("[bridge] native sync failed for " + name, error);
+						// A mutating sync call (setAppSetting) must not claim the
+						// write persisted when native failed; null reads as false
+						// in the renderer's boolean contract.
+						if (MUTATING_METHODS[name]) return null;
 						return DEV_DEFAULTS[name] ? DEV_DEFAULTS[name].apply(null, args) : null;
 					}
 				}
@@ -925,6 +1130,11 @@
 						return URL_BYTES_METHODS[name] ? hydrateBytes(payload) : payload;
 					})
 					.catch(function (error) {
+						if (MUTATING_METHODS[name]) {
+							var reason = (error && error.message) || name;
+							console.warn("[bridge] native failed for " + name + ":", reason);
+							return { success: false, error: "native call failed: " + reason };
+						}
 						// A native failure must not white-screen the editor: fall back
 						// to the dev default so the UI degrades instead of crashing.
 						if (DEV_DEFAULTS[name]) {

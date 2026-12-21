@@ -1,5 +1,6 @@
 package app.recordly.android
 
+import android.annotation.SuppressLint
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.pm.PackageManager
@@ -33,6 +34,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -397,6 +399,10 @@ internal data class OverlayDisplayBounds(
  * Queried fresh rather than cached, because a rotation swaps the metrics
  * and moves the cutout/nav insets to other edges under a resting overlay.
  */
+// Only the pre-API-30 fallback (or when WindowMetrics cannot be read) has to
+// query the platform status_bar_height dimension; API 30+ uses WindowMetrics
+// insets above. There is no View/Window here to read WindowInsets from.
+@SuppressLint("InternalInsetResource")
 internal fun overlayDisplayBounds(
     context: Context,
     windowManager: WindowManager? = null,
@@ -504,6 +510,8 @@ object CameraBubble {
         }
     }
 
+    private const val CAMERA_TEARDOWN_TIMEOUT_MS = 3_000L
+
     private val lock = Any()
     private var thread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -516,19 +524,41 @@ object CameraBubble {
      */
     @Volatile
     private var cameraShutdown = false
+
+    /** Generation of the current camera thread/session; stale tasks/callbacks check it. */
+    @Volatile
+    private var cameraGeneration = 0L
+
+    /**
+     * Generation that owns the camera device/session/recorder fields, or -1
+     * when none. A teardown only closes the shared fields if no newer
+     * generation has claimed them, so a timed-out teardown cannot close a
+     * newer device.
+     */
+    @Volatile
+    private var resourceOwnerGeneration = -1L
+
+    /** Latch released once the previous camera thread finished tearing down. */
+    @Volatile
+    private var pendingTeardownLatch: CountDownLatch? = null
+
+    /** Teardown latch the current camera thread must await before touching camera fields. */
+    @Volatile
+    private var activeThreadBarrier: CountDownLatch? = null
+
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var windowManager: WindowManager? = null
-    private var container: FrameLayout? = null
-    private var textureView: TextureView? = null
+    private var containerRef: WeakReference<FrameLayout>? = null
+    private var textureViewRef: WeakReference<TextureView>? = null
     private var layoutParams: WindowManager.LayoutParams? = null
-    private var appContext: Context? = null
+    private var appContextRef: WeakReference<Context>? = null
     private var displayWidth = 0
     private var displayHeight = 0
     private var displayInsets = OverlayInsets()
     private var bubbleMarginPx = 0
     private var displayCallbacks: ComponentCallbacks? = null
-    private var displayCallbackContext: Context? = null
+    private var displayCallbackContextRef: WeakReference<Context>? = null
 
     // Camera device and preview stream state. `characteristics` and the chosen
     // preview size are volatile because the main-thread preview transform also
@@ -545,7 +575,7 @@ object CameraBubble {
 
     // Last preview matrix applied, on the main thread only. Lets the per-frame
     // display check skip rebuilding a matrix whose inputs did not change.
-    private var appliedTexture: TextureView? = null
+    private var appliedTextureRef: WeakReference<TextureView>? = null
     private var appliedViewWidth = 0
     private var appliedViewHeight = 0
     private var appliedBufferWidth = 0
@@ -581,6 +611,10 @@ object CameraBubble {
          */
         @Volatile
         var failureReason: String? = null
+
+        /** First failure throwable, for storage/full-disk classification. */
+        @Volatile
+        var failureError: Throwable? = null
 
         /** MP4 display turn the segment recorder wrote; the join re-applies it. */
         @Volatile
@@ -674,29 +708,36 @@ object CameraBubble {
             trackActive = true
         }
         ensureCameraThread(app)
-        val handler = cameraHandler
+        val generation: Long
+        val handler: Handler?
+        synchronized(lock) {
+            generation = cameraGeneration
+            handler = cameraHandler
+        }
         if (handler == null) {
-            synchronized(lock) {
-                trackHandle = null
-                trackActive = false
-            }
-            handle.failed = true
-            handle.failureReason = "Camera unavailable"
-            handle.stopped.countDown()
+            failOffThread(handle, "Camera unavailable")
             return handle
         }
-        handler.post { startRecorder(app, handle) }
+        val posted = postCameraTask(generation, "start recorder", handle) {
+            startRecorder(app, handle)
+        }
+        if (!posted) failOffThread(handle, "Camera unavailable")
         return handle
     }
 
     /** Stops a segment recorder and rebuilds the session preview-only. */
     fun stopTrackSegment(handle: TrackHandle) {
-        val handler = cameraHandler
+        val generation: Long
+        val handler: Handler?
+        synchronized(lock) {
+            generation = cameraGeneration
+            handler = cameraHandler
+        }
         if (handler == null) {
-            handle.stopped.countDown()
+            failOffThread(handle, "Camera thread unavailable")
             return
         }
-        handler.post {
+        val posted = postCameraTask(generation, "stop track segment", handle) {
             try {
                 if (recorderStarted) {
                     runCatching { recorder?.stop() }
@@ -710,6 +751,7 @@ object CameraBubble {
                                 handle.failureReason =
                                     "Camera recorder failed to stop: ${error.message ?: error.javaClass.simpleName}"
                             }
+                            if (handle.failureError == null) handle.failureError = error
                         }
                 }
             } finally {
@@ -720,10 +762,12 @@ object CameraBubble {
                         trackActive = false
                     }
                 }
-                configureSession()
+                runCatching { configureSession() }
+                    .onFailure { Log.w(TAG, "camera session reconfigure failed", it) }
                 handle.stopped.countDown()
             }
         }
+        if (!posted) failOffThread(handle, "Camera thread unavailable")
     }
 
     /**
@@ -746,29 +790,146 @@ object CameraBubble {
             attached = false
         }
         unregisterBubbleDisplayCallbacks()
-        val host = container
+        val host = hostView()
         val wm = windowManager
         if (host != null && wm != null) {
             runCatching { wm.removeView(host) }
         }
         synchronized(lock) {
-            container = null
-            textureView = null
+            containerRef = null
+            textureViewRef = null
             layoutParams = null
         }
-        appliedTexture = null
+        appliedTextureRef = null
     }
+
+    private fun hostView(): FrameLayout? = containerRef?.get()
+
+    private fun previewView(): TextureView? = textureViewRef?.get()
+
+    private fun appContextOrNull(): Context? = appContextRef?.get()
 
     private fun ensureCameraThread(app: Context) {
         synchronized(lock) {
-            if (thread != null && !cameraShutdown) return
+            if (thread != null && !cameraShutdown) {
+                appContextRef = WeakReference(app)
+                return
+            }
             val created = HandlerThread("recordly-camera-bubble").apply { start() }
+            cameraGeneration++
             thread = created
             cameraHandler = Handler(created.looper)
             cameraShutdown = false
-            appContext = app
+            activeThreadBarrier = pendingTeardownLatch
+            pendingTeardownLatch = null
+            resourceOwnerGeneration = -1L
+            appContextRef = WeakReference(app)
             shape = Shape.fromName(SettingsStore(app).preferredCameraShape())
         }
+    }
+
+    /**
+     * Camera-thread wrappers: no throwable may escape onto the HandlerThread
+     * (an uncaught exception there crashes the app). Failures are logged and
+     * fail the active/segment handle so the screen take continues.
+     */
+    private fun cameraTask(label: String, handle: TrackHandle?, block: () -> Unit) {
+        try {
+            block()
+        } catch (error: Throwable) {
+            Log.w(TAG, "$label failed", error)
+            runCatching {
+                val reason = "$label failed: ${error.message ?: error.javaClass.simpleName}"
+                if (handle != null) {
+                    failTrack(handle, reason, error)
+                } else {
+                    failActiveTrack(reason, error)
+                }
+            }.onFailure { Log.w(TAG, "camera failure handling failed", it) }
+        }
+    }
+
+    private fun postCameraTask(
+        generation: Long,
+        label: String,
+        handle: TrackHandle? = null,
+        block: () -> Unit,
+    ): Boolean {
+        val handler = synchronized(lock) {
+            if (generation != cameraGeneration) null else cameraHandler
+        } ?: return false
+        return try {
+            handler.post {
+                if (!enterCameraTask(generation)) {
+                    if (handle != null) failOffThread(handle, "Camera session ended before $label")
+                    return@post
+                }
+                cameraTask(label, handle, block)
+            }
+        } catch (error: Throwable) {
+            Log.w(TAG, "could not post $label to camera thread", error)
+            false
+        }
+    }
+
+    /**
+     * Guards shared camera fields across a stop/start hand-off. A new camera
+     * thread waits (bounded) for the previous thread's teardown before it
+     * touches device/session/recorder; if that teardown is stuck, stale
+     * handles are cleared here so a device opened on the quitting handler can
+     * never be reused.
+     */
+    private fun enterCameraTask(generation: Long): Boolean {
+        val barrier = synchronized(lock) {
+            if (generation != cameraGeneration) return false
+            activeThreadBarrier
+        }
+        if (barrier != null) {
+            val completed = try {
+                barrier.await(CAMERA_TEARDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!completed) {
+                Log.w(TAG, "previous camera teardown timed out; clearing stale camera state")
+                synchronized(lock) {
+                    if (generation != cameraGeneration) return false
+                    resourceOwnerGeneration = generation
+                    if (activeThreadBarrier === barrier) activeThreadBarrier = null
+                }
+                runCatching { closeCamera() }
+                    .onFailure { Log.w(TAG, "stale camera cleanup failed", it) }
+            } else {
+                synchronized(lock) {
+                    if (generation != cameraGeneration) return false
+                    if (activeThreadBarrier === barrier) activeThreadBarrier = null
+                    resourceOwnerGeneration = generation
+                }
+            }
+        }
+        return synchronized(lock) {
+            if (generation != cameraGeneration) {
+                false
+            } else {
+                resourceOwnerGeneration = generation
+                true
+            }
+        }
+    }
+
+    /** Fails a handle when its camera thread is gone; safe off the camera thread. */
+    private fun failOffThread(handle: TrackHandle, reason: String) {
+        handle.failed = true
+        if (handle.failureReason == null) handle.failureReason = reason
+        releaseRecorder()
+        synchronized(lock) {
+            if (trackHandle === handle) {
+                trackHandle = null
+                trackActive = false
+            }
+        }
+        handle.stopped.countDown()
     }
 
     fun setShape(context: Context, next: Shape) {
@@ -780,7 +941,7 @@ object CameraBubble {
         mainHandler.post {
             shape = next
             if (!attached) return@post
-            val container = container ?: return@post
+            val host = hostView() ?: return@post
             val params = layoutParams ?: return@post
             val wm = windowManager ?: return@post
             val bounds = refreshDisplayBounds(app, wm)
@@ -797,11 +958,13 @@ object CameraBubble {
             )
             params.x = clamped.first
             params.y = clamped.second
-            runCatching { wm.updateViewLayout(container, params) }
+            runCatching { wm.updateViewLayout(host, params) }
             applyOutline()
             // The stream aspect follows the shape; resize the buffer and
             // rebuild the session at the new size.
-            cameraHandler?.post { resizePreviewStream(app) }
+            postCameraTask(cameraGeneration, "resize preview stream") {
+                resizePreviewStream(app)
+            }
         }
     }
 
@@ -825,9 +988,9 @@ object CameraBubble {
         shape = Shape.fromName(SettingsStore(app).preferredCameraShape())
 
         ensureCameraThread(app)
-        val thread = this.thread
+        val generation = cameraGeneration
         this.windowManager = wm
-        this.appContext = app
+        this.appContextRef = WeakReference(app)
 
         val (widthPx, heightPx) = shapeSizePx(app)
         // Restore by persisted centre fractions, clamped inside the safe
@@ -849,23 +1012,29 @@ object CameraBubble {
         val texture = TextureView(app)
         texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                cameraHandler?.post { onPreviewSurfaceAvailable(app, st) }
+                postCameraTask(generation, "preview surface available") {
+                    onPreviewSurfaceAvailable(app, st)
+                }
             }
 
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
                 // TextureView.onSizeChanged() resets the producer to the view
                 // size; re-assert the camera stream size the matrix expects.
-                previewStreamSize?.let { st.setDefaultBufferSize(it.width, it.height) }
+                try {
+                    previewStreamSize?.let { st.setDefaultBufferSize(it.width, it.height) }
+                } catch (error: Throwable) {
+                    Log.w(TAG, "preview buffer resize failed", error)
+                }
                 // The size change also drops the layer's transform. Invalidate
                 // the cache so the matrix is re-applied even though its input
                 // dimensions are unchanged; otherwise the preview falls back
                 // to the stretched, unrotated default (seen on the emulator).
-                appliedTexture = null
+                appliedTextureRef = null
                 applyPreviewTransform()
             }
 
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                cameraHandler?.post { onPreviewSurfaceGone() }
+                postCameraTask(generation, "preview surface gone") { onPreviewSurfaceGone() }
                 return true
             }
 
@@ -881,7 +1050,7 @@ object CameraBubble {
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyOutline()
             // A layout pass can reset the layer transform; always rebuild.
-            appliedTexture = null
+            appliedTextureRef = null
             applyPreviewTransform()
         }
         installDrag(app, host)
@@ -904,12 +1073,31 @@ object CameraBubble {
             wm.addView(host, params)
         } catch (error: Throwable) {
             Log.w(TAG, "camera bubble window failed", error)
-            thread?.quitSafely()
+            val deadThread: HandlerThread?
+            synchronized(lock) {
+                deadThread = thread
+                thread = null
+                cameraHandler = null
+                cameraShutdown = true
+                attached = false
+                windowManager = null
+                appContextRef = null
+                containerRef = null
+                textureViewRef = null
+                layoutParams = null
+                // Preserve any predecessor-teardown barrier this dead thread
+                // never got to consume, so the next thread still waits for it.
+                if (pendingTeardownLatch == null) {
+                    pendingTeardownLatch = activeThreadBarrier
+                }
+                activeThreadBarrier = null
+            }
+            runCatching { deadThread?.quitSafely() }
             return
         }
         synchronized(lock) {
-            container = host
-            textureView = texture
+            containerRef = WeakReference(host)
+            textureViewRef = WeakReference(texture)
             layoutParams = params
             attached = true
         }
@@ -934,9 +1122,9 @@ object CameraBubble {
     }
 
     private fun reclampForDisplayChange() {
-        val app = appContext ?: return
+        val app = appContextOrNull() ?: return
         val wm = windowManager ?: return
-        val host = container ?: return
+        val host = hostView() ?: return
         val params = layoutParams ?: return
         if (!attached || params.width <= 0 || params.height <= 0) return
         val oldWidth = displayWidth
@@ -954,7 +1142,7 @@ object CameraBubble {
             params.y = clamped.second
             runCatching { wm.updateViewLayout(host, params) }
         }
-        appliedTexture = null
+        appliedTextureRef = null
         applyPreviewTransform()
         // A quarter-turn also swaps which stream size presents upright
         // (choosePreviewSizeForShape keys off the display rotation), so the
@@ -963,25 +1151,27 @@ object CameraBubble {
         // preview stream on the camera thread (it reconfigures the
         // session) whenever the display actually changed size.
         if (bounds.width != oldWidth || bounds.height != oldHeight) {
-            cameraHandler?.post { resizePreviewStream(app) }
+            postCameraTask(cameraGeneration, "resize preview stream") {
+                resizePreviewStream(app)
+            }
         }
     }
 
     private fun registerBubbleDisplayCallbacks(app: Context) {
         if (displayCallbacks != null) return
-        displayCallbackContext = app
+        displayCallbackContextRef = WeakReference(app)
         displayCallbacks = registerOverlayDisplayCallbacks(app) {
             refreshForDisplayChange()
         }
     }
 
     private fun unregisterBubbleDisplayCallbacks() {
-        val context = displayCallbackContext ?: appContext
+        val context = displayCallbackContextRef?.get() ?: appContextOrNull()
         if (context != null) {
             unregisterOverlayDisplayCallbacks(context, displayCallbacks)
         }
         displayCallbacks = null
-        displayCallbackContext = null
+        displayCallbackContextRef = null
     }
 
     /** Fresh bounds + insets, cached for drag math and rotation reclamps. */
@@ -1005,68 +1195,140 @@ object CameraBubble {
 
     /**
      * Tears the bubble down with thread affinity: this runs on the main
-     * thread (posted by [stop]) and owns the window/views, while the
-     * Camera2 device, session and recorder are owned by the camera
-     * thread — `closeCamera()` + `looper.quitSafely()` are posted there,
-     * guarded by [cameraShutdown] so a stale teardown cannot close a
-     * camera a restart has already reopened.
+     * thread (posted by [stop]) and owns only the window/views, while the
+     * Camera2 device, session and recorder are closed on the camera thread.
+     * The main thread never waits: a latch orders the next camera thread
+     * behind this teardown, and the generation guard keeps a timed-out old
+     * teardown from closing a newer device.
      */
     private fun stopInternal() {
         previewWhileRecording = false
         unregisterBubbleDisplayCallbacks()
         val handler: Handler?
         val cameraThread: HandlerThread?
+        val generation: Long
+        val handleToFail: TrackHandle?
+        val closed: CountDownLatch?
         synchronized(lock) {
             if (!attached && device == null && thread == null && !trackActive) return
             attached = false
             cameraShutdown = true
+            generation = cameraGeneration
             handler = cameraHandler
             cameraThread = thread
             cameraHandler = null
             thread = null
+            activeThreadBarrier = null
+            if (handler != null && cameraThread != null) {
+                // Capture the handle this teardown owns and release the
+                // track-active slot now: a new take may begin while this old
+                // teardown is still queued, and it must not inherit or fail
+                // the old handle (or be blocked by it).
+                handleToFail = trackHandle
+                if (trackHandle === handleToFail) {
+                    trackHandle = null
+                    trackActive = false
+                }
+                closed = CountDownLatch(1)
+                pendingTeardownLatch = closed
+            } else {
+                // No live camera thread. If an earlier posted teardown is
+                // still pending, it owns the barrier: never replace or drop
+                // its latch. Otherwise fail any orphaned handle here.
+                val pending = pendingTeardownLatch
+                closed = null
+                handleToFail = if (pending == null) trackHandle else null
+                if (pending == null && trackHandle === handleToFail) {
+                    trackHandle = null
+                    trackActive = false
+                }
+            }
         }
         // Views live on the main thread: remove the window here.
-        val host = container
+        val host = hostView()
         val wm = windowManager
         if (host != null && wm != null) {
             runCatching { wm.removeView(host) }
         }
         synchronized(lock) {
-            container = null
-            textureView = null
+            containerRef = null
+            textureViewRef = null
             layoutParams = null
             windowManager = null
-            appContext = null
+            appContextRef = null
         }
-        appliedTexture = null
+        appliedTextureRef = null
         // Camera resources live on the camera thread: close them there.
-        // Awaited (bounded) because start/stop are both main-thread posts:
-        // without the latch a restart could reopen the camera between this
-        // teardown and the camera thread running it, and the stale
-        // closeCamera would then shut the new session. The shutdown flag
-        // is the belt to the latch's braces if the wait ever times out.
-        if (handler != null && cameraThread != null) {
-            val cameraClosed = CountDownLatch(1)
-            handler.post {
-                try {
-                    if (cameraShutdown) {
-                        closeCamera()
+        // The next camera thread awaits this latch before touching camera
+        // fields, so its open cannot race this close; no main-thread wait.
+        if (handler != null && cameraThread != null && closed != null) {
+            val posted = runCatching {
+                handler.post {
+                    try {
+                        val ownsCamera = synchronized(lock) {
+                            resourceOwnerGeneration == -1L ||
+                                resourceOwnerGeneration == generation
+                        }
+                        if (ownsCamera) {
+                            closeCamera(handleToFail)
+                            synchronized(lock) {
+                                if (resourceOwnerGeneration == -1L ||
+                                    resourceOwnerGeneration == generation
+                                ) {
+                                    resourceOwnerGeneration = -1L
+                                }
+                            }
+                        } else if (handleToFail != null) {
+                            // A newer generation already took over the camera
+                            // resources; still settle this old handle.
+                            markHandleClosed(handleToFail)
+                        }
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "camera teardown failed", error)
+                    } finally {
+                        runCatching { cameraThread.quitSafely() }
+                            .onFailure { Log.w(TAG, "camera thread quit failed", it) }
+                        synchronized(lock) {
+                            if (pendingTeardownLatch === closed) pendingTeardownLatch = null
+                        }
+                        closed.countDown()
                     }
-                } finally {
-                    cameraThread.quitSafely()
-                    cameraClosed.countDown()
                 }
-            }
-            if (!cameraClosed.await(3L, TimeUnit.SECONDS)) {
-                Log.w(TAG, "camera thread did not finish teardown in time")
+            }.getOrDefault(false)
+            if (!posted) {
+                // Looper already dead: clear/close the old handles here so a
+                // later session cannot reuse a device opened on a dead handler.
+                Log.w(TAG, "camera thread unavailable for teardown; closing inline")
+                runCatching { if (cameraShutdown) closeCamera(handleToFail) }
+                    .onFailure { Log.w(TAG, "inline camera teardown failed", it) }
+                if (handleToFail != null && handleToFail.stopped.count > 0L) {
+                    markHandleClosed(handleToFail)
+                }
+                runCatching { cameraThread.quitSafely() }
+                synchronized(lock) {
+                    if (pendingTeardownLatch === closed) pendingTeardownLatch = null
+                    resourceOwnerGeneration = -1L
+                }
+                closed.countDown()
             }
         } else {
             // No camera thread was ever started (nothing to close on it);
             // a device without a thread cannot exist, so this is inert.
-            cameraThread?.quitSafely()
+            runCatching { cameraThread?.quitSafely() }
+            if (handleToFail != null) markHandleClosed(handleToFail)
         }
     }
 
+    /** Marks a torn-down segment handle failed and wakes its waiter once. */
+    private fun markHandleClosed(handle: TrackHandle) {
+        handle.failed = true
+        if (handle.failureReason == null) handle.failureReason = "Camera closed"
+        handle.stopped.countDown()
+    }
+
+    // The bubble is a floating overlay drag handle, not a clickable control:
+    // the touch listener tracks drag gestures and consumes nothing as a click.
+    @SuppressLint("ClickableViewAccessibility")
     private fun installDrag(app: Context, host: FrameLayout) {
         var startRawX = 0f
         var startRawY = 0f
@@ -1118,6 +1380,9 @@ object CameraBubble {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (event.actionMasked == MotionEvent.ACTION_UP && !dragging) {
+                        host.performClick()
+                    }
                     if (dragging && displayWidth > 0 && displayHeight > 0) {
                         val fractions = OverlayBounds.centerFractions(
                             params.x, params.y, params.width, params.height,
@@ -1141,7 +1406,7 @@ object CameraBubble {
 
     /** Main-thread entry point for [applyPreviewTransformNow]. */
     private fun applyPreviewTransform() {
-        val texture = textureView ?: return
+        val texture = previewView() ?: return
         if (Looper.myLooper() == Looper.getMainLooper()) {
             applyPreviewTransformNow(texture)
         } else {
@@ -1173,7 +1438,7 @@ object CameraBubble {
         val buffer = previewStreamSize ?: return
         if (buffer.width <= 0 || buffer.height <= 0) return
         val mirror = isFrontCamera()
-        if (texture === appliedTexture &&
+        if (texture === appliedTextureRef?.get() &&
             viewWidth == appliedViewWidth &&
             viewHeight == appliedViewHeight &&
             buffer.width == appliedBufferWidth &&
@@ -1203,7 +1468,7 @@ object CameraBubble {
         if (mirror) matrix.postScale(-1f, 1f, centerX, centerY)
         texture.setTransform(matrix)
 
-        appliedTexture = texture
+        appliedTextureRef = WeakReference(texture)
         appliedViewWidth = viewWidth
         appliedViewHeight = viewHeight
         appliedBufferWidth = buffer.width
@@ -1253,7 +1518,7 @@ object CameraBubble {
             CameraCharacteristics.LENS_FACING_BACK
 
     private fun applyOutline() {
-        val host = container ?: return
+        val host = hostView() ?: return
         val width = host.width
         val height = host.height
         if (width <= 0 || height <= 0) return
@@ -1372,7 +1637,7 @@ object CameraBubble {
         previewStreamSize = size
         surfaceTexture.setDefaultBufferSize(size.width, size.height)
         previewSurface = Surface(surfaceTexture)
-        appliedTexture = null
+        appliedTextureRef = null
         applyPreviewTransform()
         ensureDevice(app)
         configureSession()
@@ -1389,17 +1654,17 @@ object CameraBubble {
             // there is nothing to rebuild. Reconfiguring here would tear down
             // a session the recorder may just have started on.
         } else {
-            closeCamera()
+            closeCamera(synchronized(lock) { trackHandle })
         }
     }
 
     private fun resizePreviewStream(app: Context) {
-        val textureView = textureView ?: return
+        val textureView = previewView() ?: return
         val surfaceTexture = textureView.surfaceTexture ?: return
         val size = choosePreviewSizeForShape(app, streamSizes(app))
         previewStreamSize = size
         surfaceTexture.setDefaultBufferSize(size.width, size.height)
-        appliedTexture = null
+        appliedTextureRef = null
         applyPreviewTransform()
         configureSession()
     }
@@ -1407,6 +1672,7 @@ object CameraBubble {
     private fun ensureDevice(app: Context) {
         if (device != null || deviceOpening) return
         val handler = cameraHandler ?: return
+        val cameraGen = cameraGeneration
         try {
             val manager = app.getSystemService(CameraManager::class.java) ?: return
             val id = cameraId ?: frontCameraId(manager) ?: run {
@@ -1419,15 +1685,23 @@ object CameraBubble {
             @Suppress("MissingPermission")
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (cameraGen != cameraGeneration) {
+                        runCatching { camera.close() }
+                        return
+                    }
                     deviceOpening = false
                     device = camera
-                    configureSession()
+                    cameraTask("camera opened", null) { configureSession() }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
+                    if (cameraGen != cameraGeneration) {
+                        runCatching { camera.close() }
+                        return
+                    }
                     deviceOpening = false
                     Log.w(TAG, "camera disconnected")
-                    camera.close()
+                    runCatching { camera.close() }
                     if (device === camera) device = null
                     // Invalidate any session configured against the dead
                     // device before failing the track: its callbacks would
@@ -1437,9 +1711,13 @@ object CameraBubble {
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
+                    if (cameraGen != cameraGeneration) {
+                        runCatching { camera.close() }
+                        return
+                    }
                     deviceOpening = false
                     Log.w(TAG, "camera error: $error")
-                    camera.close()
+                    runCatching { camera.close() }
                     if (device === camera) device = null
                     sessionGeneration++
                     failActiveTrack("Camera error ($error)")
@@ -1454,6 +1732,7 @@ object CameraBubble {
     private fun configureSession() {
         val handler = cameraHandler ?: return
         val dev = device ?: return
+        val cameraGen = cameraGeneration
         // Preview and track frames are never needed at the same time: the
         // setup window is removed before the first segment and comes back
         // only between takes. Excluding the preview surface while a track is
@@ -1504,7 +1783,7 @@ object CameraBubble {
                 targets,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(captureSession: CameraCaptureSession) {
-                        if (generation != sessionGeneration) {
+                        if (generation != sessionGeneration || cameraGen != cameraGeneration) {
                             runCatching { captureSession.close() }
                             return
                         }
@@ -1515,7 +1794,18 @@ object CameraBubble {
                                 null,
                                 handler,
                             )
-                            maybeStartRecorder()
+                            try {
+                                maybeStartRecorder()
+                            } catch (error: Throwable) {
+                                Log.w(TAG, "camera recorder start failed", error)
+                                trackHandle?.let {
+                                    failTrack(
+                                        it,
+                                        "Camera recorder failed to start: ${error.message ?: error.javaClass.simpleName}",
+                                        error,
+                                    )
+                                }
+                            }
                         } catch (error: Throwable) {
                             Log.w(TAG, "preview request failed", error)
                         }
@@ -1524,7 +1814,12 @@ object CameraBubble {
                     override fun onConfigureFailed(captureSession: CameraCaptureSession) {
                         Log.w(TAG, "camera session configure failed")
                         runCatching { captureSession.close() }
-                        if (generation == sessionGeneration && recorderSurface != null && !recorderStarted) {
+                        if (
+                            generation == sessionGeneration &&
+                            cameraGen == cameraGeneration &&
+                            recorderSurface != null &&
+                            !recorderStarted
+                        ) {
                             trackHandle?.let { failTrack(it, "Camera session failed to configure") }
                         }
                     }
@@ -1533,7 +1828,13 @@ object CameraBubble {
             )
         } catch (error: Throwable) {
             Log.w(TAG, "camera session failed", error)
-            trackHandle?.let { failTrack(it, "Camera session failed: ${error.message ?: error.javaClass.simpleName}") }
+            trackHandle?.let {
+                failTrack(
+                    it,
+                    "Camera session failed: ${error.message ?: error.javaClass.simpleName}",
+                    error,
+                )
+            }
         }
     }
 
@@ -1555,6 +1856,10 @@ object CameraBubble {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
             }
+            // Publish immediately so configure/prepare failures release this
+            // instance via failTrack -> releaseRecorder instead of leaking it.
+            recorder = created
+            recorderStarted = false
             created.apply {
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -1566,14 +1871,17 @@ object CameraBubble {
                 setOutputFile(handle.file.absolutePath)
                 prepare()
             }
-            recorder = created
             recorderSurface = created.surface
-            recorderStarted = false
             ensureDevice(app)
             configureSession()
         } catch (error: Throwable) {
             Log.w(TAG, "camera track segment failed to start", error)
-            failTrack(handle, "Camera recorder failed to start: ${error.message ?: error.javaClass.simpleName}")
+            handle.file.delete()
+            failTrack(
+                handle,
+                "Camera recorder failed to start: ${error.message ?: error.javaClass.simpleName}",
+                error,
+            )
         }
     }
 
@@ -1587,7 +1895,11 @@ object CameraBubble {
             handle.startedMonoUs = System.nanoTime() / 1000L
         } catch (error: Throwable) {
             Log.w(TAG, "camera recorder start failed", error)
-            failTrack(handle, "Camera recorder failed to start: ${error.message ?: error.javaClass.simpleName}")
+            failTrack(
+                handle,
+                "Camera recorder failed to start: ${error.message ?: error.javaClass.simpleName}",
+                error,
+            )
         }
     }
 
@@ -1610,16 +1922,19 @@ object CameraBubble {
      * simply marked so the service can report the camera loss at save time
      * and retry the camera on the next segment.
      */
-    private fun failActiveTrack(reason: String) {
+    private fun failActiveTrack(reason: String, cause: Throwable? = null) {
         val handle = trackHandle ?: return
         if (!trackActive) return
-        failTrack(handle, reason)
+        failTrack(handle, reason, cause)
     }
 
-    private fun failTrack(handle: TrackHandle, reason: String? = null) {
+    private fun failTrack(handle: TrackHandle, reason: String? = null, cause: Throwable? = null) {
         handle.failed = true
         if (handle.failureReason == null) {
             handle.failureReason = reason ?: "Camera recorder reported a failure"
+        }
+        if (cause != null && handle.failureError == null) {
+            handle.failureError = cause
         }
         releaseRecorder()
         synchronized(lock) {
@@ -1628,35 +1943,35 @@ object CameraBubble {
                 trackActive = false
             }
         }
-        configureSession()
+        runCatching { configureSession() }
+            .onFailure { Log.w(TAG, "camera session reconfigure failed", it) }
         handle.stopped.countDown()
     }
 
-    private fun closeCamera() {
+    private fun closeCamera(handleToFail: TrackHandle? = null) {
         sessionGeneration++
         try { session?.close() } catch (error: Throwable) { Log.w(TAG, "session close failed", error) }
         try { device?.close() } catch (error: Throwable) { Log.w(TAG, "device close failed", error) }
         session = null
         device = null
+        deviceOpening = false
         releaseRecorder()
         val surface = previewSurface
         previewSurface = null
         previewStreamSize = null
         runCatching { surface?.release() }
-        val handle = synchronized(lock) {
-            val current = trackHandle
-            trackHandle = null
-            trackActive = false
-            current
-        }
-        // Closing the camera under an active track (service teardown) loses
-        // that segment; record it instead of leaving a successful-looking
-        // handle whose latch nobody counts down (stopInternal reads
-        // trackHandle after closeCamera, where it is already null).
-        if (handle != null) {
-            handle.failed = true
-            if (handle.failureReason == null) handle.failureReason = "Camera closed"
-            handle.stopped.countDown()
+        if (handleToFail != null) {
+            synchronized(lock) {
+                if (trackHandle === handleToFail) {
+                    trackHandle = null
+                    trackActive = false
+                }
+            }
+            // Closing the camera under an active track (service teardown) loses
+            // that segment; record it instead of leaving a successful-looking
+            // handle whose latch nobody counts down. Only the captured handle
+            // is touched so an old teardown can never fail a newer take's track.
+            markHandleClosed(handleToFail)
         }
     }
 }

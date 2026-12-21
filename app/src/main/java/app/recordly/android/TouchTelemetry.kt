@@ -832,13 +832,20 @@ class HomeIconCache {
  */
 object FocusedButtonPolicy {
 
-    private val BUTTON_SUFFIXES = listOf(
-        ".Button",
-        ".ImageButton",
-        ".FloatingActionButton",
-        ".ToggleButton",
-        ".Chip",
+    private const val CHIP_SUFFIX = ".Chip"
+    private val NON_BUTTON_CONTAINER_NAMES = setOf(
+        "ButtonBar",
+        "ButtonGroup",
+        "ButtonLayout",
+        "ButtonContainer",
+        "ButtonRow",
     )
+
+    private fun isButtonRoleClass(className: String): Boolean {
+        if (className.endsWith(CHIP_SUFFIX)) return true
+        val simpleName = className.substringAfterLast('.').substringAfterLast('$')
+        return simpleName.endsWith("Button") && simpleName !in NON_BUTTON_CONTAINER_NAMES
+    }
 
     fun isFocusableButtonCandidate(
         className: String?,
@@ -848,7 +855,7 @@ object FocusedButtonPolicy {
         isClickable: Boolean,
     ): Boolean {
         if (!isClickable || className == null) return false
-        if (BUTTON_SUFFIXES.none { className.endsWith(it) }) return false
+        if (!isButtonRoleClass(className)) return false
         if (displayW <= 0 || displayH <= 0) return false
         val width = rect.width
         val height = rect.height
@@ -1166,17 +1173,30 @@ class FocusArbitrator {
         return RealClickOutcome.None
     }
 
-    /** Emits the pending FOCUSED once the grace window has elapsed at [nowUptime]. */
-    fun onGraceExpired(nowUptime: Long): Pending? {
+    /**
+     * Takes the pending FOCUSED once the grace window has elapsed at
+     * [nowUptime] without recording it as emitted yet. Callers that may
+     * suppress the emit (the telemetry temporal/spatial dedupe) call
+     * [recordEmitted] only when the pair was actually appended, so a
+     * suppressed grace expiry does not poison later repeat/expanding checks.
+     */
+    fun takeGraceExpired(nowUptime: Long): Pending? {
         val current = pending ?: return null
         if (nowUptime - current.atUptime < FocusArbitration.FOCUSED_REAL_CLICK_GRACE_MS) {
             return null
         }
         pending = null
-        lastEmitted = current
-        emittedCount++
         return current
     }
+
+    fun recordEmitted(pending: Pending) {
+        lastEmitted = pending
+        emittedCount++
+    }
+
+    /** Emits the pending FOCUSED once the grace window has elapsed at [nowUptime]. */
+    fun onGraceExpired(nowUptime: Long): Pending? =
+        takeGraceExpired(nowUptime)?.also(::recordEmitted)
 
     /** Emits the pending FOCUSED immediately (session/clock end), if any. */
     fun flushPending(): Pending? {
@@ -1352,6 +1372,7 @@ object TouchTelemetry {
      * snapshot lands inside the drain instead of vanishing).
      */
     private const val STOP_DRAIN_MS = 350L
+    private const val MAX_ORIGIN_FUTURE_SKEW_MS = 60_000L
 
     /**
      * Uptime of a sample, kept alongside `timeMs` so the origin can be moved
@@ -1479,6 +1500,17 @@ object TouchTelemetry {
         }
     }
 
+    @Volatile
+    private var explicitScreenSizeGeneration = 0L
+
+    @Volatile
+    private var explicitScreenSizeAtUptime = 0L
+
+    /** Bumped on every explicit capture orientation lock from setScreenSize. */
+    internal fun screenSizeExplicitGeneration(): Long = explicitScreenSizeGeneration
+
+    internal fun screenSizeExplicitAtUptime(): Long = explicitScreenSizeAtUptime
+
     /**
      * Locks capture geometry for the segment that is about to record:
      * [width] x [height] is the raw display size (and aspect) the capture
@@ -1496,6 +1528,11 @@ object TouchTelemetry {
             screenHeight = height
             lockedCaptureWidth = width
             lockedCaptureHeight = height
+            explicitScreenSizeAtUptime = android.os.SystemClock.uptimeMillis()
+            // Publish the generation last: readers that observe it also see
+            // the new dimensions, and any display-size cache filled before
+            // this lock is invalidated.
+            explicitScreenSizeGeneration++
         }
     }
 
@@ -1505,7 +1542,26 @@ object TouchTelemetry {
      * size actually changed, so bounds cached in the previous orientation
      * can be dropped by the caller.
      */
-    fun setCurrentDisplaySize(width: Int, height: Int): Boolean = synchronized(lock) {
+    fun setCurrentDisplaySize(width: Int, height: Int): Boolean =
+        setCurrentDisplaySize(width, height, expectedExplicitGeneration = null)
+
+    /**
+     * Same as [setCurrentDisplaySize], but a metrics reading taken before
+     * [expectedExplicitGeneration] is rejected when a newer explicit
+     * capture orientation lock arrived in the meantime. This prevents a
+     * stale cached display size from flipping the dimensions back to the
+     * previous orientation.
+     */
+    internal fun setCurrentDisplaySize(
+        width: Int,
+        height: Int,
+        expectedExplicitGeneration: Long?,
+    ): Boolean = synchronized(lock) {
+        if (expectedExplicitGeneration != null &&
+            expectedExplicitGeneration != explicitScreenSizeGeneration
+        ) {
+            return@synchronized false
+        }
         if (width <= 0 || height <= 0 || (width == screenWidth && height == screenHeight)) {
             return@synchronized false
         }
@@ -1640,8 +1696,20 @@ object TouchTelemetry {
      * can finish before that frame arrives; each sample keeps its own pause
      * offset so rebasing remains valid across that boundary.
      */
-    fun alignOriginTo(originUptime: Long) = synchronized(lock) {
-        if (!started) return@synchronized
+    fun alignOriginTo(originUptime: Long): Boolean = alignOriginToChecked(originUptime)
+
+    /**
+     * Returns false when no session is open or [originUptime] is not a
+     * plausible uptime origin (non-positive, or implausibly far in the
+     * future). Rejected origins leave the session clock untouched.
+     */
+    fun alignOriginToChecked(originUptime: Long): Boolean = synchronized(lock) {
+        if (!started) return@synchronized false
+        val now = android.os.SystemClock.uptimeMillis()
+        if (originUptime <= 0L || originUptime > now + MAX_ORIGIN_FUTURE_SKEW_MS) {
+            countSignal("originRejected")
+            return@synchronized false
+        }
         sessionStartUptime = originUptime
         // Drop whole pairs whose down-time strictly precedes the aligned
         // origin (encoder pre-roll taps): clamping them onto 0 ms collapsed
@@ -1676,6 +1744,7 @@ object TouchTelemetry {
         if (preOrigin > 0) {
             signals["preOrigin"] = (signals["preOrigin"] ?: 0) + preOrigin
         }
+        true
     }
 
     /** The samples collected so far, in the renderer's own shape. */
@@ -2192,9 +2261,11 @@ object TouchTelemetry {
 
     private fun emitPendingFocusedAfterGrace() {
         synchronized(lock) {
-            val emitted = focusArbitrator.onGraceExpired(android.os.SystemClock.uptimeMillis())
+            val emitted = focusArbitrator.takeGraceExpired(android.os.SystemClock.uptimeMillis())
             if (emitted != null) {
-                emitFocusedLocked(emitted)
+                if (emitFocusedLocked(emitted)) {
+                    focusArbitrator.recordEmitted(emitted)
+                }
             } else {
                 // EventTime ran ahead of the wall clock (skew): re-arm.
                 focusArbitrator.pending?.let(::scheduleFocusedGraceLocked)
@@ -2215,7 +2286,7 @@ object TouchTelemetry {
      * semantics). Never touches [pendingClick]: a real click awaiting its
      * release keeps its own pair and timestamp. Caller holds [lock].
      */
-    private fun emitFocusedLocked(pending: FocusArbitrator.Pending) {
+    private fun emitFocusedLocked(pending: FocusArbitrator.Pending): Boolean {
         val previous = lastAcceptedClick
         // Temporal, distance-free arm: a real click for the same package
         // already accepted inside the retract window (processed first via a
@@ -2229,7 +2300,7 @@ object TouchTelemetry {
             )
         ) {
             countSignal("focusSuppressedByClick")
-            return
+            return false
         }
         if (previous != null && previous.source == pending.pkg) {
             val delta = abs(pending.atUptime - previous.atUptime)
@@ -2242,7 +2313,7 @@ object TouchTelemetry {
                     (pending.targetHeight - previous.targetHeight) >= 0
             if ((sameCenter || nested) && delta <= FOCUS_SUPPRESS_MS) {
                 countSignal("focusSuppressedByRecentTap")
-                return
+                return false
             }
         }
         val pair = appendPairLocked(
@@ -2256,6 +2327,7 @@ object TouchTelemetry {
         noteAcceptedTapLocked(pending.pkg, pending.atUptime)
         lastAcceptedClickSample = pair.first
         lastEmittedFocusedPair = pair
+        return true
     }
 
     /**
@@ -2361,7 +2433,45 @@ object TouchTelemetry {
                 lockedWidth = lockedCaptureWidth,
                 lockedHeight = lockedCaptureHeight,
             )
-            focusArbitrator.onRealClick(source, at)
+            when (focusArbitrator.onRealClick(source, at)) {
+                is FocusArbitrator.RealClickOutcome.CancelledPending -> {
+                    countSignal("focusSuppressedByClick")
+                    handler?.removeCallbacks(focusedGraceRunnable)
+                }
+                is FocusArbitrator.RealClickOutcome.RetractedEmitted -> {
+                    countSignal("focusRetractedByClick")
+                    retractEmittedFocusedLocked()
+                }
+                FocusArbitrator.RealClickOutcome.None -> Unit
+            }
+            val pend = pendingClick
+            if (pend != null && FocusArbitration.shouldRetractSemanticForRealClick(
+                    pend.source, pend.atUptime, pend.semantic, source, at,
+                )
+            ) {
+                pendingClick = null
+                handler?.removeCallbacks(releaseGrace)
+                countSignal("focusSuppressedByClick")
+                if (lastAcceptedClick === pend) lastAcceptedClick = null
+            }
+            if (retractLastSemanticPairLocked(source, at)) {
+                countSignal("focusRetractedByClick")
+            }
+            val previous = lastAcceptedClick
+            if (previous != null && previous.semantic && source == previous.source) {
+                val delta = abs(at - previous.atUptime)
+                val dx = abs(mapped.cx - previous.cx)
+                val dy = abs(mapped.cy - previous.cy)
+                val sameCenter = dx < 0.03 && dy < 0.03
+                val nested = dx <= abs(mapped.targetWidth - previous.targetWidth) / 2 + 0.005 &&
+                    dy <= abs(mapped.targetHeight - previous.targetHeight) / 2 + 0.005 &&
+                    (mapped.targetWidth - previous.targetWidth) *
+                        (mapped.targetHeight - previous.targetHeight) >= 0
+                if ((sameCenter || nested) && delta <= SEMANTIC_CONFIRMATION_MS) {
+                    previous.semantic = false
+                    return@synchronized false
+                }
+            }
             val pair = appendPairLocked(
                 mapped.cx, mapped.cy, mapped.targetWidth, mapped.targetHeight,
                 at, semantic = false, releaseUptime = null,
@@ -2524,6 +2634,11 @@ class TelemetryAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var cachedDisplaySizeAtUptimeMs = 0L
+
+    // Explicit capture-orientation generation that produced the cached
+    // reading; a newer SET_SCREEN_SIZE makes this cache stale.
+    @Volatile
+    private var cachedDisplaySizeGeneration = -1L
     private var clickSnapshots: List<ClickSnapshot> = emptyList()
     // Small bounded ring of interactive rects from WIN_CONTENT event sources,
     // keyed by windowId (insertion order, eldest window evicted first).
@@ -2785,6 +2900,12 @@ class TelemetryAccessibilityService : AccessibilityService() {
         }
     }
 
+    internal fun invalidateDisplaySizeCache() {
+        cachedDisplaySizePx = null
+        cachedDisplaySizeAtUptimeMs = 0L
+        cachedDisplaySizeGeneration = -1L
+    }
+
     /**
      * The *real* display size in px, matching
      * `ScreenCaptureService.displayMetrics()`: `maximumWindowMetrics`
@@ -2797,7 +2918,11 @@ class TelemetryAccessibilityService : AccessibilityService() {
     private fun currentDisplaySizePx(forceRefresh: Boolean = false): Pair<Int, Int> {
         val cached = cachedDisplaySizePx
         val nowMs = SystemClock.uptimeMillis()
+        val explicitGeneration = TouchTelemetry.screenSizeExplicitGeneration()
+        val explicitAt = TouchTelemetry.screenSizeExplicitAtUptime()
         if (!forceRefresh && cached != null &&
+            cachedDisplaySizeGeneration == explicitGeneration &&
+            cachedDisplaySizeAtUptimeMs >= explicitAt &&
             nowMs - cachedDisplaySizeAtUptimeMs < DISPLAY_SIZE_CACHE_MS
         ) {
             return cached
@@ -2805,6 +2930,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
         val size = queryRealDisplaySizePx()
         cachedDisplaySizePx = size
         cachedDisplaySizeAtUptimeMs = nowMs
+        cachedDisplaySizeGeneration = explicitGeneration
         return size
     }
 
@@ -2837,18 +2963,28 @@ class TelemetryAccessibilityService : AccessibilityService() {
     }
 
     private fun publishConnection() {
+        val displayGeneration = TouchTelemetry.screenSizeExplicitGeneration()
         val displaySize = currentDisplaySizePx(forceRefresh = true)
         // Current size only: connecting is not a take, and must never clobber
         // a capture lock an in-flight session already holds. The capture
         // service locks geometry via setScreenSize at take start.
-        TouchTelemetry.setCurrentDisplaySize(displaySize.first, displaySize.second)
+        TouchTelemetry.setCurrentDisplaySize(
+            displaySize.first, displaySize.second, displayGeneration,
+        )
         TouchTelemetry.attach(handler)
         TelemetryConnection.markConnected(this)
         // Warm the launcher-label cache now, on a background thread, so the
         // first Home event of a take never pays the loading cost inline.
         resolveLaunchLabels()
-        beatRunning = false
-        handler.removeCallbacks(beat)
+        if (TouchTelemetry.activeSegment() != null) {
+            // A duplicate bind while a take is already running must not stop
+            // the stall heartbeat; markConnected's segment refresh may be a
+            // no-op when the segment id is unchanged.
+            ensureBeatRunning()
+        } else {
+            beatRunning = false
+            handler.removeCallbacks(beat)
+        }
         handler.removeCallbacks(subscriptionWatch)
         handler.postDelayed(subscriptionWatch, SUBSCRIPTION_WATCH_IDLE_MS)
         // The session boundary belongs to capture, not to this service: taps
@@ -2875,6 +3011,14 @@ class TelemetryAccessibilityService : AccessibilityService() {
         handler.post {
             if (!awaitingConnection) updateSegment(TouchTelemetry.activeSegment())
         }
+    }
+
+    private fun ensureBeatRunning() {
+        if (beatRunning) return
+        beatRunning = true
+        lastBeatUptime = SystemClock.uptimeMillis()
+        handler.removeCallbacks(beat)
+        handler.post(beat)
     }
 
     private fun updateSegment(active: Long?) {
@@ -2906,12 +3050,15 @@ class TelemetryAccessibilityService : AccessibilityService() {
             // Rebuild the visible controls if recording resumed or the system
             // rebound us while an app was already open on a static screen.
             if (active != null) {
+                val displayGeneration = TouchTelemetry.screenSizeExplicitGeneration()
                 val displaySize = currentDisplaySizePx(forceRefresh = true)
                 // Current size, not a new lock: a segment start (e.g. after a
                 // pause during which the device rotated) must keep the take's
                 // locked capture geometry. Bounds caches were just cleared
                 // above for the segment change.
-                TouchTelemetry.setCurrentDisplaySize(displaySize.first, displaySize.second)
+                TouchTelemetry.setCurrentDisplaySize(
+                    displaySize.first, displaySize.second, displayGeneration,
+                )
                 // A take can start while Home is already frontmost: prime the
                 // Home state now so an immediate icon tap still resolves.
                 primeHomeIfActive()
@@ -2921,12 +3068,6 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 if (!diagActive || previousSegment != null) {
                     resetDiagSession(active, displaySize)
                 }
-                if (!beatRunning) {
-                    beatRunning = true
-                    lastBeatUptime = SystemClock.uptimeMillis()
-                    handler.removeCallbacks(beat)
-                    handler.post(beat)
-                }
             } else {
                 beatRunning = false
                 handler.removeCallbacks(beat)
@@ -2934,6 +3075,14 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 // stop flushes and closes touch-diag.txt.
                 if (!TouchTelemetry.hasSession()) finishDiagSession()
             }
+        }
+        // Re-assert the heartbeat whenever the session is active, even if the
+        // segment id did not change (duplicate bind / markConnected refresh).
+        if (active != null) {
+            ensureBeatRunning()
+        } else if (beatRunning) {
+            beatRunning = false
+            handler.removeCallbacks(beat)
         }
     }
 
@@ -2949,6 +3098,11 @@ class TelemetryAccessibilityService : AccessibilityService() {
             // walks: package/type/bounds come from the windows list.
             TouchTelemetry.countSignal("windowsChanged")
             offerDiagLine(event, "windowsDiag")
+            if (event.windowId >= 0 &&
+                event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0
+            ) {
+                lastWinContentSampleAt.remove(event.windowId)
+            }
             val added = try {
                 event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_ADDED != 0
             } catch (_: RuntimeException) {
@@ -3098,8 +3252,12 @@ class TelemetryAccessibilityService : AccessibilityService() {
         // real-display metrics (see [currentDisplaySizePx]), cached for a
         // few hundred ms because events can arrive far faster than the
         // display can rotate.
+        val displayGeneration = TouchTelemetry.screenSizeExplicitGeneration()
         val displaySize = currentDisplaySizePx()
-        if (TouchTelemetry.setCurrentDisplaySize(displaySize.first, displaySize.second)) {
+        if (TouchTelemetry.setCurrentDisplaySize(
+                displaySize.first, displaySize.second, displayGeneration,
+            )
+        ) {
             Log.i(
                 "TelemetryService",
                 "display size now ${displaySize.first}x${displaySize.second}; dropped cached bounds",
@@ -3301,7 +3459,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 )
                 @Suppress("DEPRECATION")
                 val contentNode = if (shouldReadSource) {
-                    lastWinContentSampleAt[event.windowId] = gateNow
+                    noteWinContentSampleAt(event.windowId, gateNow)
                     try {
                         event.source
                     } catch (_: RuntimeException) {
@@ -3733,6 +3891,23 @@ class TelemetryAccessibilityService : AccessibilityService() {
         updateSegment(null)
     }
 
+    private fun noteWinContentSampleAt(windowId: Int, now: Long) {
+        if (windowId !in lastWinContentSampleAt &&
+            lastWinContentSampleAt.size >= MAX_WIN_CONTENT_SAMPLE_WINDOWS
+        ) {
+            var oldestId: Int? = null
+            var oldestAt = Long.MAX_VALUE
+            for ((id, at) in lastWinContentSampleAt) {
+                if (at < oldestAt) {
+                    oldestAt = at
+                    oldestId = id
+                }
+            }
+            oldestId?.let(lastWinContentSampleAt::remove)
+        }
+        lastWinContentSampleAt[windowId] = now
+    }
+
     private fun clearClickCache() {
         clickCacheGeneration++
         clickSnapshots = emptyList()
@@ -3857,99 +4032,108 @@ class TelemetryAccessibilityService : AccessibilityService() {
         if (!isCurrent()) return null
         val startedAt = SystemClock.uptimeMillis()
         val (root, packageName, windowType) = resolveExternalAppRoot(keyboard) ?: return null
-        val windowId = root.windowId
-        val bounds = HashMap<Long, Rect>()
-        val rects = ArrayList<PopupAnchorInference.IntRect>()
-        var chromeMenu: Rect? = null
-        // Breadth-first: toolbar and tab controls are shallow, while a
-        // depth-first walk can spend the whole node budget inside one deep
-        // loading subtree (cold Play Store) and capture nothing.
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.addLast(root)
-        var visited = 0
-        var timedOut = false
-        var complete = false
-        val deadline = startedAt + CLICK_CACHE_BUILD_BUDGET_MS
+        var rootQueued = false
         try {
-            while (queue.isNotEmpty() &&
-                visited < MAX_CLICK_CACHE_NODES &&
-                bounds.size < MAX_CLICK_CACHE_ENTRIES
-            ) {
-                if (!isCurrent()) return null
-                if (SystemClock.uptimeMillis() >= deadline) {
-                    timedOut = true
-                    break
-                }
-                val node = queue.removeFirst()
-                visited++
-                try {
-                    if (node.isVisibleToUser &&
-                        (node.isClickable || node.isLongClickable || node.isCheckable)
-                    ) {
-                        val raw = Rect().also(node::getBoundsInScreen)
-                        val normalized = TouchTelemetry.normalizeInteractiveBounds(raw)
-                        if (normalized != null) {
-                            // Reflection-free: every normalized rect is kept
-                            // for popup inference even when no node id could
-                            // be read for this node.
-                            rects.add(
-                                PopupAnchorInference.IntRect(
-                                    normalized.left, normalized.top,
-                                    normalized.right, normalized.bottom,
-                                ),
-                            )
-                            nodeSourceNodeId(node)?.let { bounds[it] = normalized }
-                            if (packageName == CHROME && node.isClickable &&
-                                node.viewIdResourceName == "$CHROME:id/menu_button"
-                            ) chromeMenu = normalized
-                        }
+            val windowId = root.windowId
+            val bounds = HashMap<Long, Rect>()
+            val rects = ArrayList<PopupAnchorInference.IntRect>()
+            var chromeMenu: Rect? = null
+            // Breadth-first: toolbar and tab controls are shallow, while a
+            // depth-first walk can spend the whole node budget inside one deep
+            // loading subtree (cold Play Store) and capture nothing.
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.addLast(root)
+            rootQueued = true
+            var visited = 0
+            var timedOut = false
+            var complete = false
+            val deadline = startedAt + CLICK_CACHE_BUILD_BUDGET_MS
+            try {
+                while (queue.isNotEmpty() &&
+                    visited < MAX_CLICK_CACHE_NODES &&
+                    bounds.size < MAX_CLICK_CACHE_ENTRIES
+                ) {
+                    if (!isCurrent()) return null
+                    if (SystemClock.uptimeMillis() >= deadline) {
+                        timedOut = true
+                        break
                     }
-                    // Charge queued nodes too. Fetching children is the costly
-                    // part: one wide node used to issue up to 64 requests even
-                    // after the time budget expired or capture was paused.
-                    val remaining = MAX_CLICK_CACHE_NODES - visited - queue.size
-                    val childCount = minOf(node.childCount, MAX_CLICK_CACHE_CHILDREN, remaining)
-                    for (i in 0 until childCount) {
-                        if (!isCurrent()) return null
-                        if (SystemClock.uptimeMillis() >= deadline) {
-                            timedOut = true
-                            break
+                    val node = queue.removeFirst()
+                    visited++
+                    try {
+                        if (node.isVisibleToUser &&
+                            (node.isClickable || node.isLongClickable || node.isCheckable)
+                        ) {
+                            val raw = Rect().also(node::getBoundsInScreen)
+                            val normalized = TouchTelemetry.normalizeInteractiveBounds(raw)
+                            if (normalized != null) {
+                                // Reflection-free: every normalized rect is kept
+                                // for popup inference even when no node id could
+                                // be read for this node.
+                                rects.add(
+                                    PopupAnchorInference.IntRect(
+                                        normalized.left, normalized.top,
+                                        normalized.right, normalized.bottom,
+                                    ),
+                                )
+                                nodeSourceNodeId(node)?.let { bounds[it] = normalized }
+                                if (packageName == CHROME && node.isClickable &&
+                                    node.viewIdResourceName == "$CHROME:id/menu_button"
+                                ) chromeMenu = normalized
+                            }
                         }
-                        try {
-                            val child = node.getChild(i) ?: continue
-                            queue.addLast(child)
-                        } catch (_: RuntimeException) {
-                            // A vendor node can disappear during a content update.
+                        // Charge queued nodes too. Fetching children is the costly
+                        // part: one wide node used to issue up to 64 requests even
+                        // after the time budget expired or capture was paused.
+                        val remaining = MAX_CLICK_CACHE_NODES - visited - queue.size
+                        val childCount = minOf(node.childCount, MAX_CLICK_CACHE_CHILDREN, remaining)
+                        for (i in 0 until childCount) {
+                            if (!isCurrent()) return null
+                            if (SystemClock.uptimeMillis() >= deadline) {
+                                timedOut = true
+                                break
+                            }
+                            try {
+                                val child = node.getChild(i) ?: continue
+                                queue.addLast(child)
+                            } catch (_: RuntimeException) {
+                                // A vendor node can disappear during a content update.
+                            }
                         }
+                    } catch (_: RuntimeException) {
+                        // Keep the rest of the snapshot when one node is transient.
+                    } finally {
+                        node.recycle()
                     }
-                } catch (_: RuntimeException) {
-                    // Keep the rest of the snapshot when one node is transient.
-                } finally {
-                    node.recycle()
                 }
+                // Complete iff the queue drained on its own: no time-budget hit
+                // and no node/entry cap left nodes unvisited behind us.
+                complete = !timedOut && queue.isEmpty()
+            } finally {
+                while (queue.isNotEmpty()) queue.removeFirst().recycle()
             }
-            // Complete iff the queue drained on its own: no time-budget hit
-            // and no node/entry cap left nodes unvisited behind us.
-            complete = !timedOut && queue.isEmpty()
+            if (bounds.isEmpty() && rects.isEmpty() && chromeMenu == null) {
+                if (timedOut) TouchTelemetry.countSignal("cacheTimeout")
+                return null
+            }
+            // Keep a time-boxed partial snapshot: some current bounds are far
+            // better than none when the app is slow to answer node queries.
+            if (timedOut) TouchTelemetry.countSignal("cachePartial")
+            val finishedAt = SystemClock.uptimeMillis()
+            offerDiagText(
+                "# SNAPSHOT winId=$windowId pkg=$packageName complete=$complete " +
+                    "rects=${rects.size} nodes=$visited ms=${finishedAt - startedAt}",
+            )
+            return ClickSnapshot(
+                startedAt, finishedAt, windowId, packageName, windowType,
+                bounds, rects, chromeMenu, complete,
+            )
         } finally {
-            while (queue.isNotEmpty()) queue.removeFirst().recycle()
+            if (!rootQueued) {
+                @Suppress("DEPRECATION")
+                root.recycle()
+            }
         }
-        if (bounds.isEmpty() && rects.isEmpty() && chromeMenu == null) {
-            if (timedOut) TouchTelemetry.countSignal("cacheTimeout")
-            return null
-        }
-        // Keep a time-boxed partial snapshot: some current bounds are far
-        // better than none when the app is slow to answer node queries.
-        if (timedOut) TouchTelemetry.countSignal("cachePartial")
-        val finishedAt = SystemClock.uptimeMillis()
-        offerDiagText(
-            "# SNAPSHOT winId=$windowId pkg=$packageName complete=$complete " +
-                "rects=${rects.size} nodes=$visited ms=${finishedAt - startedAt}",
-        )
-        return ClickSnapshot(
-            startedAt, finishedAt, windowId, packageName, windowType,
-            bounds, rects, chromeMenu, complete,
-        )
     }
 
     private fun cachedClickBounds(event: AccessibilityEvent): Rect? {
@@ -4337,8 +4521,12 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 } catch (_: RuntimeException) {
                     null
                 } ?: continue
-                val pkg = root.packageName?.toString()
-                root.recycle()
+                val pkg = try {
+                    root.packageName?.toString()
+                } finally {
+                    @Suppress("DEPRECATION")
+                    root.recycle()
+                }
                 windowPkgs.add(window.id to pkg)
             }
         } catch (_: RuntimeException) {
@@ -4350,8 +4538,18 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 for (window in windows) {
                     if (window.id != targetId) continue
                     val candidate = window.root ?: break
-                    if (candidate.packageName?.toString() == homePkg) return candidate
-                    candidate.recycle()
+                    var matched = false
+                    try {
+                        if (candidate.packageName?.toString() == homePkg) {
+                            matched = true
+                            return candidate
+                        }
+                    } finally {
+                        if (!matched) {
+                            @Suppress("DEPRECATION")
+                            candidate.recycle()
+                        }
+                    }
                     break
                 }
             } catch (_: RuntimeException) {
@@ -4363,11 +4561,19 @@ class TelemetryAccessibilityService : AccessibilityService() {
         } catch (_: RuntimeException) {
             null
         } ?: return null
-        return if (active.packageName?.toString() == homePkg) {
-            active
-        } else {
-            active.recycle()
-            null
+        var activeMatched = false
+        return try {
+            if (active.packageName?.toString() == homePkg) {
+                activeMatched = true
+                active
+            } else {
+                null
+            }
+        } finally {
+            if (!activeMatched) {
+                @Suppress("DEPRECATION")
+                active.recycle()
+            }
         }
     }
 
@@ -4747,7 +4953,9 @@ class TelemetryAccessibilityService : AccessibilityService() {
             out: MutableList<String?>,
             depth: Int = 0,
         ) {
-            if (SystemClock.uptimeMillis() >= walkDeadline) {
+            if (SystemClock.uptimeMillis() >= walkDeadline ||
+                visited > MAX_HOME_ICON_NODES
+            ) {
                 incomplete = true
                 return
             }
@@ -4759,6 +4967,12 @@ class TelemetryAccessibilityService : AccessibilityService() {
             if (depth >= 2) return
             val childCount = node.childCount.coerceAtMost(6)
             for (i in 0 until childCount) {
+                if (SystemClock.uptimeMillis() >= walkDeadline ||
+                    visited > MAX_HOME_ICON_NODES
+                ) {
+                    incomplete = true
+                    break
+                }
                 val child = node.getChild(i) ?: continue
                 try {
                     collectLabelCandidates(child, out, depth + 1)
@@ -4802,6 +5016,12 @@ class TelemetryAccessibilityService : AccessibilityService() {
             }
             val count = node.childCount
             for (i in 0 until count) {
+                if (SystemClock.uptimeMillis() >= walkDeadline ||
+                    visited > MAX_HOME_ICON_NODES
+                ) {
+                    incomplete = true
+                    break
+                }
                 val child = node.getChild(i) ?: continue
                 try {
                     visit(child)
@@ -5844,6 +6064,8 @@ class TelemetryAccessibilityService : AccessibilityService() {
                     current.recycle()
                 }
             }
+            @Suppress("DEPRECATION")
+            parent?.recycle()
             null
         } finally {
             @Suppress("DEPRECATION")
@@ -5919,6 +6141,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
         private const val EVENT_RECT_MAX_PER_WINDOW = 64
         private const val EVENT_RECT_MAX_WINDOWS = 4
         private const val EVENT_RECT_MAX_AGE_MS = 12_000L
+        private const val MAX_WIN_CONTENT_SAMPLE_WINDOWS = 64
         private const val MAX_EVALUATED_POPUP_WINDOW_IDS = 16
         private const val CHROME_TOOLBAR_RECOVERY_MS = 8_000L
         private const val TAB_SETTLE_AFTER_WINDOW_MS = 150L

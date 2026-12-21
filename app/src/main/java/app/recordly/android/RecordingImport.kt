@@ -30,6 +30,8 @@ internal object RecordingImport {
 
     private const val TAG = "RecordingImport"
     private const val MAX_SAMPLE_BYTES = 8 * 1024 * 1024
+    private const val MAX_REMUX_SAMPLE_BYTES = 32 * 1024 * 1024
+    private const val MIN_SAMPLE_GAP_US = 1L
 
     class Result(
         val file: File,
@@ -71,9 +73,10 @@ internal object RecordingImport {
             }
             output.parentFile?.mkdirs()
             clearOutput(output)
+            var remuxStartUs = 0L
             val remuxed = if (canRemux(first, second)) {
                 try {
-                    remux(first, second, output, isCancelled)
+                    remuxStartUs = remux(first, second, output, isCancelled)
                     true
                 } catch (_: NeedsTranscode) {
                     clearOutput(output)
@@ -87,7 +90,11 @@ internal object RecordingImport {
             val firstFit: FrameFit
             val secondFit: FrameFit
             if (remuxed) {
-                result = Result(output, first.durationMs, second.durationMs, first.durationMs + second.durationMs)
+                // Report the actual start of the appended clip (which can be
+                // later than first.durationMs when the container duration
+                // under-reports the last sample PTS).
+                val sourceStartMs = (remuxStartUs + 500L) / 1000L
+                result = Result(output, sourceStartMs, second.durationMs, sourceStartMs + second.durationMs)
                 firstFit = FrameFit.IDENTITY
                 secondFit = FrameFit.IDENTITY
             } else {
@@ -125,7 +132,7 @@ internal object RecordingImport {
         if (output.exists() && !output.delete()) throw Failure("Could not replace the temporary import file")
     }
 
-    private fun remux(first: Input, second: Input, output: File, isCancelled: () -> Boolean) {
+    private fun remux(first: Input, second: Input, output: File, isCancelled: () -> Boolean): Long {
         val muxer = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var started = false
         try {
@@ -134,10 +141,23 @@ internal object RecordingImport {
             val audioTrack = first.audioFormat?.let { muxer.addTrack(it) }
             muxer.start()
             started = true
-            writeInput(first, muxer, videoTrack, audioTrack, 0L, isCancelled)
-            writeInput(second, muxer, videoTrack, audioTrack, first.durationMs * 1000L, isCancelled)
+            // Carry the last written PTS per track across both clips so the
+            // second clip can never reuse or precede the first clip's tail.
+            val lastPts = longArrayOf(-1L, -1L)
+            writeInput(first, muxer, videoTrack, audioTrack, 0L, lastPts, isCancelled)
+            // first.durationMs is rounded to whole milliseconds; shift the
+            // second clip by the later of that boundary and the actual last
+            // written PTS (+ one microsecond). If the shifted second sample is
+            // still not after the first clip's tail for its track, writeInput
+            // throws NeedsTranscode and the transcode path handles it.
+            val secondOffsetUs = maxOf(
+                first.durationMs * 1000L,
+                maxOf(lastPts[0], lastPts[1]) + MIN_SAMPLE_GAP_US,
+            )
+            writeInput(second, muxer, videoTrack, audioTrack, secondOffsetUs, lastPts, isCancelled)
             muxer.stop()
             started = false
+            return secondOffsetUs
         } finally {
             if (started) runCatching { muxer.stop() }
             runCatching { muxer.release() }
@@ -208,6 +228,7 @@ internal object RecordingImport {
         videoTrack: Int,
         audioTrack: Int?,
         offsetUs: Long,
+        lastPts: LongArray,
         isCancelled: () -> Boolean,
     ) {
         val video = TrackReader(input.file, input.videoTrack, offsetUs)
@@ -220,9 +241,8 @@ internal object RecordingImport {
             throw error
         }
         try {
-            val buffer = ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
+            var buffer = ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
             val info = MediaCodec.BufferInfo()
-            val lastPts = longArrayOf(-1L, -1L)
 
             while (true) {
                 if (isCancelled()) throw Failure("Import cancelled")
@@ -235,10 +255,22 @@ internal object RecordingImport {
                 val track = if (useAudio) audioTrack!! else videoTrack
                 val slot = if (useAudio) 1 else 0
 
+                val required = reader.sampleSize
+                if (required > buffer.capacity().toLong()) {
+                    if (required > MAX_REMUX_SAMPLE_BYTES) throw NeedsTranscode()
+                    buffer = ByteBuffer.allocateDirect(required.toInt())
+                }
                 val size = reader.read(buffer)
                 if (size < 0) {
-                    reader.advance()
-                    continue
+                    if (reader.isAtEnd()) {
+                        reader.advance()
+                        continue
+                    }
+                    // sampleTime >= 0 but readSampleData returned -1: either
+                    // the sample still does not fit (sampleSize unavailable
+                    // before API 28) or the extractor failed. Never silently
+                    // advance past and skip it; fall back to the transcoder.
+                    throw NeedsTranscode()
                 }
                 val rawPts = reader.sampleTimeUs
                 val flags = reader.sampleFlags
@@ -288,8 +320,12 @@ internal object RecordingImport {
 
         val sampleTimeUs: Long get() = extractor.sampleTime + offsetUs
         val sampleFlags: Int get() = extractor.sampleFlags
+        val sampleSize: Long
+            get() = extractor.getSampleSize()
 
         fun pendingTimeUs(): Long = if (extractor.sampleTime < 0L) Long.MAX_VALUE else sampleTimeUs
+
+        fun isAtEnd(): Boolean = extractor.sampleTime < 0L
 
         fun read(buffer: ByteBuffer): Int {
             buffer.clear()

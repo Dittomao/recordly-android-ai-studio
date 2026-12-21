@@ -53,10 +53,25 @@ class ExportForegroundService : Service() {
             // update (stream write, bridge toggle) retries the start.
             Log.e(TAG, "cannot foreground the export service", error)
             releaseWakeLock()
+            rollbackActive()
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Android 15+ dataSync foreground services time out while backgrounded.
+     * Release our protection state and stop before the system's grace period
+     * ends (otherwise it raises a RemoteServiceException and kills the app).
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "export foreground service timed out (startId=$startId, fgsType=$fgsType)")
+        releaseWakeLock()
+        rollbackActive()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -170,27 +185,53 @@ class ExportForegroundService : Service() {
         @Synchronized
         private fun update(context: Context) {
             val desired = bridgeActive.get() || streamActive.get()
-            val changed = desired != active
+            val previous = active
             active = desired
+            var effective = desired
             if (desired) {
-                runCatching {
+                val started = runCatching {
                     ContextCompat.startForegroundService(
                         context,
                         Intent(context, ExportForegroundService::class.java),
                     )
                 }.onFailure {
                     Log.w(TAG, "cannot start the export foreground service", it)
+                }.isSuccess
+                if (!started && !previous) {
+                    // No service was running: do not leave the renderer
+                    // believing it is protected when no start was scheduled.
+                    // When a service was already active, a failed refresh
+                    // start must not stop it or drop its protection.
+                    effective = false
+                    active = false
+                    runCatching {
+                        context.stopService(Intent(context, ExportForegroundService::class.java))
+                    }.onFailure { Log.w(TAG, "cannot stop the export foreground service", it) }
                 }
             } else {
                 runCatching {
                     context.stopService(Intent(context, ExportForegroundService::class.java))
                 }.onFailure { Log.w(TAG, "cannot stop the export foreground service", it) }
             }
-            if (changed) {
-                listeners.forEach { listener ->
-                    runCatching { listener(desired) }
-                        .onFailure { Log.w(TAG, "export-active listener failed", it) }
-                }
+            if (effective != previous) notifyActive(effective)
+        }
+
+        /**
+         * Drops the advertised active state after a failed start or a system
+         * timeout so listeners release renderer priority / keep-screen-on.
+         * The source flags are left to the next state update, which retries.
+         */
+        @Synchronized
+        private fun rollbackActive() {
+            val previous = active
+            active = false
+            if (previous) notifyActive(false)
+        }
+
+        private fun notifyActive(value: Boolean) {
+            listeners.forEach { listener ->
+                runCatching { listener(value) }
+                    .onFailure { Log.w(TAG, "export-active listener failed", it) }
             }
         }
     }

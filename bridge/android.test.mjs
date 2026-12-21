@@ -159,7 +159,7 @@ class FakeElement {
 const EXPORT_CANCEL_SELECTOR =
     "[data-export-cancel], button[aria-label='Cancel export'], button[aria-label='Cancel']";
 
-function backHarness({ exportNode = null, confirm = null, cancel = null } = {}) {
+function backHarness({ exportNode = null, confirm = null, cancel = null, overlays = [] } = {}) {
     const bySelector = {
         "[data-tapswoop-onboarding]": [],
         ".cut-account-trigger[aria-expanded='true']": [],
@@ -167,7 +167,7 @@ function backHarness({ exportNode = null, confirm = null, cancel = null } = {}) 
         "[data-export-active='true']": exportNode ? [exportNode] : [],
         "[role='alertdialog']": confirm ? [confirm] : [],
         ".dashboard-surface.cut-dashboard": [],
-        "[data-cut-overlay]": [],
+        "[data-cut-overlay]": overlays,
         "[role='dialog'], [role='alertdialog']": confirm ? [confirm] : [],
     };
     if (exportNode) {
@@ -178,6 +178,7 @@ function backHarness({ exportNode = null, confirm = null, cancel = null } = {}) 
         navigator: {},
         matchMedia: () => ({ matches: false }),
         getComputedStyle: () => ({ display: 'block', visibility: 'visible', pointerEvents: 'auto' }),
+        setTimeout: (callback) => callback(),
         __recordlyHost: {
             getSync: () => JSON.stringify([]),
             invoke() {},
@@ -276,6 +277,52 @@ test('Back with the export confirmation targets its outer modal and clicks Keep 
 test('Back with no export active and nothing open still falls through', () => {
     const { window } = backHarness();
     assert.equal(window.__recordlyDismissCutRoomOverlay(), false);
+});
+
+test('committing during a cancel animation uses the live animation position', async () => {
+    const overlay = new FakeElement('overlay');
+    const { window } = backHarness({ overlays: [overlay] });
+    const animations = [];
+    overlay.animate = () => {
+        let resolveFinished;
+        const finished = new Promise((resolve) => { resolveFinished = resolve; });
+        const animation = {
+            currentTime: 0,
+            playbackRate: 1,
+            paused: true,
+            cancel() { this.cancelled = true; },
+            pause() { this.paused = true; },
+            play() { this.paused = false; },
+            finished,
+            resolveFinished,
+        };
+        animations.push(animation);
+        return animation;
+    };
+
+    window.__recordlyBackPreview.start(1);
+    assert.equal(animations.length, 2);
+    window.__recordlyBackPreview.progress(0.6);
+    assert.ok(animations.every((a) => a.currentTime === 600));
+    window.__recordlyBackPreview.cancel();
+    assert.ok(animations.every((a) => a.playbackRate < 0));
+
+    // The cancel animation has moved back to 40% while the last drag sample is 60%.
+    animations.forEach((a) => { a.currentTime = 400; });
+    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+
+    // Remaining distance is 0.6 (not 0.4): duration = 95 + 0.6 * 110 = 161 ms.
+    const expectedRate = 1000 * 0.6 / 161;
+    for (const animation of animations) {
+        assert.ok(Math.abs(animation.playbackRate - expectedRate) < 1e-9, String(animation.playbackRate));
+        assert.equal(animation.paused, false);
+        assert.equal(animation.cancelled, undefined);
+    }
+
+    animations.forEach((a) => { a.currentTime = 1000; a.resolveFinished(); });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(overlay.attrs['data-back-source'], undefined);
+    assert.ok(overlay.events.some((event) => event.key === 'Escape'));
 });
 
 test('only session transitions control the export service, in order, even with a mounted card', () => {

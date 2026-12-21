@@ -45,6 +45,59 @@ treating the API level as the gate.
 
 ## Implemented
 
+### Reliability and security pass (2026-12-21)
+
+- Media/asset paths supplied by the renderer are confined to the media root,
+  known linked media or the installed renderer tree; protection checks no
+  longer expose arbitrary app files; external URLs block loopback/private IP
+  literal variants (127/8, 0.0.0.0, numeric shorthand, IPv4-mapped IPv6,
+  `localhost.`).
+- Deletion/removal serializes under a trash lock, refuses during capture and
+  preserves recordings referenced by saved projects or the live session;
+  failed joins keep source segments for recovery; project save rolls back on
+  metadata failure; trash removes `.bak` shadows; tokenized project media URLs
+  count as sources; export finalize replaces stale caption sidecars.
+- Capture pause/resume serialized; `IDLE` published last after stop; duplicate
+  `ACTION_START` ignored; finalize work runs outside `captureLock`; storage-full
+  tracking spans the take; recovery drains microphone and counts camera
+  outcomes once; camera joins use recorded start timestamps; import remux
+  carries PTS across clips and handles large samples; camera thread tasks are
+  guarded and teardown is generation-token safe without blocking main.
+- Tap focus: bounded home-icon walk, display-size cache invalidation on
+  rotation, focus-arbitrated late retry, heartbeat preserved on duplicate
+  bind, failure-aware sample/pause/align APIs with capture-side retries.
+- Host: bridge constructed off main and closed on destroy, lifecycle-guarded
+  callbacks, main-thread permission prompts, restored `FLAG_SECURE` on
+  recreation, export service rollback + Android 15 `onTimeout`, staged
+  renderer install with stamp-on-success, countdown/timer race fixes, picker
+  detach cleanup and per-request cancellation, Sileo queued-start cancellation.
+- Server/storage: bounded HTTP pool + request watchdog, process-wide settings
+  merge lock, atomic/synchronized telemetry & cache writes, feedback/project/
+  thumbnail size caps.
+- Bridge JS: epoch request IDs, failure-preserving mutating fallbacks, native
+  call timeouts, retrying subscription/token caches, predictive Back live
+  progress. Parity now reports 208 methods + 26 events (127 implemented,
+  81 fallback) and checks sync dispatch, JS-interface names and overlap.
+- Renderer patch fixes (paused-seek dedup, webcam pointer cleanup, back
+  preview ref, rename session token, recorder setup refs/try-catch, export
+  early-return error) and rebuilt committed renderer assets.
+- Gates after the pass: 32 bridge tests, 235 JVM tests, 193 renderer tests
+  (10 files, including the 7 gate files and the new regression tests),
+  `tsc --noEmit` clean, strict parity clean, debug/release builds pass, lint
+  0 errors (78 warnings), patch reverse-check clean.
+- Emulator checks on the final APK: `verify-token`, `verify-editor` and
+  `verify-autozoom` (Tap focus enabled: four fitted visits, 250 ms lead,
+  depth 2) pass. Packaged UI verifiers pass. `verify-mixed-append` and
+  `verify-capture`/`verify-telemetry` hit pre-existing emulator flakiness
+  (baseline fails mixed-append too; audio capture starves under software
+  encoding; SystemUI accessibility stall); rerun on a quiet emulator/device.
+- Post-review hardening: camera teardown handle isolation and latch safety;
+  pending start failed during `stopping`; actual remux `sourceStartMs`;
+  `.bak`-aware project save rollback; project-store lock held across
+  reference checks and deletion/sweep; unconditional stale caption cleanup;
+  progress-aware server watchdog; export service refresh-failure safety;
+  renderer backup restore/cleanup; two-way `FLAG_SECURE` restore.
+
 ### Reliability changes (2026-12-18)
 
 - The Android bridge mirrors local storage mutations in app-private preferences

@@ -93,11 +93,20 @@ object Countdown {
         var remaining: Int = total
             private set
 
+        @Volatile
         private var done = false
 
+        /**
+         * Emits the first tick and schedules the loop under the session lock.
+         * If [finish] (e.g. a concurrent cancel) already won the race, begin
+         * must emit nothing and schedule nothing.
+         */
         fun begin() {
-            sink(EVENT_TICK, remaining)
-            handler.postDelayed(tick, TICK_MS)
+            synchronized(this) {
+                if (done) return
+                sink(EVENT_TICK, remaining)
+                handler.postDelayed(tick, TICK_MS)
+            }
         }
 
         /**
@@ -111,14 +120,18 @@ object Countdown {
          */
         private val tick: Runnable = object : Runnable {
             override fun run() {
-                if (done) return
-                remaining -= 1
-                if (remaining <= 0) {
-                    finish(cancelled = false)
-                } else {
-                    sink(EVENT_TICK, remaining)
-                    handler.postDelayed(this, TICK_MS)
+                var finished = false
+                synchronized(this@Session) {
+                    if (done) return
+                    remaining -= 1
+                    if (remaining <= 0) {
+                        finished = true
+                    } else {
+                        sink(EVENT_TICK, remaining)
+                        handler.postDelayed(this, TICK_MS)
+                    }
                 }
+                if (finished) finish(cancelled = false)
             }
         }
 
@@ -128,13 +141,16 @@ object Countdown {
          * — the UI clears the number on it.
          */
         fun finish(cancelled: Boolean) {
-            synchronized(this@Session) {
+            synchronized(this) {
                 if (done) return
                 done = true
+                handler.removeCallbacks(tick)
+                // Emit the final 0 while begin/tick are still excluded, and
+                // before active is cleared so a new countdown cannot emit a
+                // fresh tick ahead of this old session's cleared UI state.
+                sink(EVENT_TICK, 0)
             }
-            handler.removeCallbacks(tick)
             synchronized(lock) { if (active === this) active = null }
-            sink(EVENT_TICK, 0)
             future.complete(
                 JSONObject().apply {
                     put("success", !cancelled)
