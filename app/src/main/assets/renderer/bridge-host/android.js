@@ -469,6 +469,7 @@
 		var navigationNodes = ".cut-dashboard, [data-cut-overlay], [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox']";
 		function checkRoot() {
 			rootCheckPending = false;
+			if (!lastRoot && document.querySelector("[data-tapswoop-onboarding]")) return;
 			var root = Boolean(backLastVisible(".cut-dashboard") && !backTarget());
 			if (root === lastRoot) return;
 			lastRoot = root;

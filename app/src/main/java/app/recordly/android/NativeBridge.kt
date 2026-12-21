@@ -160,6 +160,24 @@ class NativeBridge(
     }
 
     /**
+     * Direct host surface used by onboarding and settings to verify whether
+     * "Display over other apps" is granted without altering the electronAPI
+     * parity surface.
+     */
+    @JavascriptInterface
+    fun canDrawOverlays(): Boolean = SileoOverlay.canDraw(appContext)
+
+    /**
+     * Opens Android's "Display over other apps" settings screen for TapSwoop
+     * and returns the current grant state.
+     */
+    @JavascriptInterface
+    fun requestOverlayPermission(): Boolean {
+        SileoOverlay.openPermissionSettings(appContext)
+        return SileoOverlay.canDraw(appContext)
+    }
+
+    /**
      * Tier 4.3: hands one produced media file to the system share sheet.
      *
      * Direct host surface like [setExportActive] — deliberately NOT an
@@ -240,9 +258,13 @@ class NativeBridge(
     // stable across restarts.
     private val recordingsDir = media.ownedFile("recordings").apply { mkdirs() }
     private val exportsDir = media.ownedFile("exports").apply { mkdirs() }
+    private val autoCaptions = AutoCaptions(appContext, ::emit)
 
     private val worker: ExecutorService = Executors.newFixedThreadPool(4) { runnable ->
         Thread(runnable, "recordly-bridge").apply { isDaemon = true }
+    }
+    private val captionExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "recordly-captions").apply { isDaemon = true }
     }
     private val subscriptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val closed = AtomicBoolean(false)
@@ -284,7 +306,9 @@ class NativeBridge(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         activeImportCancel?.set(true)
+        autoCaptions.release()
         subscriptions.clear()
+        captionExecutor.shutdownNow()
         worker.shutdownNow()
     }
 
@@ -902,19 +926,22 @@ class NativeBridge(
             dataUrl = args.optString(2, ""),
         )
 
-        "openVideoFilePicker" -> DocumentPicker.openVideo(
-            args.optJSONObject(0)?.optBoolean("includeProjects", false) == true,
-        ).thenApply { selected ->
-            if (selected.optBoolean("success") && selected.optString("kind") == "project") {
-                val imported = projects.importSelected(
-                    File(selected.optString("path")),
-                    selected.optString("name", ""),
-                )
-                File(selected.optString("path")).delete()
-                imported
-            } else {
-                if (selected.optBoolean("success")) projects.setCurrentPath(null)
-                selected
+        "openVideoFilePicker" -> {
+            val includeProjects = args.optJSONObject(0)?.optBoolean("includeProjects", false) == true
+            DocumentPicker.openVideo(includeProjects).thenApply { selected ->
+                if (selected.optBoolean("success") && selected.optString("kind") == "project") {
+                    val imported = projects.importSelected(
+                        File(selected.optString("path")),
+                        selected.optString("name", ""),
+                    )
+                    File(selected.optString("path")).delete()
+                    imported
+                } else {
+                    if (selected.optBoolean("success") && includeProjects) {
+                        projects.setCurrentPath(null)
+                    }
+                    selected
+                }
             }
         }
 
@@ -1121,6 +1148,61 @@ class NativeBridge(
         // ffprobe answers these three questions upstream; MediaExtractor and
         // MediaMetadataRetriever answer them here without a subprocess.
         "probeNativeVideoMetadata" -> probeVideoMetadata(args.optString(0, ""))
+
+        // --- on-device multilingual auto-captions (whisper.cpp) -------- //
+
+        "getCaptionModelStatus" -> autoCaptions.getModelStatus(args.optString(0, "whisper-base"))
+        "downloadCaptionModel" -> {
+            val modelId = args.optString(0, "whisper-base")
+            java.util.concurrent.CompletableFuture.supplyAsync(
+                { autoCaptions.downloadModel(modelId) },
+                captionExecutor,
+            )
+        }
+        "deleteCaptionModel" -> autoCaptions.deleteModel(args.optString(0, "whisper-base"))
+        "getWhisperSmallModelStatus" -> autoCaptions.getModelStatus("whisper-small")
+        "downloadWhisperSmallModel" -> java.util.concurrent.CompletableFuture.supplyAsync(
+            { autoCaptions.downloadModel("whisper-small") },
+            captionExecutor,
+        )
+        "deleteWhisperSmallModel" -> autoCaptions.deleteModel("whisper-small")
+        "generateAutoCaptions" -> {
+            val payload = args.optJSONObject(0) ?: JSONObject()
+            val rawVideoPath = payload.optString("videoPath", "")
+            val videoFile = resolveMediaArg(rawVideoPath)
+            if (videoFile == null) {
+                JSONObject().apply {
+                    put("success", false)
+                    put("error", "Recording file could not be opened.")
+                }
+            } else {
+                val rawWebcamPath = payload.optString("webcamPath", "").takeIf { it.isNotBlank() }
+                val webcamFile = rawWebcamPath?.let { resolveMediaArg(it) }
+                val visibleRanges = parseVisibleRangesJson(payload.optJSONArray("webcamVisibleRanges"))
+                val modelId = payload.optString("captionModelId", "whisper-base")
+                val requestedModelPath = payload.optString("whisperModelPath", "").takeIf { it.isNotBlank() }
+                val language = payload.optString("language", "auto")
+                val webcamTimeOffsetMs = payload.optLong("webcamTimeOffsetMs", 0L)
+                val webcamMuted = payload.optBoolean("webcamMuted", false)
+                val webcamLoop = payload.optBoolean("webcamLoop", false)
+                java.util.concurrent.CompletableFuture.supplyAsync(
+                    {
+                        autoCaptions.generateCaptions(
+                            videoFile = videoFile,
+                            modelId = modelId,
+                            requestedModelPath = requestedModelPath,
+                            language = language,
+                            webcamFile = webcamFile,
+                            webcamTimeOffsetMs = webcamTimeOffsetMs,
+                            webcamMuted = webcamMuted,
+                            webcamLoop = webcamLoop,
+                            webcamVisibleRanges = visibleRanges,
+                        )
+                    },
+                    captionExecutor,
+                )
+            }
+        }
 
         // --- files, thumbnails, desktop background --------------------- //
 
@@ -1584,13 +1666,7 @@ class NativeBridge(
                 SileoOverlay.isStarting() || CaptureSession.isStarting() -> Unit
                 !SileoOverlay.show(appContext, baseUrl()) -> {
                     SileoOverlay.openPermissionSettings(appContext)
-                    toast(
-                        "Allow TapSwoop to display over other apps to use the floating recorder. " +
-                            "Showing the standard recorder for now.",
-                    )
-                    // Recording must stay possible even when the overlay permission
-                    // is refused or not yet granted.
-                    CaptureSession.showHud()
+                    toast("Allow Display over other apps to use the floating recorder.")
                 }
             }
             JSONObject().put("success", true)

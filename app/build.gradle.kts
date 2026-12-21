@@ -153,5 +153,7 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Prebuilt whisper.cpp Android binding (arm64-v8a, MIT license, no NDK required).
+    implementation("dev.ffmpegkit-maintained:whisper-android:1.0.0")
     testImplementation("junit:junit:4.13.2")
 }

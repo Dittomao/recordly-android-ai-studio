@@ -1,3 +1,5 @@
 {
-  "app_name": "TapSwoop"
+  "app_name": "TapSwoop",
+  "name": "TapSwoop",
+  "description": "Screen recorder and editor with automatic tap-focused zoom for Android."
 }

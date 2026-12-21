@@ -335,3 +335,70 @@ test('only session transitions control the export service, in order, even with a
     assert.deepEqual(exportCalls, [true, false]);
     assert.deepEqual(results, [['1', true], ['2', true]]);
 });
+
+test('home-at-root observer skips layout reads while onboarding is open', () => {
+    const onboarding = new FakeElement('onboarding');
+    let rectReads = 0;
+    onboarding.getClientRects = () => { rectReads += 1; return [{}]; };
+    const dashboard = new FakeElement('dashboard');
+    dashboard.getClientRects = () => { rectReads += 1; return [{}]; };
+    const bySelector = {
+        "[data-tapswoop-onboarding]": [onboarding],
+        ".cut-dashboard": [dashboard],
+        ".cut-account-trigger[aria-expanded='true']": [],
+        "[role='menu'], [role='listbox']": [],
+        "[data-export-active='true']": [],
+        "[role='alertdialog']": [],
+        ".dashboard-surface.cut-dashboard": [dashboard],
+        "[data-cut-overlay]": [],
+        "[role='dialog'], [role='alertdialog']": [],
+    };
+    const rootCalls = [];
+    const window = {
+        navigator: {},
+        matchMedia: () => ({ matches: false }),
+        getComputedStyle: () => ({ display: 'block', visibility: 'visible', pointerEvents: 'auto' }),
+        setTimeout: (callback) => callback(),
+        __recordlyHost: {
+            getSync: () => JSON.stringify([]),
+            invoke() {},
+            subscribe() {},
+            setHomeAtRoot: (atRoot) => rootCalls.push(atRoot),
+        },
+    };
+    const document = {
+        body: { nodeType: 1 },
+        head: null,
+        documentElement: { appendChild() {} },
+        activeElement: null,
+        getElementById: () => null,
+        createElement: () => ({ style: {} }),
+        querySelectorAll: (selector) => bySelector[selector] || [],
+        querySelector: (selector) => (bySelector[selector] || [])[0] || null,
+        addEventListener() {},
+    };
+    const observers = [];
+    class FakeMutationObserver {
+        constructor(callback) { this.callback = callback; observers.push(this); }
+        observe() {}
+    }
+    vm.runInNewContext(source, {
+        window,
+        document,
+        MutationObserver: FakeMutationObserver,
+        KeyboardEvent: FakeKeyboardEvent,
+        requestAnimationFrame: (callback) => callback(),
+        Storage: makeStorageClass(),
+    });
+    assert.equal(rectReads, 0, 'initial checkRoot skips layout while onboarding is open');
+    assert.deepEqual(rootCalls, []);
+
+    observers[0].callback([{ type: 'attributes' }]);
+    assert.equal(rectReads, 0, 'subsequent mutations skip layout while onboarding stays open');
+
+    bySelector["[data-tapswoop-onboarding]"] = [];
+    observers[0].callback([{ type: 'attributes' }]);
+    assert.ok(rectReads > 0, 'closing onboarding resumes normal home-at-root checks');
+    assert.deepEqual(rootCalls, [true]);
+});
+

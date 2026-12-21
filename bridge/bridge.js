@@ -60,6 +60,10 @@
 		importWallpaperVideo: true,
 		chooseRecordingsDirectory: true,
 		showRecordingPermissions: true,
+		generateAutoCaptions: true,
+		downloadCaptionModel: true,
+		downloadWhisperSmallModel: true,
+		downloadParakeetModel: true,
 	};
 
 	/** Matches `src/lib/exporter/muxer.ts`; large enough to keep overhead low. */

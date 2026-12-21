@@ -6,3 +6,6 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+# Preserve whisper-android JNI bridge classes and native methods.
+-keep class dev.ffmpegkit.whisper.** { *; }
+

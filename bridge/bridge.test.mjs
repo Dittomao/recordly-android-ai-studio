@@ -326,6 +326,24 @@ test("user-interaction native calls use the long timeout", async () => {
 	assert.match(result.error, /native call timed out: relinkProjectRecording/);
 });
 
+test("auto-caption generation and model downloads use the long timeout", async () => {
+	const timers = fakeTimers();
+	const { api } = createBridge({
+		handleNative: () => new Promise(() => {}),
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const gen = api.generateAutoCaptions({ videoPath: "/recordings/a.mp4" });
+	const dl = api.downloadCaptionModel("whisper-small");
+	assert.equal(timers.active.size, 2);
+	const list = [...timers.active.values()];
+	assert.equal(list[0].ms, 10 * 60 * 1000);
+	assert.equal(list[1].ms, 10 * 60 * 1000);
+	list[0].callback();
+	list[1].callback();
+	assert.match((await gen).error, /native call timed out: generateAutoCaptions/);
+	assert.match((await dl).error, /native call timed out: downloadCaptionModel/);
+});
+
 test("settled native calls clear their timeout", async () => {
 	const timers = fakeTimers();
 	const { api } = createBridge({
