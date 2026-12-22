@@ -392,6 +392,19 @@ deferred setup. Library deletion is permanent. Keep the progress card Back
 confirmation and the hidden Android cursor switch. Live rotation and fallback
 stop handoff still need dedicated device checks.
 
+## Onboarding compare + in-app review (committed `27ce1e2`, 2026-12-22)
+
+Merged 6/5-page onboarding (welcome ImageCompare, acquisition slide with
+real Google Play prism + Phosphor users icon, focus/cutroom/account/setup),
+welcome compare redesigned (fluid size, 720x800 before/after recordings,
+After = recording with built-in macOS Tahoe wallpaper margins baked into
+the video, bottom pill handle, caption row) and first-export Play In-App
+Review (`InAppReview.kt`, token from export finalize, foreground-gated,
+once-per-install claim). Gates: bridge 34/34, strict parity 137/208,
+focused renderer 200/200, `tsc` clean, onboarding verifier (360/390/430,
+200% text, reduced motion, dark) pass, patch LF reverse-check clean.
+Detail in `graphify-out/AGENT-START-HERE.md`.
+
 ## Reliability and security pass (2026-12-21)
 
 Committed in `472fc58` after a full code audit. Gates green:
