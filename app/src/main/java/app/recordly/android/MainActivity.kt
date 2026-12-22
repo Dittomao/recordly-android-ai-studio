@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val settingsStore by lazy { SettingsStore(this) }
+
     private val chromeThemeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == SettingsStore.PREF_THEME) runOnUiThread { applyWindowChrome() }
     }
@@ -113,6 +114,59 @@ class MainActivity : ComponentActivity() {
      */
     @Volatile
     private var playbackActive = false
+
+    /** Foreground+focus state used before opening the Play in-app review flow. */
+    @Volatile
+    private var activityResumed = false
+
+    @Volatile
+    private var windowFocused = false
+
+    /**
+     * A native share/viewer launch from the export card keeps the first-result
+     * review request pending until the app regains foreground+focus after the
+     * outgoing activity finishes.
+     */
+    private val outgoingHandoff = OutgoingHandoffGate()
+
+    internal fun noteOutgoingHandoff() {
+        val generation = outgoingHandoff.note()
+        // Safety net: if no lifecycle/focus transition follows (the outgoing
+        // UI never actually took over), the handoff cannot block review forever.
+        mainHandler.postDelayed({
+            if (outgoingHandoff.expireIfStale(generation)) {
+                notifyInAppReviewForegroundChanged()
+            }
+        }, OUTGOING_HANDOFF_STALE_MS)
+    }
+
+    internal fun cancelOutgoingHandoff() {
+        outgoingHandoff.cancel()
+    }
+
+    private fun onResumeForHandoff() {
+        outgoingHandoff.onResume()
+    }
+
+    private fun onPauseForHandoff() {
+        outgoingHandoff.onPause()
+    }
+
+    private fun onWindowFocusForHandoff(hasFocus: Boolean) {
+        outgoingHandoff.onWindowFocus(hasFocus)
+    }
+
+    internal fun canShowInAppReview(): Boolean =
+        !isFinishing &&
+            !isDestroyed &&
+            activityResumed &&
+            windowFocused &&
+            !outgoingHandoff.isPending()
+
+    private fun notifyInAppReviewForegroundChanged() {
+        if (isFinishing || isDestroyed) return
+        bridge?.onInAppReviewForegroundChanged()
+    }
 
     private val exportActiveListener: (Boolean) -> Unit = { active ->
         exportActive = active
@@ -519,6 +573,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
+        onResumeForHandoff()
+        windowFocused = hasWindowFocus()
         resumeWebView()
         // Re-assert the export hold in case the state changed while paused.
         exportActive = ExportForegroundService.isActive()
@@ -529,11 +586,24 @@ class MainActivity : ComponentActivity() {
         // Revoking "Display over other apps" from system settings removes the
         // window on some builds and leaves our state pointing at it on others.
         SileoOverlay.hideIfPermissionMissing(this)
+        notifyInAppReviewForegroundChanged()
+    }
+
+    override fun onPause() {
+        onPauseForHandoff()
+        activityResumed = false
+        windowFocused = false
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        onWindowFocusForHandoff(hasFocus)
+        windowFocused = hasFocus
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyWindowChrome()
+        if (hasFocus) {
+            applyWindowChrome()
+            notifyInAppReviewForegroundChanged()
+        }
     }
 
     override fun onStop() {
@@ -1077,6 +1147,9 @@ class MainActivity : ComponentActivity() {
         const val TAG = "Recordly"
         const val WEB_TAG = "RecordlyWeb"
         const val HOST_NAME = "__recordlyHost"
+
+        /** If an outgoing handoff shows no pause/focus loss in this window, treat it as stale. */
+        const val OUTGOING_HANDOFF_STALE_MS = 2000L
 
         /** The renderer's two surfaces; Electron hosts each in its own window. */
         const val SURFACE_EDITOR = "editor"

@@ -401,16 +401,21 @@ treating the API level as the gate.
   Dev camera and cursor tuning rows). Both honour reduced motion, and the
   toggle keeps a 44 px target while the visible track stays 30 px.
 - First-run onboarding replaces the desktop account/sign-in tour on Android.
-  Five pages cover recording, Tap focus, Cut Room, Google sign-in and setup.
-  **Continue without signing in** bypasses Google. **Finish setup later**
-  opens the library without granting permissions. The normal Explore and Start
-  actions require microphone access, live Tap focus and the screen-sharing
-  acknowledgment. Replay remembers the acknowledgment. Android still
-  requests screen-sharing consent for each take. Recordings
-  still stay on the phone until export/share — creating an account does not
-  upload them. It stores completion in app settings, uses the same light and
-  dark Cut Room palette, and can be replayed from
-  **Settings → Recording → Take the tour**.
+  The welcome stage uses a bundled 10.65-second, silent H.264 clip and a
+  matching still from a TapSwoop emulator test take and its exported MP4.
+  A close crop shows the same Clock keypad tap before and after Tap focus.
+  The stage follows the light and dark Cut Room palette. It plays inline,
+  pauses when hidden, and starts with the still under reduced motion.
+  The optional discovery question records one fixed choice via Firebase.
+  **Record** opens the recorder setup, and **Explore Library** opens Home
+  without requesting access. Screen-sharing consent still takes place on each
+  take. The existing completion flag survives upgrades, and **Settings →
+  Recording → Take the tour** replays the demo and final actions.
+- The first successfully saved Android MP4, including a successful **Save
+  Again**, can trigger the native Google Play review flow after export success
+  closes in the foreground. The app persists one review attempt per install.
+  Existing installs use the first qualifying export observed by this feature.
+  Google Play can suppress the review card, so telemetry tracks the request.
 - Firebase (Android only): the native side owns auth and analytics because
   the renderer's loopback origin changes per launch. Kotlin initializes
   Firebase manually from public client identifiers in
@@ -748,22 +753,19 @@ the dark sheet is #262626 with a #1d1d1d rail and #0d5a5e active tab, four
 equal tabs, six 178 px Wake sliders, a Liquid-toggle drag crossing false to
 true, keyboard activation, and a reduced-motion toggle with no track
 transition. The capture and export verifiers below exercise the actual Android host.
-`node dev/verify-onboarding-ui.mjs` covers the TapSwoop tour at the same
-widths: all five pages (including the Google account step's unconfigured
-fallback), required microphone, Tap focus and screen-sharing
-gating, the disabled Explore/Start actions, no Skip or Escape dismissal,
-completion, one-time persistence, Settings replay, Back, dark mode and reduced
-motion.
+`node dev/verify-onboarding-ui.mjs` covers the bundled demo, optional discovery
+question, Record and Explore routes, completion and replay, predictive Back,
+dark mode and reduced motion. The Play review card can be checked with an
+eligible install from the Play internal test track.
 
-On the API 37 emulator the real APK opened the tour after install. Android Back
+The previous five-page tour was tested on the API 37 emulator. Android Back
 on page 1 left the tour open; on later pages it moved one page back. The
 microphone row opened Android's real prompt; allowing it changed the row to
 **Allowed**. Enabling the accessibility service changed Tap focus to **On**.
 **Start recording** and **Explore library** remained disabled until the
 screen-sharing row was confirmed; then Start handed off to the native recording
-HUD. The Nord 5 also showed the tour on install; it
-is left on page 1 with completion reset, so the next launch presents it. The
-font scale 1.3 layout was checked on the emulator and restored to 1.0.
+HUD. The Nord 5 also showed the tour on install. Font scale 1.3 was checked on
+the emulator and restored to 1.0.
 
 ### Editor preview and filmstrip (2026-11-23)
 

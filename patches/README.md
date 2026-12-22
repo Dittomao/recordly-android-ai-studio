@@ -85,8 +85,9 @@ The Android build runs the upstream Recordly renderer from
 - consent-denial handling and the `canceled` result type
 - the earlier thumbnail-capture fixes
 
-The generated renderer bundle is not tracked. Apply the patch to a clean
-upstream checkout, then build the bundle:
+On the `ai-studio` branch, the generated renderer bundle is tracked in
+`app/src/main/assets/renderer/`. Apply the patch to a clean upstream checkout,
+then build the bundle:
 
 ```sh
 git -C recordly-upstream apply ../patches/recordly-android.patch
@@ -96,6 +97,10 @@ node scripts/build-renderer.mjs
 `scripts/build-android.ps1` also builds the renderer automatically when the
 bundle is missing or older than the renderer/bridge sources, and forces an asset
 merge and repackage when the bundle is newer than the debug APK.
+
+The first-run demo and its poster live in upstream's `public/onboarding/`.
+Keep them in the binary patch and the built asset tree so the demo works
+offline in a clean checkout and in an installed APK.
 
 ## Regenerating
 

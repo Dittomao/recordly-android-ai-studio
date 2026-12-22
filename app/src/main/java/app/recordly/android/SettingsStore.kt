@@ -32,6 +32,19 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(key, encode(value)).apply()
     }
 
+    enum class ClaimResult { CLAIMED, ALREADY_CLAIMED, UNAVAILABLE }
+
+    /**
+     * Durable, synchronous one-shot claim (used by the first-export in-app
+     * review prompt). The marker is committed before the caller calls Play so a
+     * process kill or retry can never request the review flow twice.
+     */
+    fun claimOnce(key: String): ClaimResult = synchronized(CLAIM_LOCK) {
+        if (prefs.contains(key)) return ClaimResult.ALREADY_CLAIMED
+        val persisted = prefs.edit().putString(key, encode(true)).commit()
+        if (persisted) ClaimResult.CLAIMED else ClaimResult.UNAVAILABLE
+    }
+
     /** Raw JSON for a key, or `null` when absent. Used by the sync transport. */
     fun getJson(key: String): String? = prefs.getString(key, null)
 
@@ -70,6 +83,9 @@ class SettingsStore(context: Context) {
 
         /** Recording device preferences shared between the bridge and Sileo setup. */
         const val PREF_RECORDING = "recordly.recording.preferences"
+
+        /** Durable once-per-install marker for the first-export in-app review prompt. */
+        const val PREF_IN_APP_REVIEW_REQUESTED = "recordly.inAppReview.requested"
         const val KEY_MICROPHONE_ENABLED = "microphoneEnabled"
         const val KEY_CAMERA_ENABLED = "cameraEnabled"
 
@@ -94,6 +110,9 @@ class SettingsStore(context: Context) {
          * read-modify-write race on [PREF_RECORDING].
          */
         private val RECORDING_PREFS_LOCK = Any()
+
+        /** Serializes one-shot claims across SettingsStore instances. */
+        private val CLAIM_LOCK = Any()
     }
 
     fun mergeRecordingPreference(key: String, value: Any?) {

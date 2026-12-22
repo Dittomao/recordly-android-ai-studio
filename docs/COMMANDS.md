@@ -80,14 +80,13 @@ Add `--save-recovery` to the Cut Room verifier to render an MP4 in Chrome at
 button, then simulates a full disk during publication. The check dismisses the
 error via Back, reopens Export, retries the same temp file, and verifies that
 Back during saving cannot cancel publication. It also checks the renderer
-requests foreground protection only during rendering and saving.
+requests foreground protection only during rendering and saving, and sends the
+first-MP4 review request only after the recovered save's success card closes.
 
 `node dev/verify-onboarding-ui.mjs` runs the packaged renderer against the
-first-run tour at 360, 390 and 430 px. It checks every page, the required
-microphone and Tap focus setup (Start recording stays disabled until both are
-ready), the disabled Explore/Start gate, no Skip or Escape dismissal,
-completion, one-time persistence, replay from Settings → Recording, Back, reduced motion and
-dark mode.
+first-run tour at phone widths. It checks the local demo, optional discovery
+response or Skip, Record and Explore Library handoffs, completion, replay from
+Settings → Recording, Back, reduced motion and dark mode.
 
 `node dev/verify-cut-room-chrome.mjs` checks a running debug app with `ffmpeg`
 and the WebView debugger. It opens Settings, verifies Android Back returns to

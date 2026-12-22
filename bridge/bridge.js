@@ -354,6 +354,10 @@
 		getBugReportNativeSection: function () {
 			return { success: false };
 		},
+		/* Android-only Play In-App Review prompt for the first local MP4 export. */
+		requestInAppReview: function () {
+			return { success: false, requested: false, error: "unavailable" };
+		},
 
 		/* window chrome — none on Android */
 		getWindowChrome: function () {
@@ -710,6 +714,7 @@
 		hudOverlaySetSourceSelectionActive: true,
 		windowControl: true,
 		requestAccessibilityPermission: true,
+		requestInAppReview: true,
 		requestMediaPermission: true,
 		startPermissionAccessoryDrag: true,
 		downloadCaptionModel: true,
@@ -811,7 +816,7 @@
 	"readLocalFile", "recoverNativeScreenRecording", "recoverRecordingOwner",
 	"releaseRecordingStartup", "relinkProjectRecording", "renameLibraryProject",
 	"reportOnboardingIntro", "requestAccessibilityPermission",
-	"requestMediaPermission", "reserveRecordingSession", "resizeCaptureWindow",
+	"requestInAppReview", "requestMediaPermission", "reserveRecordingSession", "resizeCaptureWindow",
 	"resumeCursorCapture", "resumeNativeScreenRecording", "revealInFolder",
 	"reviewProjectDeletion", "saveExportedVideo", "saveProjectFile",
 	"saveProjectFileNamed", "saveShortcuts", "selectSource", "sendFeedbackEmail",

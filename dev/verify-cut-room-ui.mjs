@@ -223,7 +223,12 @@ async function verifySaveRecovery(page, editor, back) {
 		state.activity = [];
 		state.streams = 0;
 		state.saved = [];
+		state.reviews = [];
 		api.setExportInProgress = (active) => state.activity.push(active);
+		api.requestInAppReview = async (token) => {
+			state.reviews.push(token);
+			return { success: true, requested: true };
+		};
 		// Pause the first export before it writes bytes, keeping both confirmation
 		// actions testable even on machines where this fixture exports quickly.
 		api.openExportStream = async () => {
@@ -237,7 +242,7 @@ async function verifySaveRecovery(page, editor, back) {
 			state.saved.push(tempPath);
 			if (state.saved.length === 1) return { success: false, message: "Disk full" };
 			return new Promise((resolve) => {
-				state.finishSave = () => resolve({ success: true, path: "/Movies/video.mp4" });
+				state.finishSave = () => resolve({ success: true, path: "/Movies/video.mp4", inAppReviewToken: "first-video" });
 			});
 		};
 	});
@@ -268,6 +273,7 @@ async function verifySaveRecovery(page, editor, back) {
 	await cardSaveAgain.waitFor();
 	assert(await back());
 	await card.waitFor({ state: "detached" });
+	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
 	await open.tap();
 	await saveAgain.tap();
 	await card.getByText("Saving…").waitFor();
@@ -280,9 +286,11 @@ async function verifySaveRecovery(page, editor, back) {
 		return { streams, saved, activity };
 	});
 	assert.deepEqual(result, { streams: 2, saved: ["/tmp/video.mp4", "/tmp/video.mp4"], activity: [true, false, true, false, true, false] });
+	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
 	assert(await back());
 	await card.waitFor({ state: "detached" });
 	await open.waitFor();
+	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), ["first-video"]);
 	console.log("Export recovery passed", result);
 }
 

@@ -235,13 +235,33 @@ class NativeBridge(
         }
         val chooser = Intent.createChooser(send, "Share")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching {
+        val activity = hostActivity as? MainActivity
+        activity?.noteOutgoingHandoff()
+        val opened = runCatching {
             appContext.startActivity(chooser)
         }.onFailure {
             Log.w(TAG, "shareMediaFile: no app can receive ${file.name}", it)
         }.isSuccess
+        if (!opened) activity?.cancelOutgoingHandoff()
+        return opened
     }
     private val settings = SettingsStore(context)
+    private val inAppReview = InAppReviewPolicy(
+        claimStore = object : InAppReviewPolicy.ClaimStore {
+            override fun claimOnce(): InAppReviewPolicy.ClaimStore.Result =
+                when (settings.claimOnce(SettingsStore.PREF_IN_APP_REVIEW_REQUESTED)) {
+                    SettingsStore.ClaimResult.CLAIMED ->
+                        InAppReviewPolicy.ClaimStore.Result.CLAIMED
+                    SettingsStore.ClaimResult.ALREADY_CLAIMED ->
+                        InAppReviewPolicy.ClaimStore.Result.ALREADY_CLAIMED
+                    SettingsStore.ClaimResult.UNAVAILABLE ->
+                        InAppReviewPolicy.ClaimStore.Result.UNAVAILABLE
+                }
+
+            override fun isClaimed(): Boolean =
+                settings.found(SettingsStore.PREF_IN_APP_REVIEW_REQUESTED)
+        },
+    )
     private val webStorage = WebStorageStore(appContext)
     private val projects = ProjectStore(
         context = context,
@@ -1238,7 +1258,10 @@ class NativeBridge(
                     put("error", "File is no longer available")
                 }
             } else {
+                val activity = hostActivity as? MainActivity
+                activity?.noteOutgoingHandoff()
                 val opened = openWithSystem(file)
+                if (!opened) activity?.cancelOutgoingHandoff()
                 JSONObject().apply {
                     put("success", opened)
                     // Two causes share this answer: nothing claims the type,
@@ -1298,9 +1321,8 @@ class NativeBridge(
             abort = args.optJSONObject(1)?.optBoolean("abort", false) == true,
         )
 
-        "finalizeExportedVideo" -> ExportStreams.finalize(
+        "finalizeExportedVideo" -> finalizeExportedVideoForRenderer(
             payload = args.optJSONObject(0) ?: JSONObject(),
-            exportsDir = exportsDir,
         )
 
         "discardExportedTemp" -> ExportStreams.discard(args.optString(0, ""))
@@ -1399,6 +1421,10 @@ class NativeBridge(
             ExportForegroundService.setBridgeActive(appContext, args.optBoolean(0, false))
             JSONObject().put("success", true)
         }
+
+        // Android-only Play In-App Review prompt: armed by a successful local
+        // MP4 finalization and consumed once when the success card is dismissed.
+        "requestInAppReview" -> handleInAppReviewRequest(args.optString(0, ""))
 
         // Not a Linux desktop; only consulted after `getPlatform` says linux.
         "getLinuxWindowSystem" -> null
@@ -1889,6 +1915,58 @@ class NativeBridge(
     }.onFailure {
         Log.w(TAG, "cannot open ${intent.action}", it)
     }.isSuccess
+
+    /**
+     * Wraps [ExportStreams.finalize] so only a successful local `.mp4`
+     * publication (MediaStore entry published and file moved into place, no
+     * explicit outputPath such as a smoke export) arms the Play review token.
+     */
+    private fun finalizeExportedVideoForRenderer(payload: JSONObject): JSONObject {
+        val result = ExportStreams.finalize(payload = payload, exportsDir = exportsDir)
+        if (InAppReviewPolicy.isQualifyingLocalMp4(
+                finalized = result.optBoolean("success", false),
+                hasExplicitOutputPath = InAppReviewPolicy.explicitOutputPath(payload) != null,
+                savedPath = result.optString("path", ""),
+            )
+        ) {
+            inAppReview.onLocalMp4Published()?.let { token ->
+                result.put(REVIEW_TOKEN_KEY, token)
+            }
+        }
+        return result
+    }
+
+    private fun handleInAppReviewRequest(token: String): JSONObject {
+        val activity = hostActivity as? MainActivity
+        val outcome = inAppReview.consumeForRequest(
+            token = token,
+            eligibleNow = activity?.canShowInAppReview() == true,
+        )
+        val requested = outcome == InAppReviewPolicy.RequestOutcome.REQUESTED &&
+            activity != null &&
+            PlayInAppReviewLauncher.launch(activity)
+        return JSONObject().apply {
+            put("success", true)
+            put("requested", requested)
+            if (outcome == InAppReviewPolicy.RequestOutcome.DEFERRED) {
+                put("deferred", true)
+            }
+        }
+    }
+
+    /**
+     * MainActivity calls this when foreground+window focus returns. A card
+     * dismissed while leaving (share/viewer handoff or backgrounded) consumes
+     * its first-result request here once the outgoing activity has finished.
+     */
+    fun onInAppReviewForegroundChanged() {
+        if (closed.get()) return
+        val activity = hostActivity as? MainActivity ?: return
+        val outcome = inAppReview.flushDeferred(eligibleNow = activity.canShowInAppReview())
+        if (outcome == InAppReviewPolicy.RequestOutcome.REQUESTED) {
+            PlayInAppReviewLauncher.launch(activity)
+        }
+    }
 
     private fun exportDiagnosticsFile(): File =
         File(appContext.filesDir, "export-diagnostics.log")
@@ -3774,6 +3852,9 @@ class NativeBridge(
         const val PREF_COUNTDOWN_DELAY = "recordly.countdown.delay"
         const val PREF_SHORTCUTS = "recordly.shortcuts"
         const val PREF_APPLICATION = "recordly.application.preferences"
+
+        /** Opaque one-shot token returned beside a qualifying local MP4 save. */
+        const val REVIEW_TOKEN_KEY = "inAppReviewToken"
 
         /** Keys `set-application-preferences` accepts. */
         val APPLICATION_KEYS = setOf("showInDock", "hideWhileRecording", "launchAtLogin")

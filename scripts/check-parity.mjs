@@ -53,6 +53,9 @@ const ANDROID_ONLY = new Set([
 	// Native half of the feedback bug report (device/telemetry/capture
 	// state). Only the Android feedback bundle asks for it.
 	"getBugReportNativeSection",
+	// First local MP4 export Play In-App Review prompt: an Android-only
+	// Play Core flow owned by the native bridge.
+	"requestInAppReview",
 ]);
 
 function read(relative) {
