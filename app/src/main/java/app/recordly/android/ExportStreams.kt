@@ -262,8 +262,12 @@ object ExportStreams {
         if (!temp.isFile) return failure("Exported video temp file is missing: ${temp.path}")
         val tempKey = temp.path
         val expectedBytes = closedSizes[tempKey] ?: 0L
-        if (temp.length() <= 0L) return failure("The exported video is empty")
+        if (temp.length() <= 0L) {
+            AppAnalytics.recordExportFailed(context, "validate", "empty_output")
+            return failure("The exported video is empty")
+        }
         if (expectedBytes > 0L && temp.length() < expectedBytes) {
+            AppAnalytics.recordExportFailed(context, "validate", "truncated_output")
             return failure("The exported video was truncated (${temp.length()} of $expectedBytes bytes)")
         }
 
@@ -282,6 +286,7 @@ object ExportStreams {
                 val exportsRoot = exportsDir.canonicalFile
                 val allowed = exportsRoot.path + File.separator
                 if (!target.path.startsWith(allowed)) {
+                    AppAnalytics.recordExportFailed(context, "destination", "outside_exports_dir")
                     return failure("This build can only save exports into the app's export folder")
                 }
                 target
@@ -290,6 +295,7 @@ object ExportStreams {
                 uniqueFile(exportsDir, sanitizeName(context, fileName))
             }
         } catch (error: Throwable) {
+            AppAnalytics.recordExportFailed(context, "destination", error.message, error)
             return failure(error.message ?: "Could not resolve the export destination")
         }
 
@@ -302,12 +308,21 @@ object ExportStreams {
         val galleryFree = availableBytes(context.getExternalFilesDir(null) ?: context.filesDir)
         val tempSize = temp.length()
         if (galleryFree != null && ExportStoragePolicy.isInsufficientFor(galleryFree, tempSize)) {
+            AppAnalytics.recordExportFailed(context, "storage_preflight", "not_enough_storage")
             return failure(ExportStoragePolicy.NOT_ENOUGH_STORAGE_MESSAGE)
         }
 
         val published = publishToGallery(context, temp, destination.name)
         val galleryUri = published.uri
-            ?: return failure(ExportStoragePolicy.galleryFailureMessage(published.error))
+            ?: run {
+                AppAnalytics.recordExportFailed(
+                    context,
+                    "gallery_publish",
+                    published.error?.message ?: "gallery_publish_failed",
+                    published.error,
+                )
+                return failure(ExportStoragePolicy.galleryFailureMessage(published.error))
+            }
 
         try {
             destination.parentFile?.mkdirs()
@@ -323,6 +338,7 @@ object ExportStreams {
         } catch (error: Throwable) {
             removeGalleryEntry(context, galleryUri)
             Log.w(TAG, "cannot move the export into place", error)
+            AppAnalytics.recordExportFailed(context, "move_output", error.message, error)
             return JSONObject().apply {
                 put("success", false)
                 put("canceled", false)
@@ -335,7 +351,14 @@ object ExportStreams {
         // Any previous sidecars beside the destination belong to an earlier
         // export; drop them even when the video file itself had been removed.
         removeStaleCaptionSidecars(destination)
-        val captionError = writeCaptionSidecars(destination, payload.optJSONObject("captionSidecar"))
+        val sidecarJson = payload.optJSONObject("captionSidecar")
+        val captionError = writeCaptionSidecars(destination, sidecarJson)
+        AppAnalytics.recordExportCompleted(
+            context = context,
+            sizeBytes = destination.length(),
+            hasCaptions = sidecarJson != null,
+            captionSidecarOk = captionError == null,
+        )
 
         return JSONObject().apply {
             put("success", true)

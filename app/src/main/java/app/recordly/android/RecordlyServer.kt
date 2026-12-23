@@ -110,7 +110,7 @@ class RecordlyServer(
                 }
             }
         }, "recordly-accept").apply { isDaemon = true }.start()
-        Log.i(TAG, "listening on $baseUrl (root=$webRoot)")
+        logI("listening on $baseUrl (root=$webRoot)")
     }
 
     fun stop() {
@@ -119,7 +119,7 @@ class RecordlyServer(
         pool.shutdownNow()
         runCatching { pool.awaitTermination(500, TimeUnit.MILLISECONDS) }
         runCatching { watchdog.awaitTermination(500, TimeUnit.MILLISECONDS) }
-        Log.i(TAG, "stopped")
+        logI("stopped")
     }
 
     // ------------------------------------------------------------------ //
@@ -140,7 +140,7 @@ class RecordlyServer(
         } catch (error: IOException) {
             // Client hung up mid-write (video scrubbing does this constantly).
         } catch (error: Throwable) {
-            Log.w(TAG, "request failed", error)
+            logW("request failed", error)
         } finally {
             requestWatchdog.cancel()
         }
@@ -158,6 +158,11 @@ class RecordlyServer(
             return
         } ?: return
         val path = decodePath(request.target.substringBefore('?').substringBefore('#'))
+        if ('\u0000' in path) {
+            writeStatus(output, 400)
+            runCatching { output.flush() }
+            return
+        }
 
         try {
             // Renderer assets are public on the loopback origin; user media and
@@ -241,7 +246,7 @@ class RecordlyServer(
         val result = try {
             writer(streamId, offset, input, length)
         } catch (error: Throwable) {
-            Log.w(TAG, "export chunk write failed", error)
+            logW("export chunk write failed", error)
             JSONObject().put("success", false).put("error", error.message ?: "Export write failed")
         }
         writeJson(output, if (result.optBoolean("success", false)) 200 else 409, result)
@@ -256,7 +261,13 @@ class RecordlyServer(
         val file = resolveUnder(webRoot, path)
 
         if (file == null || !file.exists()) {
-            // SPA fallback: an unknown path is a client route, not a missing file.
+            // Return real 404s for missing assets/media so broken scripts or
+            // videos never fail confusingly as HTML parse errors; SPA fallback
+            // applies only to extensionless client routes.
+            if (isStaticAssetPath(path)) {
+                writeStatus(output, 404)
+                return
+            }
             val index = File(webRoot, "index.html")
             if (index.isFile) serveShell(output, request, index) else writeStatus(output, 404)
             return
@@ -305,7 +316,7 @@ class RecordlyServer(
 
         if (!html.contains(BRIDGE_MARKER) && !warnedMissingBridge) {
             warnedMissingBridge = true
-            Log.e(TAG, "served shell has no inlined bridge: ${file.path}")
+            logE("served shell has no inlined bridge: ${file.path}")
         }
 
         val body = html.toByteArray(Charsets.UTF_8)
@@ -313,6 +324,7 @@ class RecordlyServer(
         headers["Content-Type"] = "text/html; charset=utf-8"
         headers["Content-Length"] = body.size.toString()
         headers["Cache-Control"] = CACHE_NEVER
+        headers["X-Content-Type-Options"] = "nosniff"
         writeHeaders(output, 200, headers)
 
         if (request.method != "HEAD") output.write(body)
@@ -387,6 +399,7 @@ class RecordlyServer(
         headers["Content-Length"] = (end - start + 1).toString()
         headers["Content-Range"] = "bytes $start-$end/$size"
         headers["Accept-Ranges"] = "bytes"
+        headers["X-Content-Type-Options"] = "nosniff"
         if (cacheControl != null) headers["Cache-Control"] = cacheControl
         return headers
     }
@@ -439,7 +452,7 @@ class RecordlyServer(
             val future = runCatching {
                 watchdog.schedule({ check() }, delayMs, TimeUnit.MILLISECONDS)
             }.onFailure {
-                if (it !is RejectedExecutionException) Log.w(TAG, "cannot arm request watchdog", it)
+                if (it !is RejectedExecutionException) logW("cannot arm request watchdog", it)
             }.getOrNull()
             task = future
             if (finished.get()) future?.cancel(false)
@@ -556,6 +569,7 @@ class RecordlyServer(
                 "Content-Type" to "application/json; charset=utf-8",
                 "Content-Length" to bytes.size.toString(),
                 "Cache-Control" to CACHE_NEVER,
+                "X-Content-Type-Options" to "nosniff",
             ),
         )
         output.write(bytes)
@@ -647,6 +661,19 @@ class RecordlyServer(
         return if (path == rootCanonical.path || path.startsWith(prefix)) candidate else null
     }
 
+    private fun isStaticAssetPath(path: String): Boolean {
+        if (
+            path.startsWith("/assets/") ||
+            path.startsWith("/onboarding/") ||
+            path.startsWith("/app-icons/") ||
+            path.startsWith("/bridge-host/")
+        ) {
+            return true
+        }
+        val leaf = path.substringAfterLast('/')
+        return leaf.contains('.') && !leaf.startsWith('.')
+    }
+
     private fun mimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "html", "htm" -> "text/html; charset=utf-8"
         "js", "mjs" -> "text/javascript; charset=utf-8"
@@ -687,6 +714,20 @@ class RecordlyServer(
         const val EXPORT_STREAM_PATH = "/__recordly/export"
         const val CACHE_NEVER = "no-store"
         const val CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
+
+        fun logI(message: String) {
+            runCatching { Log.i(TAG, message) }
+        }
+
+        fun logW(message: String, error: Throwable? = null) {
+            runCatching {
+                if (error != null) Log.w(TAG, message, error) else Log.w(TAG, message)
+            }
+        }
+
+        fun logE(message: String) {
+            runCatching { Log.e(TAG, message) }
+        }
     }
 }
 

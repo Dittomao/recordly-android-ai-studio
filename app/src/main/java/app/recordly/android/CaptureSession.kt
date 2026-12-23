@@ -529,6 +529,7 @@ object CaptureSession {
         } catch (error: Throwable) {
             Log.e(TAG, "cannot start the capture service", error)
             noteDiag("capture service start failed: ${error.message}")
+            AppAnalytics.recordCaptureFailed(context, "service_start", error.message, error)
             finishStart(failure(error.message ?: "Could not start screen capture"))
         }
     }
@@ -577,6 +578,7 @@ object CaptureSession {
         }
         lastError = message
         noteDiag("capture failed: $message")
+        AppAnalytics.recordCaptureFailed(AppHost.applicationContext(), "capture", message)
         finishStart(failure(message))
         finishStop(failure(message), markClaimedByPage = false)
         emit(EVENT_RECORDING_STATE, JSONObject().put("recording", false))
@@ -712,9 +714,19 @@ object CaptureSession {
             noteDiag(
                 "recording stopped sizeBytes=$lastTakeSizeBytes durationMs=$lastTakeDurationMs",
             )
+            val siblingWebcam = file.parentFile?.let { File(it, "${file.nameWithoutExtension}-webcam.mp4") }
+            val hasCamera = siblingWebcam != null && siblingWebcam.isFile && siblingWebcam.length() > 0L
+            AppAnalytics.recordCaptureCompleted(
+                context = AppHost.applicationContext(),
+                durationMs = lastTakeDurationMs,
+                sizeBytes = lastTakeSizeBytes,
+                hasMic = lastTakeMicrophone,
+                hasCamera = hasCamera,
+            )
         } else {
             lastError = "The recording produced no video"
             noteDiag("recording stopped with no video")
+            AppAnalytics.recordCaptureFailed(AppHost.applicationContext(), "finalize", lastError)
         }
         val result = if (file != null) ok(file) else failure("The recording produced no video")
         var openEditor = false

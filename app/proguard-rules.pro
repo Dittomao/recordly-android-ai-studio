@@ -9,3 +9,8 @@
 # Preserve whisper-android JNI bridge classes and native methods.
 -keep class dev.ffmpegkit.whisper.** { *; }
 
+# Keep crash stack traces actionable in release builds without disabling shrinking.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-keepnames class app.recordly.android.**
+

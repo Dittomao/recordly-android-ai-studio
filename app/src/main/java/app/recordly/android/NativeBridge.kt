@@ -592,7 +592,7 @@ class NativeBridge(
                 val key = keys.next()
                 if (!namePattern.matches(key) || reserved(key)) continue
                 when (val value = params.opt(key)) {
-                    is String -> bundle.putString(key, value.take(100))
+                    is String -> bundle.putString(key, AppAnalytics.sanitize(value, 100))
                     is Boolean -> bundle.putString(key, value.toString())
                     is Int -> bundle.putLong(key, value.toLong())
                     is Long -> bundle.putLong(key, value)
@@ -602,7 +602,13 @@ class NativeBridge(
                 count++
             }
         }
-        analytics.logEvent(name, bundle)
+        runCatching { analytics.logEvent(name, bundle) }
+            .onFailure { Log.w(TAG, "analytics logEvent failed for $name", it) }
+        if (name == "onboarding_acquisition") {
+            val source = params?.takeIf { it.has("source") && !it.isNull("source") }?.optString("source")
+            val otherDetail = params?.takeIf { it.has("other_detail") && !it.isNull("other_detail") }?.optString("other_detail")
+            AppAnalytics.recordAcquisition(appContext, source, otherDetail)
+        }
         return JSONObject().put("success", true)
     }
 
@@ -1530,6 +1536,7 @@ class NativeBridge(
             // Bound and enabled is a prerequisite. Only the capture session
             // knows whether an app actually reported any usable taps.
             val status = TelemetryClient.status(appContext)
+            AppAnalytics.updateTapFocusStatus(appContext, status.enabled && status.connected)
             JSONObject().apply {
                 put("success", true)
                 put("trusted", status.enabled && status.connected)

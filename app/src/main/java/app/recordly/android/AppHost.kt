@@ -68,6 +68,7 @@ object AppHost {
             // Firebase (when configured) initializes here so Analytics' automatic
             // session events start with the process, before any sign-in.
             FirebaseHost.ensure(app)
+            AppAnalytics.install(app)
             val rendererRoot = RendererAssets.install(app)
             // Per-process capability secret. Everything served under /media/
             // and the export write channel require it, so another app on the

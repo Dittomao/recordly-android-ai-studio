@@ -205,6 +205,7 @@ class SettingsStore(context: Context) {
     }
 
     fun setHudCenter(xFraction: Float, yFraction: Float) {
+        if (!xFraction.isFinite() || !yFraction.isFinite()) return
         mergeRecordingPreferences(
             mapOf(
                 KEY_HUD_CENTER_X to xFraction.toDouble(),

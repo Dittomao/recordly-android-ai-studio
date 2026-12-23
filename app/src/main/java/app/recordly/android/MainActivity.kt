@@ -527,7 +527,7 @@ class MainActivity : ComponentActivity() {
         pendingPermissions.first?.complete(false)
         pendingPermissions.second?.complete(false)
         // An uncancelled callback leaves the page's input permanently busy.
-        fileChooserCallback?.onReceiveValue(null)
+        runCatching { fileChooserCallback?.onReceiveValue(null) }
         fileChooserCallback = null
         mailResultCallback?.invoke(RESULT_CANCELED)
         mailResultCallback = null
@@ -1003,7 +1003,7 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             // The renderer uses one hidden input at a time; answering the old
             // callback first means a second request cannot be stranded.
-            fileChooserCallback?.onReceiveValue(null)
+            runCatching { fileChooserCallback?.onReceiveValue(null) }
             fileChooserCallback = callback
 
             // `accept` mixes MIME types (`image/*`) with extensions (`.mp4`).
@@ -1096,6 +1096,7 @@ class MainActivity : ComponentActivity() {
         ): Boolean {
             // Returning true keeps the app alive; the WebView itself is dead.
             Log.e(TAG, "renderer process gone (crashed=${detail.didCrash()})")
+            AppAnalytics.recordRendererGone(applicationContext, detail.didCrash())
             if (!rendererDestroyed) {
                 rendererDestroyed = true
                 (view.parent as? ViewGroup)?.removeView(view)

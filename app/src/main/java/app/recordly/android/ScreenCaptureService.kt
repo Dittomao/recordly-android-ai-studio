@@ -758,6 +758,7 @@ class ScreenCaptureService : Service() {
             manager.getMediaProjection(resultCode, resultData)
         } catch (error: Throwable) {
             Log.e(TAG, "getMediaProjection failed", error)
+            AppAnalytics.recordCompatibilityError(this, "projection", "get_media_projection", error.message, error)
             null
         }
         if (obtained == null) {
@@ -796,6 +797,7 @@ class ScreenCaptureService : Service() {
             )
         } catch (error: Throwable) {
             Log.e(TAG, "createVirtualDisplay failed", error)
+            AppAnalytics.recordCompatibilityError(this, "projection", "create_virtual_display", error.message, error)
             null
         }
         if (display == null) {
@@ -1354,6 +1356,7 @@ class ScreenCaptureService : Service() {
                 joinCameraSegments(webcamTarget, joinSegmentsList, originBasePtsUs)
             } catch (error: Throwable) {
                 Log.e(TAG, "could not join camera segments", error)
+                AppAnalytics.recordCompatibilityError(this, "camera", "join_camera_segments", error.message, error)
                 cameraJoinError = error
                 noteStorageFailure(error)
                 false
@@ -1377,6 +1380,7 @@ class ScreenCaptureService : Service() {
             joinSegments(target, joinSegmentsList, originBasePtsUs)
         } catch (error: Throwable) {
             Log.e(TAG, "could not join recording segments", error)
+            AppAnalytics.recordCompatibilityError(this, "codec", "join_recording_segments", error.message, error)
             joinError = error
             false
         }
@@ -2990,6 +2994,7 @@ class ScreenCaptureService : Service() {
             segment
         } catch (error: Throwable) {
             Log.e(TAG, "cannot start encoder segment $index", error)
+            AppAnalytics.recordCompatibilityError(this, "codec", "encoder_start", error.message, error)
             segmentStartError = error
             releasePreparedSegment(segment)
             null
@@ -3210,6 +3215,7 @@ class ScreenCaptureService : Service() {
             }
         } catch (error: Throwable) {
             Log.e(TAG, "encoder segment ${segment.index} failed", error)
+            AppAnalytics.recordCompatibilityError(this, "codec", "encoder_runtime", error.message, error)
             if (segment.failureError == null) segment.failureError = error
             noteStorageFailure(error)
             if (!segment.endRequested) unexpectedFailure = true
@@ -3269,6 +3275,7 @@ class ScreenCaptureService : Service() {
         // discovering that — interrupt with the storage reason instead.
         if (CaptureStoragePreflight.isNoSpaceError(current?.failureError)) {
             Log.e(TAG, "capture segment stopped: storage full", current?.failureError)
+            AppAnalytics.recordCompatibilityError(this, "storage", "segment_storage_full", current?.failureError?.message, current?.failureError)
             CaptureSession.onCaptureInterrupted(CaptureStoragePreflight.NO_SPACE_MESSAGE)
             return@synchronized
         }

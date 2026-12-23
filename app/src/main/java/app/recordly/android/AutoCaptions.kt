@@ -353,27 +353,36 @@ class AutoCaptions(
                 }
             }
 
+            val resolvedAudioSource = when {
+                screenBytes > 0L && webcamBytes > 0L -> "mixed"
+                webcamBytes > 0L -> "webcam"
+                else -> "screen"
+            }
+            AppAnalytics.recordCaptionsCompleted(
+                context = appContext,
+                modelId = spec.id,
+                audioSource = resolvedAudioSource,
+                processingTimeMs = result.processingTimeMs,
+                cueCount = cues.size,
+            )
+
             JSONObject().apply {
                 put("success", true)
                 put("cues", cuesJson)
                 put("processingTimeMs", result.processingTimeMs)
-                put(
-                    "audioSource",
-                    when {
-                        screenBytes > 0L && webcamBytes > 0L -> "mixed"
-                        webcamBytes > 0L -> "webcam"
-                        else -> "screen"
-                    },
-                )
+                put("audioSource", resolvedAudioSource)
             }
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (error: UnsatisfiedLinkError) {
             Log.w(TAG, "whisper native library unavailable on this ABI")
+            AppAnalytics.recordCaptionsFailed(appContext, spec.id, "arm64_required", error)
             failure("On-device captions require an ARM64 Android device.")
-        } catch (_: OutOfMemoryError) {
+        } catch (error: OutOfMemoryError) {
             synchronized(modelLock) { releaseLocked() }
+            AppAnalytics.recordCaptionsFailed(appContext, spec.id, "out_of_memory", error)
             failure("Not enough memory to run this caption model. Try Whisper Base.")
         } catch (error: Exception) {
             Log.w(TAG, "auto-caption generation failed", error)
+            AppAnalytics.recordCaptionsFailed(appContext, spec.id, error.message, error)
             failure(error.message?.takeIf { it.isNotBlank() } ?: "Could not generate captions.")
         } finally {
             screenPcmFile.delete()

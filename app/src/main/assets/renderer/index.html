@@ -35,6 +35,14 @@
         try { if (localStorage.getItem("recordly.open-dashboard")) startupView = "home"; }
         catch { /* Home metadata can still be resolved through the desktop bridge. */ }
         document.documentElement.dataset.startupView = startupView === "home" ? "home" : "editor";
+        if (document.documentElement.dataset.startupView === "home" && typeof window.electronAPI?.getAppSetting === "function") {
+          try {
+            const seen = window.electronAPI.getAppSetting("recordly.tapswoop.onboarding.v1.seen");
+            if (seen !== true && seen !== "true") {
+              document.documentElement.dataset.bootOnboarding = "true";
+            }
+          } catch { /* Leave default boot shell if settings are unreadable. */ }
+        }
       }
       if (windowType === "editor" || windowType === "onboarding") {
         let preference = "system";
@@ -64,6 +72,10 @@
       html[data-window-type="editor"] .boot-editor { display: flex; }
       html[data-window-type="editor"][data-startup-view="home"] .boot-editor { display: none; }
       html[data-window-type="editor"][data-startup-view="home"] .boot-home { display: flex; }
+      html[data-window-type="editor"][data-boot-onboarding="true"] .boot-editor,
+      html[data-window-type="editor"][data-boot-onboarding="true"] .boot-home { display: none !important; }
+      html[data-window-type="editor"][data-boot-onboarding="true"] .boot-onboarding { display: flex; align-items: center; justify-content: center; }
+      .boot-onboarding-mark { position: static; margin: 0; width: 48px; height: 48px; opacity: 0.72; }
       .boot-shell i { display: block; flex-shrink: 0; background: var(--boot-block); border-radius: 8px; }
       .boot-header { height: 56px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--boot-separator); }
       .boot-header-start, .boot-header-end { display: flex; align-items: center; gap: 12px; }
@@ -175,6 +187,9 @@
           <div class="boot-preview loading-preview"><div class="boot-preview-tools"><i></i><i></i></div><div class="boot-canvas"><div class="loading-preview-stage"><i class="loading-preview-frame"></i><span class="loading-recordly-mark"></span></div></div><div class="loading-playback"><i class="loading-playback-tools"></i><i class="loading-playback-center"></i><i class="loading-playback-volume"></i></div></div>
         </div>
         <div class="boot-timeline" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="boot-shell boot-onboarding" role="status" aria-label="Loading TapSwoop" aria-busy="true">
+        <span class="loading-recordly-mark boot-onboarding-mark" aria-hidden="true"></span>
       </div>
       <div class="boot-shell boot-home" role="status" aria-label="Loading home" aria-busy="true">
         <div class="boot-header" aria-hidden="true"><div class="boot-header-start"><i></i><i></i></div><div class="boot-header-end"><i></i><i></i></div></div>
