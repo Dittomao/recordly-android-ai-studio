@@ -4,6 +4,8 @@
     <!-- The renderer is loaded from a loopback HTTP server; this permission is
          required for any socket, including 127.0.0.1. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Subtle, throttled haptic ticks for editor splits, deletes, and slider detents. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Front-camera bubble: optional, asked for only when the user turns the
