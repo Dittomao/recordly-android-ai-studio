@@ -345,6 +345,11 @@
 			return { success: true, files: [] };
 		},
 		openExternalUrl: ok,
+		/* Android-only: unified in-app feedback (Firebase Analytics for all
+		 * users + Cloud Firestore for signed-in users). */
+		submitFeedback: function () {
+			return { success: false, analyticsLogged: false, firestoreSaved: false, error: "unavailable" };
+		},
 		/* Android-only: hands feedback to the user's mail app; there is no
 		 * account service to reach from a browser/dev renderer. */
 		sendFeedbackEmail: function () {
@@ -699,6 +704,7 @@
 		resumeCursorCapture: true,
 		/* wallpaper, HUD, models, feedback and misc side effects */
 		chooseRecordingsDirectory: true,
+		submitFeedback: true,
 		sendFeedbackEmail: true,
 		writeClipboardText: true,
 		openExternalUrl: true,
@@ -832,7 +838,7 @@
 	"startCountdown", "startFfmpegRecording", "startNativeScreenRecording",
 	"startPermissionAccessoryDrag", "stopFfmpegRecording",
 	"stopNativeScreenRecording", "storeMicrophoneSidecar", "storeRecordedVideo",
-	"suggestExportFileName", "switchToEditor", "trashProjectFiles",
+	"suggestExportFileName", "submitFeedback", "switchToEditor", "trashProjectFiles",
 	"trashRecordingSources", "waitForRecordingEditor", "windowControl",
 	"writeClipboardText", "writeExportStreamChunk", "writeExportedVideoToPath",
 ];

@@ -290,6 +290,59 @@ object AppAnalytics {
         }
     }
 
+    /**
+     * Logs every in-app feedback submission (first-export avatar popup and
+     * Settings feedback) to Firebase Analytics so ratings and short notes
+     * appear for every user regardless of sign-in state.
+     */
+    fun recordFeedbackSubmitted(
+        context: Context?,
+        source: String,
+        ratingScore: Int?,
+        ratingLabel: String?,
+        note: String,
+        storedInFirestore: Boolean,
+    ): Boolean {
+        val ctx = context?.applicationContext ?: appContext ?: return false
+        return runCatching {
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching false
+            val cleanSource = sanitize(source, 24).ifBlank { "settings" }
+            val cleanLabel = sanitize(ratingLabel, 32)
+            val cleanNote = sanitize(note, MAX_EVENT_STRING)
+            analytics.logEvent(
+                "user_feedback_submitted",
+                Bundle().apply {
+                    putString("source", cleanSource)
+                    if (ratingScore != null) {
+                        putLong("rating_score", ratingScore.coerceIn(0, 100).toLong())
+                    }
+                    if (cleanLabel.isNotBlank()) {
+                        putString("rating_label", cleanLabel)
+                    }
+                    putString("has_note", cleanNote.isNotEmpty().toString())
+                    if (cleanNote.isNotEmpty()) {
+                        putString("note_short", cleanNote)
+                    }
+                    putString("stored_in_firestore", storedInFirestore.toString())
+                    putString("app_version", sanitize(appVersionName(ctx), 24))
+                    putLong("android_api", Build.VERSION.SDK_INT.toLong())
+                    putString("device_brand", deviceBrand())
+                    putString("device_model", deviceModel())
+                },
+            )
+            if (cleanSource == "first_export_popup" && cleanLabel.isNotBlank()) {
+                val propVal = sanitize(cleanLabel.lowercase(Locale.US), MAX_USER_PROP_VALUE)
+                if (propVal.isNotBlank()) {
+                    analytics.setUserProperty("first_export_rating", propVal)
+                }
+            }
+            true
+        }.getOrElse { error ->
+            Log.w(TAG, "feedback analytics log skipped", error)
+            false
+        }
+    }
+
     private fun logCompatibilityBundle(
         analytics: FirebaseAnalytics,
         category: String,

@@ -7,6 +7,8 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
 import org.json.JSONObject
 
 /**
@@ -85,9 +87,34 @@ object FirebaseHost {
     fun auth(context: Context): FirebaseAuth? =
         ensure(context)?.let { FirebaseAuth.getInstance(it) }
 
+    @Volatile
+    private var firestoreInstance: FirebaseFirestore? = null
+
     fun analytics(context: Context): FirebaseAnalytics? {
         ensure(context) ?: return null
         return FirebaseAnalytics.getInstance(context.applicationContext)
+    }
+
+    fun firestore(context: Context): FirebaseFirestore? {
+        firestoreInstance?.let { return it }
+        val firebaseApp = ensure(context) ?: return null
+        return synchronized(lock) {
+            firestoreInstance?.let { return@synchronized it }
+            runCatching {
+                val db = FirebaseFirestore.getInstance(firebaseApp)
+                runCatching {
+                    db.firestoreSettings = FirebaseFirestoreSettings.Builder(db.firestoreSettings)
+                        .setLocalCacheSettings(
+                            com.google.firebase.firestore.PersistentCacheSettings.newBuilder().build(),
+                        )
+                        .build()
+                }
+                firestoreInstance = db
+                db
+            }.onFailure { error ->
+                Log.w(TAG, "Firestore init failed; analytics-only feedback remains active", error)
+            }.getOrNull()
+        }
     }
 
     fun configJson(): JSONObject =

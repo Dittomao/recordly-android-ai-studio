@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// Hardened write-only feedback rules for TapSwoop's existing Firebase project.
+// Paste these rules into Firebase Console -> Firestore Database -> Rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidFeedback(data) {
+      let allowedKeys = [
+        'userId',
+        'source',
+        'ratingScore',
+        'ratingLabel',
+        'note',
+        'appVersion',
+        'buildType',
+        'androidApi',
+        'deviceBrand',
+        'deviceModel',
+        'diagnosticsSummary',
+        'createdAt'
+      ];
+      return data.keys().hasOnly(allowedKeys)
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.source is string
+        && data.source in ['first_export_popup', 'settings']
+        && (!('ratingScore' in data) || (data.ratingScore is int && data.ratingScore >= 0 && data.ratingScore <= 100))
+        && (!('ratingLabel' in data) || (data.ratingLabel is string && data.ratingLabel.size() <= 32))
+        && data.note is string
+        && data.note.size() <= 2000
+        && (data.source != 'settings' || data.note.size() > 0)
+        && data.appVersion is string
+        && data.appVersion.size() <= 32
+        && data.buildType is string
+        && data.buildType in ['debug', 'release']
+        && data.androidApi is int
+        && data.androidApi >= 21
+        && data.androidApi <= 60
+        && data.deviceBrand is string
+        && data.deviceBrand.size() <= 36
+        && data.deviceModel is string
+        && data.deviceModel.size() <= 36
+        && (!('diagnosticsSummary' in data) || (data.diagnosticsSummary is string && data.diagnosticsSummary.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.createdAt <= request.time;
+    }
+
+    match /feedback/{feedbackId} {
+      // Users can submit their own feedback only; reading, listing, editing,
+      // and deleting are restricted to the Firebase Console / Admin SDK.
+      allow create: if isSignedIn() && isValidFeedback(request.resource.data);
+      allow read, update, delete: if false;
+    }
+
+    // Default deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

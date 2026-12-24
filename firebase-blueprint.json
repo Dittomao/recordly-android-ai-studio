@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "Feedback": {
+      "title": "Feedback",
+      "description": "In-app feedback and first-export rating submitted by a signed-in TapSwoop user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the submitting user."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["first_export_popup", "settings"],
+          "description": "Surface from which the feedback was submitted."
+        },
+        "ratingScore": {
+          "type": "integer",
+          "description": "Optional numeric satisfaction rating from 0 to 100."
+        },
+        "ratingLabel": {
+          "type": "string",
+          "description": "Optional human-readable rating label (max 32 characters)."
+        },
+        "note": {
+          "type": "string",
+          "description": "Written feedback message or optional popup note (max 2000 characters)."
+        },
+        "appVersion": {
+          "type": "string",
+          "description": "TapSwoop version name (max 32 characters)."
+        },
+        "buildType": {
+          "type": "string",
+          "enum": ["debug", "release"],
+          "description": "Application build variant."
+        },
+        "androidApi": {
+          "type": "integer",
+          "description": "Android SDK level."
+        },
+        "deviceBrand": {
+          "type": "string",
+          "description": "Normalized device brand (max 36 characters)."
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Device model string (max 36 characters)."
+        },
+        "diagnosticsSummary": {
+          "type": "string",
+          "description": "Optional sanitized diagnostic summary from Settings feedback (max 1000 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when feedback was created."
+        }
+      },
+      "required": [
+        "userId",
+        "source",
+        "note",
+        "appVersion",
+        "buildType",
+        "androidApi",
+        "deviceBrand",
+        "deviceModel",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/feedback/{feedbackId}": {
+      "schema": {
+        "$ref": "#/entities/Feedback"
+      },
+      "description": "Write-only collection storing feedback submissions from signed-in users. Review entries inside the Firebase Console."
+    }
+  }
+}

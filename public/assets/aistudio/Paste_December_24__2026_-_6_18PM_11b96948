@@ -1,0 +1,1962 @@
+
+One-shot prompt: rebuild the reaction/feedback slider
+Copy everything in this file (prompt + spec + code) into your coding agent in one message. It should reproduce the project exactly, then run the tests.
+
+PROMPT TO GIVE THE AGENT
+Implement a dependency-free web component reaction-slider that recreates the animated slider from a reference recording, in TWO modes sharing one motion engine:
+
+Continuous mode (default): a spring-loaded thumb on a ticked rail; as you hover/drag, a circular bubble rises above the thumb holding a portrait (Low/Medium/High/Extra high by value band), leaning like a pendulum with velocity, connected to the rail by a liquid neck; a text label under the rail rolls to the new level name. At value=100 the rail fills with a blue gradient that ripples while interacting. Dragging past either end rubber-bands (overpull): thumb+bubble stretch out, bubble grows, release springs back.
+Feedback mode (feedback attribute, used by the demos): the value snaps to FOUR stops — 0, 33.3333, 66.6667, 100 — and instead of portraits the bubble pops up an emoji per stop: 😞 Very dissatisfied · 🙁 Dissatisfied · 🙂 Satisfied · 😄 Very satisfied. Every other animation is identical.
+Deliverables / file layout
+package.json — ESM, scripts: build/test/verify/start (below), devDeps: esbuild, playwright, react, react-dom, @fontsource-variable/inter.
+src/motion.js — pure motion model (springs, keyframe curves, pose calc).
+src/paint.js — Canvas 2D renderer (rail, ticks, liquid bridge, bubble, thumb, label, emoji/portrait crossfades). Imports portrait PNGs from src/art/ and the Inter woff2 as data URLs.
+src/art/{low,medium,high,extra-high}.png — 40x40 portrait images shown in the 40px bubble circle. Extract them from the reference video frames (bubble centers approx (281,163) Low, (398,163) Medium, (461,163) High, (524,163) Extra high at 892x436) OR use any 40x40 PNGs of your own; the feedback mode needs no images (emojis are canvas text).
+src/reaction-slider.js — the custom element (shadow DOM, native range input inside for a11y/forms/keyboard, pointer handling on the rail).
+scripts/build.mjs — esbuild bundles: dist/reaction-slider.js (IIFE, guarded define, Inter licence appended), self-contained offline index.html demo, examples/react/index.html, and replay/index.html frame player. PNG/font loaders = dataurl so demos work from file://.
+scripts/demo.html — demo page template (#171717 bg, centered slider).
+examples/react/ReactionSlider.jsx + App.jsx — thin React wrapper.
+test/motion.test.mjs, test/browser.test.mjs — node:test + Playwright.
+replay/{timeline.js,measured.js,render.js,player.js,player.html,gestures.json,poses.json} — deterministic 953-frame replay/comparison player (see Verification).
+verification/compare.mjs — headless 953-frame pixel comparison vs an MP4.
+Measured facts from the recording (892x436, 30fps, 953 frames)
+Host rect x=281 y=201 w=320 h=76. Thumb center travels x=281..601 (y=223).
+Rail: top edge y≈207 (-16 rel. thumb center), bottom y≈239.9 (+16.9), radius ~22 (pill). Resting thumb 12x20 pill radius 6.
+Colors: page #171717, rail #262626, thumb #d4d4d4, label #a1a1a1, tick white alpha .22.
+Fill (left of thumb): linear gradient #525252 -> #404040.
+Blue fill at max: gradient on thumb-proportional width: 0=#155dfc, .10=#0064fb, .55=#0085f8, 1=#00a6f4. (Measured interior approx rgb(0,93..163,245..252) rising left->right over the thumb width.)
+9 ticks, 1px wide, 12px tall, centers x=305,339,372,406,440,474,508,541,575 (i.e. inset 24px, spaced (320-48-1.8)/8). Tick contrast ≈ +48 gray levels.
+Label: Inter Medium 500, 12px, centered x=160.5 rel., baseline y=+44 rel. thumb center. Levels switch at value 25/50/75 (continuous) — but the LABEL transition starts when the spring thumb crosses, ~20-50ms after the pointer; model age = clock-changed-0.018s and clip/roll over .136s cubic ease, ±10px.
+Bubble: radius 22.45 (photo clip r=20), rest center 60px above thumb center. Rises from the rail (scale .64/.66 squeezed) with vertical overshoot to ~61.7px and scaleY peak ~1.18 (see rise/sink keyframes in motion.js — copy them exactly). Fades out (opacity over .076s) BEFORE sinking (.305s curve).
+Pendulum: bubble center = thumb + (sin(a), -cos(a)) * lift * zoom, angle a from a spring driven by thumb velocity: target = clamp(-0.00123smoothedSpeed, -.66, .66), speed low-passed with tau=25ms, zoom = 1+|pull|.0107. Portrait rotates by the same angle.
+Springs (exact analytic damped-spring integrator in motion.js; copy): position k=310 c=37 (value %), tilt k=420 c=13 (rad), stretch k=640 c=24 (px), blue k=380 c=39 (0..1). Blue target flips at value=100 but only integrates after a 46ms delay (rail must catch up); re-grabbing >=99.5 while already max must not flash gray. Blue persists at 100 after release; ripple = blue * hover(active) so it only animates while interacting.
+Overpull compression: pull = 28px/(50+|px|) px (saturates ±28). Rail geometry stretches with |pull|: top=-16.05+.126|p|, bottom=16.88-.108|p|, left=.70+shift+.036|p|, right=W-1.3+shift+|p|, shift=min(0,pull)+.065|p|, tick height 12(1-|p|*.007), ticks x scaled by (1+|p|/300) about the shift.
+Hover thumb scale 1+.08*hover (hover eases in over .15s cubic).
+Liquid bridge: drawn only when bubble bottom is within ~19px of rail top; neck width grows as gap closes; near rail ends only the inner side joins (edge factor over 24px); top corners of the rail flatten into the bubble during lifts at the ends; bridge fill = rail color, then a radial glow (per-level tint [#bfa999,#997e6b,#ae8a88,#514342] at alpha .15+.85*opacity) OR flat #0094dc when blue>.5.
+Portrait crossfade on level change (age<.22s): outgoing portrait scales out over .082s; incoming portrait un-blurs from ~6.5px with scale 1+.032*blur. Emoji mode: same code path, draw the emoji as canvas text (30px, Segoe UI Emoji/Apple Color Emoji/Noto Color Emoji stack, centered).
+Rippling rail at max while active: top/bottom edges displaced by ripple*(.39 sin(x*.04+t8+y)+.28 sin(x.074-t12+2y)+.12 cos(x.17+t18)); ticks bend as smooth polylines dx=(.45 sin(ph)+.25 sin(2.32ph))ripple, ph=line.82+tick3.6+clock*18.
+Component API & behavior (src/reaction-slider.js)
+Custom element reaction-slider, formAssociated=true, shadow DOM with delegatesFocus. Observed attributes: value, disabled, label, aria-label, feedback.
+Properties: value (number 0..100, clamped, 4dp), read-only level (continuous: Low/Medium/High/Extra high; feedback: the four satisfaction words), name, disabled. Attribute feedback enables snap mode: every assignment snaps via snapFeedback() to [0,33.3333,66.6667,100].
+Events (bubbles+composed on host): input on every user edit, change when a drag ends or a keyboard edit settles. Programmatic sets emit nothing.
+Internal native carries keyboard, AT state (aria-valuetext = "LevelWord, X%"), form value and focus-visible outline (2px #a3c9ff on the hit area). Canvas is aria-hidden.
+Pointer: hit area = rail strip (inset 6px top, 32px tall, -7px sides; 44px tall on coarse pointers). pointerdown (primary, button0) captures, focuses range without scroll, jumps value to pointer; moves outside keep tracking (overpull excess = px beyond [0,width], scaled to host px); up releases + commits change if value differs from drag start. pointercancel/lostpointercapture/window blur/Escape/disconnect restore the pre-drag value (emitting input). Hover (mouse enter/leave, not while dragging) drives bubble active state; touch has no hover.
+Keyboard (continuous): native range behavior (arrows ±1, PgUp/Dn ±10, Home/End). Feedback mode: intercept navigation keys in keydown, preventDefault, move exactly one stop (PageUp=+1 stop), emit input+change. Do NOT use native step=100/3: Chromium sanitizes 100 back to 66.6667 (3*step floats to 100.00000000000001) — a real bug this design avoids.
+Canvas surface: host 320x76 but canvas overdraws: CSS canvas positioned top:-98px left:-96px width:calc(100% + 192px) height:180px; paint() coordinates are CSS px relative to thumb-left-center (translate(96,120), scale by dpr). ResizeObserver + window resize re-measures; DPR-aware.
+Reduced motion: settle instantly (final pose, no springs animating). Forced colors: hide canvas, show native range, hide hit area.
+Upgrade-safety: properties assigned before definition are re-applied in connectedCallback. Reconnect after removal mid-drag must restore operation.
+Feedback mode specifics
+feedbackLevels = [Very dissatisfied, Dissatisfied, Satisfied, Very satisfied]
+feedbackEmojis = [😞, 🙁, 🙂, 😄]; stops [0, 33.3333, 66.6667, 100]
+feedbackLevelOf(v) = clamp(round(v/(100/3)),0,3); snapFeedback(v)=stops[level]
+Motion.pose() includes feedback; paint uses it for emoji + label words.
+Demo page uses: ; React example passes feedback="".
+Tests (must pass: npm test = build + node --test, 14 tests)
+test/motion.test.mjs: rest stability at all levels; feedback snapping/levels; hover bulge+overshoot+fade-before-sink; compression curve + rebound + stops scheduling; drag arc consistency at 30/60/120/144fps.
+
+test/browser.test.mjs (Playwright, 892x436 viewport unless noted): accessible name/values per stop; geometry pixels (thumb #212 at (281,223), rail #38 at (312,223), 9 ticks red in [84,88], bubble absent at rest, present on hover, absent after exit); drag capture->clamp->single change commit (expect input 66.6667 Satisfied at x=441 (50% snaps up), then 100); keyboard stop-to-stop with input+change pairs; React demo click snaps to 33.3333 then End=100; touch tap center->66.6667, swipe to max, cancel restores; disabled/form reset/independent instances (continuous mode); remove+reconnect mid-drag; reduced-motion final pose + forced-colors range.
+
+Verification against the recording (verification/compare.mjs)
+Feed pre-recorded per-frame pointer samples ([kind,x,y], kind 0=none 1=arrow 2=grab 3=dragging) + per-frame deltas (duplicated capture frames get 0 or redistributed time) into the REAL component under a fake rAF clock, screenshot each frame, mask out the recorded cursor pixels (bounds per kind), and report MAE over a 448x168 crop. Two tracks: live pointer input and a measured-pose track (poses.json). Reference results: live foreground MAE 4.72, measured 2.88 (0-255 scale); remaining diff is mostly H.264 ringing in the recording and cursor-sampling latency on the fastest flicks — do not chase those. npm run verify -- recording.mp4 [--raw] [--embed].
+
+Build & run commands
+text
+npm ci
+npm run build    # dist/reaction-slider.js + offline demos + replay player
+npm start        # preview server (esbuild serve, http://127.0.0.1:8000/)
+npm test         # 14 tests
+npm run verify -- path/to/recording.mp4
+Copy dist/reaction-slider.js anywhere; load with a classic
+
+COMPLETE CODE (copy verbatim; only src/art/*.png are binary — see note above)
+package.json
+text
+{
+  "name": "reaction-slider",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A continuous, spring-loaded level slider with a floating reaction.",
+  "main": "./dist/reaction-slider.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs --serve",
+    "test": "npm run build && node --test",
+    "verify": "node scripts/build.mjs && node verification/compare.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
+src/motion.js
+text
+export const levels = ['Low', 'Medium', 'High', 'Extra high'];
+export const feedbackLevels = ['Very dissatisfied', 'Dissatisfied', 'Satisfied', 'Very satisfied'];
+export const feedbackEmojis = ['😞', '🙁', '🙂', '😄'];
+export const feedbackStops = [0, 33.3333, 66.6667, 100];
+export const clamp = (v, min = 0, max = 1) => Math.min(max, Math.max(min, v));
+export const levelOf = value => Math.min(3, Math.floor(value / 25));
+export const feedbackLevelOf = value => Math.min(3, Math.round(clamp(value, 0, 100) / (100 / 3)));
+export const snapFeedback = value => feedbackStops[feedbackLevelOf(value)];
+const mix = (a, b, t) => a + (b - a) * t;
+
+// Time in seconds, distance above the rail, horizontal and vertical scale.
+// The photo first stretches, then gets wider as the upward motion settles.
+const rise = [
+  [0, 0, .64, .66], [.042, 1, .66, .69], [.082, 9, .69, .76],
+  [.115, 21, .72, .88], [.15, 33, .754, .99], [.19, 44, .785, 1.09],
+  [.23, 52, .805, 1.15], [.27, 57, .822, 1.18], [.315, 60, .856, 1.144],
+  [.36, 61.35, .899, 1.101], [.397, 61.7, .932, 1.068],
+  [.48, 61.15, .978, 1.022], [.56, 60.47, .997, 1.003],
+  [.67, 60, 1, 1],
+];
+const sink = [
+  [0, 60, 1, 1], [.065, 59.78, .996, 1], [.10, 58.6, .985, 1],
+  [.14, 55.6, .955, 1], [.18, 50, .909, .987], [.22, 38.2, .839, .965],
+  [.25, 23, .76, .91], [.275, 9, .7, .8], [.305, 0, .64, .66],
+];
+
+function sample(curve, time) {
+  for (let i = 1; i < curve.length; ++i) {
+    const a = curve[i - 1], b = curve[i];
+    if (time <= b[0]) {
+      const u = clamp((time - a[0]) / (b[0] - a[0]));
+      return [mix(a[1], b[1], u), mix(a[2], b[2], u), mix(a[3], b[3], u)];
+    }
+  }
+  return curve.at(-1).slice(1);
+}
+
+// Exact solution of the damped spring for a constant target during dt.
+// Integrating velocity as well as position preserves momentum on reversal.
+class Spring {
+  constructor(stiffness, damping, x) {
+    this.k = stiffness;
+    this.a = damping / 2;
+    this.w = Math.sqrt(Math.abs(this.k - this.a ** 2));
+    this.reset(x);
+  }
+
+  reset(x) {
+    this.x = x;
+    this.v = 0;
+  }
+
+  move(target, dt) {
+    const { a, k, w, v } = this;
+    const x = this.x - target;
+    if (Math.abs(x) < 0.00005 && Math.abs(v) < .0005) {
+      this.reset(target);
+      return;
+    }
+    const c = k > a * a ? Math.cos(w * dt) : Math.cosh(w * dt);
+    const s = w === 0 ? dt : (k > a * a ? Math.sin(w * dt) : Math.sinh(w * dt)) / w;
+    const decay = Math.exp(-a * dt);
+    this.x = target + decay * (x * (c + a * s) + v * s);
+    this.v = decay * (v * (c - a * s) - k * x * s);
+  }
+}
+
+export function compression(px) {
+  return 28 * px / (50 + Math.abs(px));
+}
+
+export class Motion {
+  constructor(value = 0) {
+    this.position = new Spring(310, 37, value);
+    this.tilt = new Spring(420, 13, 0);
+    this.stretch = new Spring(640, 24, 0);
+    this.blue = new Spring(380, 39, 0);
+    this.feedback = false;
+    this.active = false;
+    this.clock = 0;
+    this.set(value, 0, false);
+    this.settle();
+  }
+
+  set(value, excess, active) {
+    this.value = value;
+    this.pull = compression(excess);
+    // A tiny movement when re-grabbing the last pixel must not flash gray.
+    const max = value === 100 || (active && value >= 99.5 && !!this.maximum);
+    if (max !== this.maximum) {
+      this.maximum = max;
+      this.maxChanged = this.clock;
+    }
+    const level = this.feedback ? feedbackLevelOf(value) : levelOf(value);
+    if (level !== this.level) {
+      this.previous = this.level;
+      this.level = level;
+      this.changed = this.clock;
+    }
+    if (this.active !== active) {
+      // Start a reversal from the visible pose, including a partial lift.
+      this.start = this.appearance();
+      this.active = active;
+      this.toggled = this.clock;
+    }
+  }
+
+  settle() {
+    this.position.reset(this.value);
+    this.speed = 0;
+    this.tilt.reset(0);
+    this.stretch.reset(this.pull);
+    this.blue.reset(+this.maximum);
+    this.toggled = this.changed = this.maxChanged = -Infinity;
+    this.previous = this.level;
+    this.start = { lift: 0, sx: 1, sy: 1, opacity: 0, hover: 0 };
+  }
+
+  advance(dt, width = 320) {
+    if (dt <= 0) return;
+    this.clock += dt;
+    if (dt > 1.5) {
+      this.settle();
+      return;
+    }
+    // Bound the sampling interval of the velocity-driven pendulum even if
+    // the screen refresh rate changes or the browser skips a paint.
+    const steps = Math.ceil(dt * 120);
+    const h = dt / steps;
+    for (let n = 0; n < steps; n++) {
+      const before = this.position.x;
+      this.position.move(this.value, h);
+      const speed = (this.position.x - before) * width / (100 * h);
+      this.speed += (speed - this.speed) * (1 - Math.exp(-h / .025));
+      this.tilt.move(clamp(-.00123 * this.speed, -.66, .66), h);
+      this.stretch.move(this.pull, h);
+    }
+    // Let the track catch up to the pointer before washing it with blue.
+    const colorTime = clamp(this.clock - this.maxChanged - .046, 0, dt);
+    if (colorTime) this.blue.move(+this.maximum, colorTime);
+  }
+
+  appearance() {
+    const age = this.clock - this.toggled;
+    const [height, x, y] = sample(this.active ? rise : sink, age);
+    const from = this.start;
+    const amount = this.active ? 1 - clamp(from.lift / 60) : clamp(from.lift / 60);
+    const lift = this.active ? from.lift + height * amount : from.lift * height / 60;
+    const t = clamp(age / .065);
+    const sx = mix(from.sx, this.active ? mix(1, x, amount) : x, t);
+    const sy = mix(from.sy, this.active ? mix(1, y, amount) : y, t);
+    return {
+      lift, sx, sy,
+      opacity: mix(from.opacity, +this.active, clamp(age / (this.active ? .093 : .076))),
+      hover: mix(from.hover, +this.active, 1 - (1 - clamp(age / .15)) ** 3),
+    };
+  }
+
+  pose(width, reduced = false) {
+    const { lift, sx, sy, opacity, hover } = this.appearance();
+    const pull = reduced ? 0 : this.stretch.x;
+    const zoom = 1 + Math.abs(pull) * .0107;
+    const thumb = Math.round(this.position.x * width / 100) + pull;
+    const angle = reduced ? 0 : clamp(this.tilt.x, -.7854, .7854);
+    const blue = clamp(this.blue.x);
+    return {
+      thumb, pull, angle, opacity, hover, blue,
+      cx: thumb + Math.sin(angle) * lift * zoom,
+      cy: -Math.cos(angle) * lift * zoom,
+      sx: sx * zoom, sy: sy * zoom,
+      level: this.level, previous: this.previous, feedback: this.feedback,
+      age: this.clock - this.changed - .018,
+      ripple: reduced ? 0 : blue * hover, clock: this.clock,
+    };
+  }
+
+  get moving() {
+    return this.clock - this.toggled < .68 || this.clock - this.changed < .24 ||
+      this.position.x !== this.value || this.tilt.x !== 0 || this.stretch.x !== this.pull ||
+      this.blue.x !== +this.maximum || (this.active && this.maximum);
+  }
+}
+src/paint.js
+text
+import { clamp, levels, feedbackLevels, feedbackEmojis } from './motion.js';
+import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2';
+import low from './art/low.png';
+import medium from './art/medium.png';
+import high from './art/high.png';
+import extraHigh from './art/extra-high.png';
+
+const TAU = Math.PI * 2;
+const railColor = '#262626';
+const portraits = [low, medium, high, extraHigh].map(url => {
+  const image = new Image();
+  image.src = url;
+  return image;
+});
+const font = new FontFace('Reaction Inter', `url("${inter}")`, { weight: '100 900' });
+document.fonts.add(font);
+export const assetsReady = Promise.allSettled([font.load(), ...portraits.map(img => img.decode())]);
+
+function railPath(left, right, top, bottom, ripple, time) {
+  const path = new Path2D();
+  const radius = Math.min(22, (right - left) / 2);
+  const middle = (top + bottom) / 2;
+  const h = (bottom - top) * .54;
+  const u = left + radius, v = right - radius;
+  const wave = (x, y) => ripple * (.39 * Math.sin(x * .04 + time * 8 + y) +
+    .28 * Math.sin(x * .074 - time * 12 + y * 2) + .12 * Math.cos(x * .17 + time * 18));
+  path.moveTo(u, top);
+  if (ripple > .01) {
+    for (let x = u + 4; x < v; x += 4) path.lineTo(x, top + wave(x, 0));
+  }
+  path.lineTo(v, top);
+  path.bezierCurveTo(right - radius * .34, top, right, middle - h * .59, right, middle);
+  path.bezierCurveTo(right, middle + h * .59, right - radius * .34, bottom, v, bottom);
+  if (ripple > .01) {
+    for (let x = v - 4; x > u; x -= 4) path.lineTo(x, bottom + wave(x, 4));
+  }
+  path.lineTo(u, bottom);
+  path.bezierCurveTo(left + radius * .34, bottom, left, middle + h * .59, left, middle);
+  path.bezierCurveTo(left, middle - h * .59, left + radius * .34, top, u, top);
+  path.closePath();
+  return path;
+}
+
+function drawRail(ctx, width, p, dpr) {
+  const tension = Math.abs(p.pull);
+  const scale = 1 + tension / 300;
+  const shift = Math.min(0, p.pull) + tension * .065;
+  const left = .70 + shift + tension * .036;
+  const right = width - 1.3 + shift + tension;
+  const top = -16.05 + tension * .126;
+  const bottom = 16.88 - tension * .108;
+  const shape = railPath(left, right, top, bottom, p.ripple, p.clock);
+  // The top corner straightens into the bubble during a lift at either end.
+  if (p.cy < -.4) {
+    const joined = clamp((p.cy + 22.45 * p.sy - top + 10) / 10);
+    const flatten = (distance) => 23 * joined * clamp(1 - distance / 21);
+    const start = flatten(p.cx - left);
+    const end = flatten(right - p.cx);
+    if (start) shape.rect(left + 22 - start, top, start, -top);
+    if (end) shape.rect(right - 22, top, end + joined, -top);
+  }
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.18)';
+  ctx.shadowBlur = 2 * dpr;
+  ctx.shadowOffsetY = dpr;
+  ctx.fillStyle = railColor;
+  ctx.fill(shape);
+  ctx.restore();
+  ctx.save();
+  ctx.clip(shape);
+  if (p.thumb > left) {
+    const fill = ctx.createLinearGradient(left, 0, p.thumb, 0);
+    fill.addColorStop(0, '#525252');
+    fill.addColorStop(1, '#404040');
+    ctx.fillStyle = fill;
+    ctx.fillRect(left, -20, p.thumb - left, 40);
+    if (p.blue > .001) {
+      const blue = ctx.createLinearGradient(left, 0, p.thumb, 0);
+      blue.addColorStop(0, '#155dfc');
+      blue.addColorStop(.10, '#0064fb');
+      blue.addColorStop(.55, '#0085f8');
+      blue.addColorStop(1, '#00a6f4');
+      ctx.globalAlpha = p.blue;
+      ctx.fillStyle = blue;
+      ctx.fillRect(left, -20, p.thumb - left, 40);
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.fillStyle = 'rgba(255,255,255,.22)';
+  for (let tick = 0; tick <= 8; tick++) {
+    const inset = Math.min(24, width * .12);
+    const x = Math.round(inset - .1 + (width - inset * 2 - 1.8) * tick / 8) + .5;
+    const px = shift + x * scale;
+    const height = 12 * (1 - tension * .007);
+    if (p.ripple < .01) {
+      ctx.fillRect(px - .5, -height / 2, 1, height);
+    } else {
+      // The marks bend smoothly along their length at maximum.
+      ctx.strokeStyle = 'rgba(255,255,255,.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let line = 0; line <= 12; ++line) {
+        const phase = line * .82 + tick * 3.6 + p.clock * 18;
+        const dx = (Math.sin(phase) * .45 + Math.sin(phase * 2.32) * .25) * p.ripple;
+        const y = height * (line / 12 - .5);
+        if (line) ctx.lineTo(px + dx, y); else ctx.moveTo(px + dx, y);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// Draw the neck behind the portrait, with a small residual bulge when the
+// two surfaces have just separated. Only the inner side joins at an endcap.
+function bridge(ctx, p, width, rx, ry) {
+  const y = -16 + .126 * Math.abs(p.pull);
+  const left = Math.min(0, p.pull), right = width + Math.max(0, p.pull);
+  const edge = 1 - clamp(Math.min(p.cx - left, right - p.cx) / 24);
+  const gap = y - p.cy - ry + edge * 4;
+  if (gap >= 19 || (edge > .6 && gap > 12) || p.cy - ry >= y) return;
+  const foot = Math.min(rx + 16, 39);
+  const w = clamp((12 - gap) / 12);
+  const neck = rx * (.28 + .84 * Math.sqrt(w));
+  const join = p.cy + ry * (.73 - .73 * w);
+  const top = Math.min(join, y - 2);
+  ctx.save();
+  ctx.translate(p.cx, y);
+  ctx.beginPath();
+  ctx.rect(left - p.cx, -60, right - left, 68);
+  ctx.clip();
+  ctx.beginPath();
+  ctx.moveTo(-foot, 0);
+  if (p.cy > y - 3) {
+    const height = Math.max(0, y - p.cy + ry);
+    ctx.bezierCurveTo(-rx, 0, -rx * .66, -height, 0, -height);
+    ctx.bezierCurveTo(rx * .66, -height, rx, 0, foot, 0);
+  } else if (gap > 12) {
+    const height = 3.5 * ((19 - gap) / 7.5) ** 2;
+    ctx.bezierCurveTo(-12, 0, -11, -height, 0, -height);
+    ctx.bezierCurveTo(11, -height, 12, 0, foot, 0);
+  } else {
+    const start = top - y;
+    const cap = rx * Math.sqrt(1 - ((top - p.cy) / ry) ** 2);
+    ctx.bezierCurveTo(-neck, 0, -neck * .91, start * .58, -cap, start);
+    ctx.lineTo(cap, start);
+    ctx.bezierCurveTo(neck * .91, start * .58, neck, 0, foot, 0);
+  }
+  ctx.closePath();
+  const color = ['#bfa999', '#997e6b', '#ae8a88', '#514342'][p.level];
+  const glow = ctx.createRadialGradient(0, -11, 0, 0, -11, 32);
+  glow.addColorStop(0, color);
+  glow.addColorStop(1, railColor);
+  ctx.fillStyle = railColor;
+  ctx.fill();
+  ctx.globalAlpha = .15 + p.opacity * .85;
+  ctx.fillStyle = p.blue > .5 ? '#0094dc' : glow;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBubble(ctx, width, p, dpr) {
+  if (p.cy > -.4) return;
+  const rx = 22.45 * p.sx, ry = 22.45 * p.sy;
+  bridge(ctx, p, width, rx, ry);
+  ctx.save();
+  ctx.translate(p.cx, p.cy);
+  ctx.rotate(p.angle);
+  ctx.scale(p.sx, p.sy);
+  ctx.beginPath();
+  ctx.arc(0, 0, 22.45, 0, TAU);
+  ctx.save();
+  ctx.shadowBlur = 5 * dpr;
+  ctx.shadowOffsetY = 2 * dpr;
+  ctx.shadowColor = 'rgba(0,0,0,.26)';
+  ctx.fillStyle = railColor;
+  ctx.fill();
+  ctx.restore();
+  if (p.opacity > .001) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, TAU);
+    ctx.clip();
+    const photo = (index, opacity, blur, scale) => {
+      if (opacity < .001) return;
+      ctx.globalAlpha = opacity * p.opacity;
+      ctx.filter = blur < .2 ? 'none' : `blur(${blur * dpr}px)`;
+      if (p.feedback) {
+        ctx.font = `${30 * scale}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(feedbackEmojis[index], 0, 2);
+        return;
+      }
+      const image = portraits[index];
+      if (!image.naturalWidth) return;
+      const r = 20 * scale;
+      ctx.drawImage(image, -r, -r, r * 2, r * 2);
+    };
+    if (p.age < .22 && p.previous !== p.level) {
+      const cross = clamp(p.age / .082);
+      const blur = 6.5 * (1 - clamp((p.age - .032) / .19)) ** 2.5;
+      photo(p.previous, 1, cross * 4, 1 + cross * .18);
+      photo(p.level, 1 - (1 - cross) ** 2, blur, 1 + .032 * blur);
+    } else {
+      photo(p.level, 1, 0, 1);
+    }
+  }
+  ctx.restore();
+}
+
+function drawLabel(ctx, x, p, dpr) {
+  ctx.save();
+  ctx.font = '500 12px "Reaction Inter", sans-serif';
+  ctx.fillStyle = '#a1a1a1';
+  ctx.textAlign = 'center';
+  const words = p.feedback ? feedbackLevels : levels;
+  const word = words[p.level];
+  if (p.age < .135 && p.previous !== p.level) {
+    const width = Math.ceil(ctx.measureText(word).width);
+    ctx.beginPath();
+    ctx.rect(x - width / 2, 30, width, 20);
+    ctx.clip();
+    const t = 1 - (1 - clamp(p.age / .136)) ** 3;
+    const dy = Math.sign(p.level - p.previous) * 10;
+    ctx.textAlign = 'left';
+    ctx.globalAlpha = 1 - t;
+    ctx.filter = `blur(${t * 2.2 * dpr}px)`;
+    ctx.fillText(words[p.previous], x - width / 2, 44 - t * dy);
+    ctx.textAlign = 'center';
+    ctx.globalAlpha = t;
+    ctx.filter = `blur(${(1 - t) * 2.2 * dpr}px)`;
+    ctx.fillText(word, x, 44 + (1 - t) * dy);
+  } else {
+    ctx.fillText(word, x, 44);
+  }
+  ctx.restore();
+}
+
+// Coordinates are CSS pixels relative to the thumb's leftmost center.
+// The caller owns the background, translation and display resolution.
+export function paint(ctx, width, p, dpr = 1) {
+  if (p.age < 0) p = { ...p, level: p.previous, age: Infinity };
+  drawBubble(ctx, width, p, dpr);
+  drawRail(ctx, width, p, dpr);
+  ctx.save();
+  ctx.translate(p.thumb, 0);
+  const scale = 1 + .08 * p.hover;
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.roundRect(-6, -10, 12, 20, 6);
+  ctx.strokeStyle = 'rgba(0,0,0,.43)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#d4d4d4';
+  ctx.fill();
+  ctx.restore();
+  drawLabel(ctx, width / 2 - .5, p, dpr);
+}
+src/reaction-slider.js
+text
+import { Motion, clamp, levels, levelOf, feedbackLevels, feedbackLevelOf, snapFeedback } from './motion.js';
+import { assetsReady, paint } from './paint.js';
+
+const style = `
+  :host {
+    display: inline-block; position: relative; vertical-align: middle;
+    width: 320px; max-width: 100%; height: 76px; direction: ltr;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  :host([hidden]) { display: none }
+  .surface { position: absolute; inset: 0; pointer-events: none; contain: layout }
+  canvas { position: absolute; top: -98px; left: -96px; width: calc(100% + 192px); height: 180px }
+  input {
+    position: absolute; left: 0; top: 0; width: 100%; height: 44px; margin: 0;
+    opacity: 0; pointer-events: none;
+  }
+  .hit {
+    position: absolute; inset: 6px -7px auto; height: 32px;
+    touch-action: pan-y; cursor: grab; border-radius: 24px;
+  }
+  .hit.dragging { cursor: grabbing }
+  @media (any-pointer: coarse) { .hit { top: 0; height: 44px } }
+  .hit.keyboard { outline: 2px solid #a3c9ff; outline-offset: 4px }
+  input:disabled + .hit { cursor: not-allowed }
+  :host(:disabled) .surface { opacity: .5 }
+  @media (forced-colors: active) {
+    .surface { display: none }
+    input { opacity: 1 }
+    .hit { display: none }
+  }
+`;
+
+function numeric(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(clamp(n, 0, 100) * 1e4) / 1e4 : 0;
+}
+
+class ReactionSlider extends HTMLElement {
+  static formAssociated = true;
+  static observedAttributes = ['value', 'disabled', 'label', 'aria-label', 'feedback'];
+
+  #range;
+  #hit;
+  #canvas;
+  #ctx;
+  #internals;
+  #resize;
+  #motion = new Motion();
+  #reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  #width = 320;
+  #dpr = 1;
+  #frame = 0;
+  #last = 0;
+  #pointer = null;
+  #original = 0;
+  #excess = 0;
+  #hover = false;
+  #keyboard = false;
+  #value = 0;
+  #fieldDisabled = false;
+
+  constructor() {
+    super();
+    this.#internals = this.attachInternals?.();
+    const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
+    root.innerHTML = `<style>${style}</style>
+      <div class="surface" aria-hidden="true"><canvas></canvas></div>
+      <input type="range" min="0" max="100" step="any" value="0" aria-label="Level">
+      <div class="hit" part="track" aria-hidden="true"></div>`;
+    this.#range = root.querySelector('input');
+    this.#hit = root.querySelector('.hit');
+    this.#canvas = root.querySelector('canvas');
+    this.#ctx = this.#canvas.getContext('2d');
+    this.#resize = new ResizeObserver(this.#measure);
+    this.#range.addEventListener('focus', () => {
+      this.#keyboard = this.#range.matches(':focus-visible');
+      this.#update();
+    });
+    this.#range.addEventListener('blur', () => {
+      this.#keyboard = false;
+      this.#update();
+    });
+    this.#range.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && this.#pointer !== null) this.#cancel();
+      if (this.#pointer === null) {
+        this.#keyboard = true;
+        this.#update();
+      }
+      // Feedback stops are handled here rather than with the native step:
+      // a step of 100/3 makes Chromium sanitize 100 back to the third stop.
+      if (this.hasAttribute('feedback') && this.#pointer === null && !this.#range.disabled) {
+        const index = feedbackLevelOf(this.#value);
+        const stops = { ArrowRight: index + 1, ArrowUp: index + 1, ArrowLeft: index - 1,
+          ArrowDown: index - 1, PageUp: index + 1, PageDown: index - 1, Home: 0, End: 3 };
+        if (Object.hasOwn(stops, e.key)) {
+          e.preventDefault();
+          const before = this.#value;
+          this.#assign(snapFeedback(this.#value + (stops[e.key] - index) * 100 / 3), true);
+          if (this.#value === before) this.#update();
+          else this.#emit('change');
+        }
+      }
+    });
+    // Native range semantics cover keyboard, assistive technology and high
+    // contrast mode. Only one public input/change pair crosses the shadow root.
+    this.#range.addEventListener('input', event => {
+      event.stopPropagation();
+      this.#assign(this.#range.valueAsNumber, true);
+    });
+    this.#range.addEventListener('change', event => {
+      event.stopPropagation();
+      this.#emit('change');
+    });
+    this.#hit.addEventListener('pointerenter', e => {
+      if (e.pointerType !== 'touch' && !this.#range.disabled && this.#pointer === null) {
+        this.#hover = true;
+        this.#update();
+      }
+    });
+    this.#hit.addEventListener('pointerleave', e => {
+      if (e.pointerType !== 'touch' && this.#pointer === null) {
+        this.#hover = false;
+        this.#update();
+      }
+    });
+    this.#hit.addEventListener('pointerdown', e => {
+      if (this.#range.disabled || this.#pointer !== null || e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      this.#pointer = e.pointerId;
+      this.#original = this.#value;
+      this.#hit.setPointerCapture(e.pointerId);
+      this.#hit.classList.add('dragging');
+      this.#range.focus({ preventScroll: true });
+      this.#keyboard = false;
+      this.#move(e);
+    });
+    this.#hit.addEventListener('pointermove', e => {
+      if (e.pointerId === this.#pointer) this.#move(e);
+    });
+    this.#hit.addEventListener('pointerup', e => {
+      if (e.pointerId !== this.#pointer) return;
+      this.#move(e);
+      if (this.#pointer !== e.pointerId) return;
+      const box = this.#hit.getBoundingClientRect();
+      this.#hover = e.pointerType === 'mouse' && e.clientX >= box.left && e.clientX <= box.right &&
+        e.clientY >= box.top && e.clientY <= box.bottom;
+      this.#release();
+      this.#update();
+      if (this.#original !== this.#value) this.#emit('change');
+    });
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+      this.#hit.addEventListener(type, e => {
+        if (this.#pointer === e.pointerId) this.#cancel();
+      });
+    }
+  }
+
+  connectedCallback() {
+    // Upgrade values assigned to an element before its script was loaded.
+    for (const prop of ['value', 'disabled', 'name']) {
+      if (Object.hasOwn(this, prop)) {
+        const value = this[prop];
+        delete this[prop];
+        this[prop] = value;
+      }
+    }
+    this.#syncInput();
+    this.#motion.set(this.#value, 0, false);
+    this.#motion.settle();
+    this.#measure();
+    this.#resize.observe(this);
+    this.#reduced.addEventListener('change', this.#update);
+    window.addEventListener('resize', this.#measure);
+    window.addEventListener('blur', this.#cancel);
+    assetsReady.then(() => { if (this.isConnected) this.#draw(); });
+  }
+
+  disconnectedCallback() {
+    this.#resize.disconnect();
+    this.#reduced.removeEventListener('change', this.#update);
+    window.removeEventListener('resize', this.#measure);
+    window.removeEventListener('blur', this.#cancel);
+    this.#release();
+    this.#hover = this.#keyboard = false;
+    this.#hit.classList.remove('keyboard');
+    cancelAnimationFrame(this.#frame);
+    this.#frame = this.#last = 0;
+  }
+
+  attributeChangedCallback(name, oldValue, value) {
+    if (oldValue === value) return;
+    if (name === 'value') this.value = value;
+    else this.#syncInput();
+  }
+
+  get value() { return this.#value; }
+  set value(v) { this.#assign(v, false); }
+  get level() {
+    return this.hasAttribute('feedback')
+      ? feedbackLevels[feedbackLevelOf(this.#value)]
+      : levels[levelOf(this.#value)];
+  }
+  get name() { return this.getAttribute('name') ?? ''; }
+  set name(v) { this.setAttribute('name', v); }
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(v) { this.toggleAttribute('disabled', !!v); }
+
+  formResetCallback() {
+    this.#release();
+    this.value = this.getAttribute('value') ?? 0;
+  }
+
+  formStateRestoreCallback(state) { this.value = state; }
+
+  formDisabledCallback(disabled) {
+    this.#fieldDisabled = disabled;
+    this.#syncInput();
+  }
+
+  #syncInput() {
+    const feedback = this.hasAttribute('feedback');
+    this.#motion.feedback = feedback;
+    this.#range.disabled = this.disabled || this.#fieldDisabled;
+    if (this.#range.disabled) {
+      this.#release();
+      this.#hover = this.#keyboard = false;
+      this.#update();
+    }
+    this.#range.setAttribute('aria-label', this.getAttribute('aria-label') || this.getAttribute('label') || 'Level');
+    this.#range.value = String(this.#value);
+    this.#range.setAttribute('aria-valuetext', `${this.level}, ${+this.#value.toFixed(2)}%`);
+    this.#internals?.setFormValue?.(String(this.#value));
+  }
+
+  #assign(value, user) {
+    const next = this.hasAttribute('feedback') ? snapFeedback(numeric(value)) : numeric(value);
+    const changed = next !== this.#value;
+    this.#value = next;
+    if (changed) this.#syncInput();
+    this.#update();
+    if (user && changed) this.#emit('input');
+  }
+
+  #emit(type) {
+    this.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+  }
+
+  #move(event) {
+    const { left, width } = this.#range.getBoundingClientRect();
+    if (!width) return;
+    const x = event.clientX - left;
+    this.#excess = (x - clamp(x, 0, width)) * this.#width / width;
+    this.#assign(x * 100 / width, true);
+  }
+
+  #release() {
+    const id = this.#pointer;
+    this.#pointer = null;
+    this.#excess = 0;
+    if (id !== null && this.#hit.hasPointerCapture(id)) this.#hit.releasePointerCapture(id);
+    this.#hit.classList.remove('dragging');
+  }
+
+  #cancel = () => {
+    this.#hover = false;
+    if (this.#pointer !== null) {
+      this.#release();
+      this.#assign(this.#original, true);
+    } else this.#update();
+  };
+
+  #measure = () => {
+    this.#dpr = window.devicePixelRatio || 1;
+    this.#width = this.clientWidth;
+    this.#canvas.width = Math.ceil((this.#width + 192) * this.#dpr);
+    this.#canvas.height = Math.ceil(180 * this.#dpr);
+    this.#draw();
+  };
+
+  #draw() {
+    const ctx = this.#ctx;
+    if (!this.#width) return;
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
+    ctx.scale(this.#dpr, this.#dpr);
+    ctx.translate(96, 120);
+    paint(ctx, this.#width, this.#motion.pose(this.#width, this.#reduced.matches), this.#dpr);
+  }
+
+  #update = () => {
+    if (!this.isConnected) return;
+    this.#hit.classList.toggle('keyboard', this.#keyboard && !this.#range.disabled);
+    this.#motion.set(this.#value, this.#excess, this.#hover || this.#keyboard || this.#pointer !== null);
+    if (this.#reduced.matches) {
+      cancelAnimationFrame(this.#frame);
+      this.#frame = 0;
+      this.#motion.settle();
+      this.#draw();
+    } else if (!this.#frame) {
+      this.#last = performance.now();
+      this.#frame = requestAnimationFrame(this.#animate);
+    }
+  };
+
+  #animate = now => {
+    this.#motion.advance((now - this.#last) / 1000, this.#width);
+    this.#last = now;
+    this.#draw();
+    this.#frame = this.#motion.moving ? requestAnimationFrame(this.#animate) : 0;
+  };
+}
+
+customElements.define('reaction-slider', ReactionSlider);
+scripts/build.mjs
+text
+import { build, context } from 'esbuild';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+process.chdir(root);
+const options = {
+  bundle: true, write: false, minify: true, format: 'iife', target: 'es2022',
+  loader: { '.png': 'dataurl', '.woff2': 'dataurl' },
+  jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"production"' },
+};
+
+async function bundle(entry, extra) {
+  const result = await build({ ...options, entryPoints: [entry], ...extra });
+  return result.outputFiles[0].text;
+}
+
+const template = await readFile('scripts/demo.html', 'utf8');
+const inline = (html, script) => html.replace('/* DEMO */', () => script.replaceAll(/<\/script/gi, '<\\/script'));
+const [component, license] = await Promise.all([
+  bundle('src/reaction-slider.js', {
+    banner: { js: `if (typeof customElements !== 'undefined' && !customElements.get('reaction-slider')) {` },
+    footer: { js: '}' },
+  }),
+  readFile('node_modules/@fontsource-variable/inter/LICENSE', 'utf8'),
+  mkdir('dist', { recursive: true }),
+]);
+const script = `${component}\n/*! Inter | ${license.trim()} */\n`;
+await Promise.all([
+  writeFile('dist/reaction-slider.js', script),
+  writeFile('index.html', inline(template, script)),
+  copyFile('node_modules/@fontsource-variable/inter/LICENSE', 'dist/Inter-LICENSE.txt'),
+]);
+
+const [react, player, playerTemplate] = await Promise.all([
+  bundle('examples/react/App.jsx'),
+  bundle('replay/player.js'),
+  readFile('replay/player.html', 'utf8'),
+]);
+const reactTemplate = template.replace(/<reaction-slider .*?<\/reaction-slider>/, '')
+  .replace('Reaction slider</title>', 'Reaction slider · React</title>');
+await Promise.all([
+  writeFile('examples/react/index.html', inline(reactTemplate, react)),
+  writeFile('replay/index.html', inline(playerTemplate, `${player}\n/*! Inter | ${license.trim()} */`)),
+]);
+console.log('Built the component, offline HTML and React demos, and frame player.');
+
+if (process.argv.includes('--serve')) {
+  const server = await context({ write: false });
+  const { port } = await server.serve({ host: '127.0.0.1', servedir: root });
+  console.log(`Preview: http://127.0.0.1:${port}/`);
+}
+scripts/demo.html
+text
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reaction slider</title>
+  <style>
+    :root { color-scheme: dark; background: #171717 }
+    body { margin: 0; overflow-x: clip }
+    main {
+      display: grid;
+      justify-items: center;
+      align-items: center;
+      min-height: 100vh;
+      min-height: 100svh;
+      box-sizing: border-box;
+      padding: 42px 0 0;
+    }
+    reaction-slider {
+      display: block;
+      width: min(320px, 100vw - 112px);
+      height: 76px;
+      margin-inline-end: 10px;
+    }
+    @media (max-width: 432px) { reaction-slider { margin-inline-end: 0 } }
+    @media (max-height: 186px) { main { min-height: 186px } }
+  </style>
+</head>
+<body>
+  <main id="demo"><reaction-slider feedback name="satisfaction" label="Satisfaction" value="0"></reaction-slider></main>
+  <script>/* DEMO */</script>
+</body>
+</html>
+examples/react/ReactionSlider.jsx
+text
+'use client';
+
+import { useEffect, useRef } from 'react';
+import '../../dist/reaction-slider.js';
+
+export default function ReactionSlider({ value, onValueChange, onCommit, ...props }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const slider = ref.current;
+    const input = () => onValueChange?.(slider.value, slider.level);
+    const change = () => onCommit?.(slider.value, slider.level);
+    slider.addEventListener('input', input);
+    slider.addEventListener('change', change);
+    return () => {
+      slider.removeEventListener('input', input);
+      slider.removeEventListener('change', change);
+    };
+  }, [onValueChange, onCommit]);
+
+  return <reaction-slider ref={ref} value={value} {...props} />;
+}
+examples/react/App.jsx
+text
+import { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import ReactionSlider from './ReactionSlider.jsx';
+
+function App() {
+  const [level, setLevel] = useState(0);
+  return (
+    <ReactionSlider feedback="" name="satisfaction" label="Satisfaction" value={level} onValueChange={setLevel} />
+  );
+}
+
+createRoot(document.getElementById('demo')).render(<App />);
+test/motion.test.mjs
+text
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Motion, compression, snapFeedback, feedbackLevelOf } from '../src/motion.js';
+
+test('all levels stay stable when the pointer is at rest', () => {
+  for (const value of [0, 25, 50, 75, 100]) {
+    const motion = new Motion(value);
+    const { thumb, level, blue, opacity } = motion.pose(320);
+    assert.equal(thumb, value * 3.2);
+    assert.equal(level, Math.min(3, value / 25));
+    assert.equal(blue, Number(value === 100));
+    assert.equal(opacity, 0);
+    assert.equal(motion.moving, false);
+  }
+});
+
+test('feedback mode snaps to four stops and maps each to an emoji level', () => {
+  assert.deepEqual([0, 16, 17, 49, 50, 83, 84, 100].map(snapFeedback),
+    [0, 0, 33.3333, 33.3333, 66.6667, 66.6667, 100, 100]);
+  const m = new Motion();
+  m.feedback = true;
+  m.set(snapFeedback(80), 0, true);
+  m.advance(.5);
+  const p = m.pose(320);
+  assert.equal(p.level, 2);
+  assert.equal(p.feedback, true);
+  assert.ok(Math.abs(p.thumb - 66.6667 * 3.2) < 3);
+  assert.equal(feedbackLevelOf(0), 0);
+  assert.equal(feedbackLevelOf(100), 3);
+});
+
+test('hover bulges, stretches vertically, overshoots, and fades before it sinks', () => {
+  const m = new Motion();
+  m.set(0, 0, true);
+  m.advance(.26);
+  const rising = m.pose(320);
+  assert.ok(rising.sx < .85 && rising.sy > 1.15);
+  m.advance(.14);
+  assert.ok(m.pose(320).cy < -61);
+  m.advance(.4);
+  assert.equal(m.pose(320).cy, -60);
+  m.set(0, 0, false);
+  m.advance(.09);
+  assert.equal(m.pose(320).opacity, 0);
+  assert.ok(m.pose(320).cy < -57);
+  m.advance(.24);
+  assert.equal(Math.abs(m.pose(320).cy), 0);
+});
+
+test('stretch saturates, rebounds once released, then stops scheduling redraws', () => {
+  assert.equal(compression(62), 15.5);
+  assert.ok(Math.abs(compression(-137) + 20.5) < .1);
+  assert.ok(compression(10000) < 28);
+  const m = new Motion(100);
+  m.set(100, 62, true);
+  m.advance(1);
+  const p = m.pose(320);
+  assert.ok(Math.abs(p.thumb - 335.5) < .1);
+  assert.ok(Math.abs(p.cy + 70) < .2);
+  m.set(100, 0, false);
+  m.advance(.15);
+  assert.ok(m.pose(320).thumb < 320);
+  for (let i = 0; i < 180; ++i) m.advance(1 / 60);
+  assert.equal(m.moving, false);
+  assert.equal(m.pose(320).blue, 1);
+});
+
+test('dragging produces an arc and stays consistent across display refresh rates', () => {
+  const samples = [30, 60, 120, 144].map(fps => {
+    const m = new Motion(0);
+    m.set(0, 0, true);
+    m.advance(1);
+    m.set(80, 0, true);
+    for (let i = 0; i < Math.round(fps / 6); ++i) m.advance(1 / fps);
+    const p = m.pose(320);
+    assert.ok(p.cx < p.thumb - 25 && p.cy > -57);
+    assert.ok(Math.abs(Math.hypot(p.cx - p.thumb, p.cy) - 60) < .01);
+    return p.cx;
+  });
+  assert.ok(Math.max(...samples) - Math.min(...samples) < .5);
+});
+test/browser.test.mjs
+text
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright';
+
+let browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser?.close(); });
+
+async function open(t, options = {}, file = '../index.html') {
+  const page = await browser.newPage({ viewport: { width: 892, height: 436 }, ...options });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('requestfailed', (request) => errors.push(request.url().slice(0, 80)));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  await page.goto(new URL(file, import.meta.url).href);
+  await page.evaluate(() => document.fonts.ready);
+  return page;
+}
+
+async function record(page) {
+  await page.evaluate(() => {
+    window.edits = [];
+    for (const type of ['input', 'change']) {
+      document.addEventListener(type, ({ target }) => {
+        window.edits.push([type, target.localName, target.value, target.level]);
+      });
+    }
+  });
+}
+
+async function pixel(page, x, y) {
+  return page.locator('reaction-slider').first().evaluate((el, [x, y]) => {
+    const canvas = el.shadowRoot.querySelector('canvas');
+    const box = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext('2d');
+    return Array.from(ctx.getImageData((x - box.left) * devicePixelRatio,
+      (y - box.top) * devicePixelRatio, 1, 1).data);
+  }, [x, y]);
+}
+
+test('the feedback demo starts at the first stop and exposes every level to assistive technology', async (t) => {
+  const page = await open(t);
+  const range = page.getByRole('slider', { name: 'Satisfaction' });
+  assert.equal(await range.count(), 1);
+  assert.equal(await range.inputValue(), '0');
+  for (const [value, label] of [[0, 'Very dissatisfied'], [33.3333, 'Dissatisfied'], [66.6667, 'Satisfied'], [100, 'Very satisfied']]) {
+    await page.locator('reaction-slider').evaluate((el, n) => { el.value = n; }, value);
+    assert.equal(await range.inputValue(), String(value));
+    assert.match(await range.getAttribute('aria-valuetext'), new RegExp(label));
+  }
+});
+
+test('initial geometry, nine ticks, hover lift and the exit animation match the reference coordinates', async t => {
+  const page = await open(t);
+  assert.deepEqual(await pixel(page, 281, 223), [212, 212, 212, 255]);
+  assert.deepEqual(await pixel(page, 312, 223), [38, 38, 38, 255]);
+  for (const x of [305, 339, 372, 406, 440, 474, 508, 541, 575]) {
+    const [red] = await pixel(page, x, 223);
+    assert.ok(red >= 84 && red <= 88, `tick at ${x}: ${red}`);
+  }
+  assert.equal((await pixel(page, 281, 163))[3], 0);
+  await page.mouse.move(443, 223);
+  await page.waitForFunction(() => document.querySelector('reaction-slider').shadowRoot
+    .querySelector('canvas').getContext('2d').getImageData(96, 43, 1, 1).data[0] > 100);
+  assert.equal((await pixel(page, 281, 163))[3], 255);
+  assert.equal((await pixel(page, 443, 163))[3], 0);
+  await page.mouse.move(402, 291);
+  await page.waitForFunction(() => document.querySelector('reaction-slider').shadowRoot
+    .querySelector('canvas').getContext('2d').getImageData(96, 60, 1, 1).data[3] === 0);
+});
+
+test('a drag captures outside the rail, clamps the value and commits once on release', async t => {
+  const page = await open(t);
+  await record(page);
+  await page.mouse.move(281, 223);
+  await page.mouse.down();
+  await page.mouse.move(441, 223);
+  await page.mouse.move(760, 90);
+  assert.equal(await page.getByRole('slider').inputValue(), '100');
+  assert.equal(await page.locator('.hit.keyboard').count(), 0);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.edits), [
+    ['input', 'reaction-slider', 66.6667, 'Satisfied'],
+    ['input', 'reaction-slider', 100, 'Very satisfied'],
+    ['change', 'reaction-slider', 100, 'Very satisfied'],
+  ]);
+  await page.waitForFunction(() => {
+    const ctx = document.querySelector('reaction-slider').shadowRoot.querySelector('canvas').getContext('2d');
+    return ctx.getImageData(416, 120, 1, 1).data[0] === 212 &&
+      ctx.getImageData(250, 120, 1, 1).data[2] > 240;
+  });
+  assert.equal(await page.locator('.hit.keyboard').count(), 0);
+});
+
+test('keyboard edits update the native value, focus cue and public events', async t => {
+  const page = await open(t);
+  await record(page);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('.hit.keyboard').count(), 1);
+  const range = page.getByRole('slider');
+  for (const [key, value] of [['ArrowRight', '33.3333'], ['ArrowRight', '66.6667'], ['ArrowLeft', '33.3333'], ['End', '100'], ['Home', '0']]) {
+    await page.keyboard.press(key);
+    assert.equal(await range.inputValue(), value);
+  }
+  assert.deepEqual(await page.evaluate(() => window.edits.map(e => e[0])),
+    Array.from({ length: 5 }, () => ['input', 'change']).flat());
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('.hit.keyboard').count(), 0);
+});
+
+test('the React example accepts continuous pointer edits and keyboard input', async t => {
+  const page = await open(t, {}, '../examples/react/index.html');
+  await record(page);
+  await page.mouse.click(398, 223);
+  const range = page.getByRole('slider');
+  assert.equal(await range.inputValue(), '33.3333');
+  await page.keyboard.press('End');
+  assert.equal(await range.inputValue(), '100');
+  assert.deepEqual(await page.evaluate(() => window.edits.map(e => e[0])), ['input', 'change', 'input', 'change']);
+});
+
+test('narrow touch screens allow taps, swipes, and cancellation without horizontal overflow', async t => {
+  const page = await open(t, { hasTouch: true, isMobile: true, deviceScaleFactor: 2, viewport: { width: 320, height: 568 } });
+  await record(page);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const range = page.getByRole('slider');
+  await page.touchscreen.tap(160, 289);
+  assert.equal(await range.inputValue(), '66.6667');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: x == null ? [] : [{ x, y: 289 }],
+  });
+  await touch('touchStart', 160);
+  await touch('touchMove', 250);
+  await touch('touchMove', 305);
+  await touch('touchEnd');
+  assert.equal(await range.inputValue(), '100');
+  await touch('touchStart', 235);
+  await touch('touchMove', 91);
+  await touch('touchCancel');
+  assert.equal(await range.inputValue(), '100');
+  assert.equal(await page.evaluate(() => window.edits.filter(e => e[0] === 'change').length), 2);
+});
+
+test('disabled state, named form submission, form reset and independent instances', async t => {
+  const page = await open(t);
+  await page.evaluate(() => {
+    document.querySelector('main').innerHTML = `<form>
+      <reaction-slider name="a" label="Volume" value="30"></reaction-slider>
+      <fieldset disabled><reaction-slider name="b" label="Gain" value="75"></reaction-slider></fieldset>
+    </form>`;
+  });
+  await record(page);
+  assert.ok(await page.getByRole('slider', { name: 'Gain' }).isDisabled());
+  const form = page.locator('form');
+  const values = () => form.evaluate(el => [...new FormData(el)]);
+  assert.deepEqual(await values(), [['a', '30']]);
+  await page.evaluate(() => {
+    document.querySelector('fieldset').disabled = false;
+    document.querySelector('reaction-slider').value = 102;
+  });
+  assert.deepEqual(await values(), [['a', '100'], ['b', '75']]);
+  await form.evaluate(el => el.reset());
+  assert.deepEqual(await values(), [['a', '30'], ['b', '75']]);
+  await page.locator('reaction-slider').first().evaluate(el => { el.disabled = true; });
+  assert.ok(await page.getByRole('slider', { name: 'Volume' }).isDisabled());
+  assert.deepEqual(await values(), [['b', '75']]);
+  assert.deepEqual(await page.evaluate(() => window.edits), []);
+});
+
+test('removing a captured slider releases its gesture and restores operation on reconnect', async t => {
+  const page = await open(t);
+  await page.mouse.move(345, 223);
+  await page.mouse.down();
+  await page.evaluate(() => {
+    const el = document.querySelector('reaction-slider');
+    const parent = el.parentNode;
+    el.remove();
+    parent.append(el);
+  });
+  await page.mouse.up();
+  assert.equal(await page.locator('.dragging').count(), 0);
+  await page.mouse.click(521, 223);
+  assert.equal(await page.getByRole('slider').inputValue(), '66.6667');
+});
+
+test('reduced motion draws the final pose immediately and forced colors exposes the native range', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.mouse.move(403, 223);
+  assert.equal((await pixel(page, 281, 163))[3], 255);
+  await page.mouse.click(601, 223);
+  assert.ok((await pixel(page, 311, 223))[2] >= 245);
+  assert.equal((await pixel(page, 601, 223))[0], 212);
+  await page.mouse.move(694, 288);
+  assert.equal((await pixel(page, 601, 163))[3], 0);
+  await page.emulateMedia({ forcedColors: 'active' });
+  assert.equal(await page.getByRole('slider').evaluate(el => getComputedStyle(el).opacity), '1');
+  await page.keyboard.press('Home');
+  assert.equal(await page.getByRole('slider').inputValue(), '0');
+});
+verification/compare.mjs
+text
+import { spawn } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { inflateSync } from 'node:zlib';
+import { chromium } from 'playwright';
+import { points, deltas, fps } from '../replay/timeline.js';
+
+const [source, ...options] = process.argv.slice(2);
+if (!source) throw new Error('Pass the path to the supplied MP4 after npm run verify --');
+const crop = { x: 220, y: 112, w: 448, h: 168 };
+const out = new URL('../test-results/', import.meta.url);
+await mkdir(out, { recursive: true });
+
+async function decode() {
+  const { x, y, w, h } = crop;
+  const ffmpeg = spawn('ffmpeg', [
+    '-v', 'error', '-i', source, '-map', '0:v:0', '-vf', `crop=${w}:${h}:${x}:${y}`,
+    '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+  ], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const exit = new Promise((resolve, reject) => {
+    ffmpeg.on('error', reject);
+    ffmpeg.on('close', resolve);
+  });
+  const pixels = Buffer.alloc(w * h * 3 * points.length);
+  let offset = 0;
+  for await (const chunk of ffmpeg.stdout) {
+    chunk.copy(pixels, offset);
+    offset += chunk.length;
+  }
+  const code = await exit;
+  if (code || offset !== pixels.length) throw new Error(`Expected the ${points.length}-frame reference recording.`);
+  return pixels;
+}
+
+// Run the production element on a deterministic animation clock. Only its
+// input events and the timing of repeated screen updates come from the MP4.
+function installClock() {
+  let now = 1000, id = 0;
+  const frames = new Map();
+  performance.now = () => now;
+  window.requestAnimationFrame = callback => { frames.set(++id, callback); return id; };
+  window.cancelAnimationFrame = key => frames.delete(key);
+  window.advance = dt => {
+    now += dt * 1000;
+    const tasks = Array.from(frames.values());
+    frames.clear();
+    for (const task of tasks) task(now);
+  };
+}
+
+function prepare({ points, deltas, crop }) {
+  const host = document.querySelector('reaction-slider');
+  // The demo ships in feedback (snapped, emoji) mode; replay it continuously.
+  host.removeAttribute('feedback');
+  host.value = host.value;
+  const hit = host.shadowRoot.querySelector('[part="track"]');
+  // Synthetic events have no OS pointer to capture. All drag events below
+  // are sent directly to the handle, including those outside its bounds.
+  hit.setPointerCapture = () => {};
+  const canvas = host.shadowRoot.querySelector('canvas');
+  const rect = canvas.getBoundingClientRect();
+  const output = document.createElement('canvas');
+  output.width = crop.w;
+  output.height = crop.h;
+  const ctx = output.getContext('2d', { willReadFrequently: true });
+  const background = getComputedStyle(document.documentElement).backgroundColor;
+  window.sample = i => {
+    const [kind, x, y] = points[i];
+    const last = points[i - 1]?.[0] ?? 0;
+    window.advance(deltas[i]);
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, crop.w, crop.h);
+    ctx.drawImage(canvas, rect.left - crop.x, rect.top - crop.y);
+    const send = type => hit.dispatchEvent(new PointerEvent(type, {
+      clientX: x, clientY: y, pointerId: 1, isPrimary: true, pointerType: 'mouse',
+      button: 0, buttons: kind === 3 ? 1 : 0, bubbles: true, cancelable: true,
+    }));
+    if (kind >= 2 && last < 2) send('pointerenter');
+    if (kind === 3) send(last === 3 ? 'pointermove' : 'pointerdown');
+    if (last === 3 && kind !== 3) send('pointerup');
+    if (kind < 2 && last >= 2) send('pointerleave');
+    return ctx.getImageData(0, 0, crop.w, crop.h).data;
+  };
+}
+
+async function capture({ start, end, size }) {
+  const batch = new Uint8Array((end - start) * size);
+  for (let i = start; i < end; ++i) batch.set(window.sample(i), (i - start) * size);
+  const compressed = new Blob([batch]).stream().pipeThrough(new CompressionStream('deflate'));
+  return new Uint8Array(await new Response(compressed).arrayBuffer()).toBase64();
+}
+
+const pointerBounds = [[0, 0, 0, 0], [-1, -1, 12, 17], [-11, -10, 9, 10], [-8, -8, 8, 8]];
+
+function compare(i, reference, rendered) {
+  const [kind, px, py] = points[i];
+  const [l, t, r, b] = pointerBounds[kind];
+  const { w, h } = crop;
+  let total = 0, count = 0, visible = 0, errors = 0, within = 0;
+  const regions = [0, 0, 0], samples = [0, 0, 0];
+  for (let y = 0; y < h; ++y) {
+    const v = y + crop.y;
+    const region = v < 205 ? 0 : v < 245 ? 1 : 2;
+    for (let x = 0; x < w; ++x) {
+      const u = x + crop.x;
+      if (kind && v >= py + t && v < py + b && u >= px + l && u < px + r) continue;
+      const p = y * w + x, a = 3 * p, d = 4 * p;
+      const dr = Math.abs(reference[a] - rendered[d]);
+      const dg = Math.abs(reference[a + 1] - rendered[d + 1]);
+      const db = Math.abs(reference[a + 2] - rendered[d + 2]);
+      const abs = dr + dg + db;
+      count++;
+      total += abs;
+      // Restrict the foreground statistic to the union of both silhouettes.
+      // This penalizes displaced shapes and strips out the uniform backdrop.
+      if (Math.max(reference[a], reference[a+1], reference[a+2], rendered[d], rendered[d+1], rendered[d+2]) > 31) {
+        visible++;
+        errors += abs;
+        if (Math.max(dr, dg, db) <= 10) within++;
+        regions[region] += abs;
+        samples[region]++;
+      }
+    }
+  }
+  return { i, count, total, visible, errors, within, regions, samples };
+}
+
+const mean = (sum, n) => n ? +(sum / (3 * n)).toFixed(4) : null;
+
+function report(rows, version) {
+  const sum = get => rows.reduce((s, row) => s + get(row), 0);
+  const ranked = rows.map(row => ({ frame: row.i, error: mean(row.errors, row.visible) }))
+    .sort((a, b) => a.error - b.error);
+  const region = i => mean(sum(r => r.regions[i]), sum(r => r.samples[i]));
+  return {
+    browser: `Chromium ${version}`, frames: rows.length, fps, crop,
+    cursorPixelsExcluded: rows.length * crop.w * crop.h - sum(r => r.count),
+    cropMAE: mean(sum(r => r.total), sum(r => r.count)),
+    foregroundMAE: mean(sum(r => r.errors), sum(r => r.visible)),
+    foregroundWithin10Percent: +(100 * sum(r => r.within) / sum(r => r.visible)).toFixed(2),
+    portraitAreaMAE: region(0), railAreaMAE: region(1), labelAreaMAE: region(2),
+    medianFrameMAE: ranked[Math.floor(.50 * rows.length)].error,
+    p95FrameMAE: ranked[Math.floor(.95 * rows.length)].error,
+    worst: ranked.slice(-5).reverse(),
+  };
+}
+
+async function prepareReplay({ crop }) {
+  await window.replay.ready;
+  const ctx = document.querySelector('#result').getContext('2d');
+  window.sample = i => {
+    window.replay.render(i, 'measured', false);
+    return ctx.getImageData(crop.x, crop.y, crop.w, crop.h).data;
+  };
+}
+
+async function verify(browser, reference, track) {
+  const page = await browser.newPage({
+    viewport: { width: 892, height: 436 }, deviceScaleFactor: 1, reducedMotion: 'no-preference',
+  });
+  page.on('pageerror', error => { throw error; });
+  if (track === 'component') {
+    await page.addInitScript(installClock);
+    await page.goto(new URL('../index.html', import.meta.url).href);
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(prepare, { points, deltas, crop });
+  } else {
+    await page.goto(new URL('../replay/index.html?verify', import.meta.url).href);
+    await page.evaluate(prepareReplay, { crop });
+  }
+  const size = crop.w * crop.h;
+  const rows = [];
+  const raw = new URL(`${track}.rgba`, out);
+  for (let start = 0; start < points.length; start += 24) {
+    const end = Math.min(start + 24, points.length);
+    const data = await page.evaluate(capture, { start, end, size: size * 4 });
+    const rgba = inflateSync(Buffer.from(data, 'base64'));
+    if (options.includes('--raw')) await writeFile(raw, rgba, { flag: start ? 'a' : 'w' });
+    for (let i = start; i < end; ++i) {
+      const a = reference.subarray(i * size * 3, (i + 1) * size * 3);
+      const b = rgba.subarray((i - start) * size * 4, (i - start + 1) * size * 4);
+      rows.push(compare(i, a, b));
+    }
+  }
+  await page.close();
+  const result = { track, ...report(rows, browser.version()) };
+  const csv = ['frame,crop_mae,foreground_mae,portrait_area_mae,rail_area_mae,label_area_mae,foreground_pixels',
+    ...rows.map(r => [r.i, mean(r.total, r.count), mean(r.errors, r.visible),
+      ...r.regions.map((err, i) => mean(err, r.samples[i])), r.visible].join(','))];
+  await Promise.all([
+    writeFile(new URL(`${track}-frames.csv`, out), csv.join('\n') + '\n'),
+    writeFile(new URL(`${track}-metrics.json`, out), JSON.stringify(result, null, 2) + '\n'),
+  ]);
+  console.log(result);
+}
+
+const reference = await decode();
+const browser = await chromium.launch();
+try {
+  await Promise.all(['component', 'measured'].map(track => verify(browser, reference, track)));
+} finally {
+  await browser.close();
+}
+
+// The recording is only included in the optional local comparison document.
+if (options.includes('--embed')) {
+  const [html, clip] = await Promise.all([
+    readFile(new URL('../replay/index.html', import.meta.url), 'utf8'), readFile(source),
+  ]);
+  await writeFile(new URL('../comparison.html', import.meta.url),
+    html.replace('data-source=""', `data-source="data:video/mp4;base64,${clip.toString('base64')}"`));
+}
+replay/timeline.js
+text
+import { Motion, clamp } from '../src/motion.js';
+import gestures from './gestures.json' with { type: 'json' };
+
+export const { fps, points, heldFrames } = gestures;
+const holds = new Set(heldFrames);
+
+// The capture duplicated an occasional screen update. Distribute its time
+// over the neighboring updates so each observed pose gets the proper hold.
+export const deltas = points.map((_, frame) => {
+  if (!frame || holds.has(frame)) return 0;
+  let seconds = 1 / fps;
+  for (let offset = -4; offset <= 4; ++offset) {
+    if (!offset || !holds.has(frame + offset)) continue;
+    seconds += (5 - Math.abs(offset)) / (20 * fps);
+  }
+  return seconds;
+});
+
+// A cursor is sampled after the displayed frame. Its input first affects
+// the following paint. The production element sleeps between gestures.
+export function simulate() {
+  const motion = new Motion();
+  let value = 0;
+  return points.map(([kind, x], i) => {
+    if (motion.moving) motion.advance(deltas[i]);
+    const pose = motion.pose(320);
+    const dx = x - 281;
+    if (kind === 3) value = clamp(dx / 320) * 100;
+    motion.set(value, kind === 3 ? dx - clamp(dx, 0, 320) : 0, kind >= 2);
+    return pose;
+  });
+}
+replay/measured.js
+text
+import samples from './poses.json' with { type: 'json' };
+import { deltas } from './timeline.js';
+
+// Only the comparison player reads this track. Each row is a change to the
+// observed geometry, relative to the thumb's initial center at (281, 223).
+export function measured() {
+  let cursor = 0, clock = 0, previous = 0, level = 0;
+  return deltas.map((dt, frame) => {
+    clock += dt;
+    if (samples[cursor + 1]?.[0] === frame) cursor++;
+    const [, thumb, pull, cx, cy, angle, sx, sy, opacity, hover, blue, next, ageMs] = samples[cursor];
+    if (next !== level) {
+      previous = level;
+      level = next;
+    }
+    return {
+      thumb, pull, cx, cy, angle, sx, sy, opacity, hover, blue,
+      level, previous, age: ageMs / 1000, clock, ripple: blue * hover,
+    };
+  });
+}
+replay/render.js
+text
+import { assetsReady, paint } from '../src/paint.js';
+import { points, simulate } from './timeline.js';
+import { measured } from './measured.js';
+import arrow from './art/cursor-arrow.png';
+import grab from './art/cursor-grab.png';
+import grabbing from './art/cursor-grabbing.png';
+
+const sprites = [[arrow, 1, 1], [grab, 11, 10], [grabbing, 8, 8]].map(([url, x, y]) => {
+  const image = new Image();
+  image.src = url;
+  return { image, x, y };
+});
+
+export const ready = Promise.all([assetsReady, ...sprites.map(({ image }) => image.decode())]);
+const tracks = { input: simulate(), measured: measured() };
+
+// Keep the same transparent surface as the element. The background and the
+// pointer belong to the player, so neither can leak into the component.
+export function renderer(canvas) {
+  const surface = document.createElement('canvas');
+  surface.width = 512;
+  surface.height = 180;
+  const layer = surface.getContext('2d');
+  layer.translate(96, 120);
+  const ctx = canvas.getContext('2d');
+  return (frame, mode, pointer = true) => {
+    layer.clearRect(-96, -120, 512, 180);
+    paint(layer, 320, tracks[mode][frame]);
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(surface, 185, 103);
+    const [kind, x, y] = points[frame];
+    if (pointer && kind) {
+      const sprite = sprites[kind - 1];
+      ctx.drawImage(sprite.image, x - sprite.x, y - sprite.y);
+    }
+  };
+}
+replay/player.html
+text
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Frame comparison · Reaction slider</title>
+  <style>
+    :root { color-scheme: dark; background: #101010; color: #ededed; font: 14px/1.5 'Reaction Inter', system-ui, sans-serif }
+    * { box-sizing: border-box }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 32px 20px }
+    main { width: min(100%, 1088px); min-width: 0 }
+    main:not(.paired) { max-width: 892px }
+    header, .bar, .actions, .choice, .view { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+    header, .bar { justify-content: space-between }
+    h1 { margin: 0; font-weight: 550; font-size: 21px; letter-spacing: -.035em }
+    p, figcaption, .view, .bar { color: #aaa; font-size: 13px }
+    p { margin: 6px 0 0 }
+    button, select { border: 1px solid #383838; color: #ededed; background: #202020; font: 500 13px/1.3 'Reaction Inter', system-ui, sans-serif; min-height: 36px; padding: 6px 12px; border-radius: 7px; cursor: pointer }
+    button:enabled:hover, select:hover { background: #303030 }
+    button:disabled { color: #737373; cursor: default }
+    :focus-visible { outline: 2px solid #81c3ff; outline-offset: 3px }
+    .choice { gap: 2px; padding: 3px; border-radius: 9px; background: #1b1b1b; border: 1px solid #303030 }
+    .choice button { background: transparent; color: #b4b4b4; border: none; min-height: 30px }
+    .choice button[aria-pressed=true] { background: #383838; color: white }
+    .screens { display: grid; grid-template-columns: 1fr; gap: 24px; margin: 28px auto 12px }
+    .paired .screens { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    figure { min-width: 0; margin: 0 }
+    figcaption { margin-bottom: 8px }
+    .window { position: relative; overflow: hidden; aspect-ratio: 532 / 244; background: #171717; border-radius: 9px; outline: 1px solid #292929 }
+    canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(100% * 892 / 532); height: auto }
+    .full .window { aspect-ratio: 892 / 436 }
+    .full canvas { width: 100% }
+    .bar { gap: 16px; font-variant-numeric: tabular-nums }
+    .actions { gap: 6px }
+    .actions button { display: grid; place-items: center; width: 38px; padding: 0 }
+    .actions button#play { background: #ececec; color: #171717; border-color: transparent }
+    #play:hover { background: white }
+    svg { width: 16px; height: 16px; fill: currentColor }
+    #play[aria-label="Play"] .pause, #play[aria-label="Pause"] .play { display: none }
+    .view label { display: flex; align-items: center; gap: 6px; cursor: pointer }
+    input { accent-color: #3492ff; margin: 0; cursor: pointer }
+    #scrub { width: 100%; height: 32px; display: block; margin: 4px 0 10px }
+    #counter { color: #dedede; min-width: 109px }
+    #error { color: #ffb9a6 }
+    small { font-size: 12px; color: #949494; margin-left: 6px }
+    @media (max-width: 780px) {
+      .paired .screens { grid-template-columns: 1fr; gap: 14px }
+      .paired { max-width: 532px }
+      .screens { margin-top: 18px }
+      body { padding: 18px 16px }
+      .bar { gap: 10px }
+    }
+    @media (max-width: 360px) {
+      .choice button { padding: 4px 7px }
+      .actions button { width: 32px }
+      select { padding: 4px 6px }
+    }
+  </style>
+</head>
+<body>
+  <main class="full">
+    <header>
+      <h1>Reaction slider <small>30 fps</small></h1>
+      <div role="group" aria-label="Motion source" class="choice">
+        <button data-mode="input" aria-pressed="true">Pointer input</button>
+        <button data-mode="measured" aria-pressed="false">Measured poses</button>
+      </div>
+    </header>
+    <p id="description"></p>
+    <div class="screens">
+      <figure hidden id="original">
+        <figcaption>Recording</figcaption>
+        <div class="window"><canvas id="source" width="892" height="436" aria-label="Original recording"></canvas></div>
+      </figure>
+      <figure>
+        <figcaption id="caption">Reconstruction</figcaption>
+        <div class="window"><canvas id="result" width="892" height="436" aria-labelledby="caption"></canvas></div>
+      </figure>
+    </div>
+    <input id="scrub" type="range" min="0" max="952" value="0" aria-label="Frame">
+    <div class="bar">
+      <div class="actions">
+        <button id="prev" aria-label="Previous frame" title="Previous frame (←)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h2v12H3zm10 0v12L5 8z"/></svg>
+        </button>
+        <button id="play" aria-label="Play" title="Play or pause (Space)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path class="play" d="M3 1v14L15 8z"/><path class="pause" d="M3 2h4v12H3zm6 0h4v12H9z"/></svg>
+        </button>
+        <button id="next" aria-label="Next frame" title="Next frame (→)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2h2v12h-2zM3 2v12l8-6z"/></svg>
+        </button>
+        <select aria-label="Playback speed" id="speed">
+          <option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option>
+        </select>
+      </div>
+      <span id="counter"></span>
+      <div class="view">
+        <label><input type="checkbox" checked id="full">Full frame</label>
+        <button id="choose">Load recording</button>
+        <input type="file" accept="video/mp4" hidden id="file">
+      </div>
+    </div>
+    <p role="alert" id="error" hidden></p>
+    <video hidden muted playsinline preload="auto" id="video" data-source=""></video>
+  </main>
+  <script>/* DEMO */</script>
+</body>
+</html>
+replay/player.js
+text
+import { fps, points } from './timeline.js';
+import { ready, renderer } from './render.js';
+
+const $ = id => document.getElementById(id);
+const main = document.querySelector('main');
+const video = $('video');
+const original = $('source').getContext('2d');
+const render = renderer($('result'));
+const modes = document.querySelectorAll('[data-mode]');
+const last = points.length - 1;
+let mode = 'input', frame = 0, paired = false, playing = false;
+let scheduled = 0, mediaFrame = 0, startedAt = 0, objectURL = '';
+
+function draw(index) {
+  frame = Math.max(0, Math.min(index, last));
+  render(frame, mode);
+  $('scrub').value = frame;
+  $('prev').disabled = frame === 0;
+  $('next').disabled = frame === last;
+  $('counter').textContent = `Frame ${String(frame).padStart(3, '0')} / ${last}`;
+}
+
+function select(modeName) {
+  mode = modeName;
+  for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  $('description').textContent = mode === 'input'
+    ? 'The slider’s springs follow the recorded pointer movements.'
+    : 'The same renderer draws positions and sizes measured from the recording.';
+  draw(frame);
+}
+
+function pause() {
+  playing = false;
+  video.pause();
+  cancelAnimationFrame(scheduled);
+  if (mediaFrame) video.cancelVideoFrameCallback(mediaFrame);
+  scheduled = mediaFrame = 0;
+  $('play').setAttribute('aria-label', 'Play');
+}
+
+function seek(index) {
+  pause();
+  draw(index);
+  // Land inside the requested frame, away from decoder rounding boundaries.
+  if (paired) video.currentTime = (frame + .25) / fps;
+}
+
+function present() {
+  original.drawImage(video, 0, 0);
+}
+
+function tick(now, metadata) {
+  if (!playing) return;
+  if (paired) {
+    present();
+    draw(metadata ? Math.round(metadata.mediaTime * fps) : Math.floor(video.currentTime * fps));
+  } else {
+    const index = Math.floor((now - startedAt) * fps * +$('speed').value / 1000);
+    if (index > last) {
+      draw(last);
+      pause();
+      return;
+    }
+    if (index !== frame) draw(index);
+  }
+  schedule();
+}
+
+function schedule() {
+  if (paired && video.requestVideoFrameCallback) mediaFrame = video.requestVideoFrameCallback(tick);
+  else scheduled = requestAnimationFrame(tick);
+}
+
+function play() {
+  if (playing) return;
+  if (frame === last) seek(0);
+  playing = true;
+  $('play').setAttribute('aria-label', 'Pause');
+  if (paired) {
+    video.playbackRate = +$('speed').value;
+    video.play().catch(e => {
+      if (e.name !== 'AbortError') fail('Playback failed. You can still step through the reconstruction.');
+    });
+  } else {
+    startedAt = performance.now() - frame * 1000 / (fps * +$('speed').value);
+  }
+  schedule();
+}
+
+function pair(enabled) {
+  paired = enabled;
+  main.classList.toggle('paired', enabled);
+  $('original').hidden = !enabled;
+  $('full').checked = !enabled;
+  main.classList.toggle('full', !enabled);
+  $('choose').hidden = enabled;
+}
+
+function fail(message) {
+  pause();
+  pair(false);
+  $('error').hidden = false;
+  $('error').textContent = message;
+}
+
+function load(url) {
+  pause();
+  $('error').hidden = true;
+  video.src = url;
+}
+
+video.addEventListener('loadeddata', () => {
+  if (video.videoWidth !== 892 || video.videoHeight !== 436 || Math.abs(video.duration * fps - points.length) > .5) {
+    fail('Choose the original 892 × 436 recording (953 frames).');
+    return;
+  }
+  pair(true);
+  present();
+  seek(frame);
+});
+video.addEventListener('seeked', () => { if (paired && !playing) present(); });
+video.addEventListener('error', () => fail('The browser could not open this recording. Choose the original MP4.'));
+video.addEventListener('ended', () => { pause(); present(); draw(last); });
+$('choose').onclick = () => $('file').click();
+$('file').onchange = event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  objectURL = URL.createObjectURL(file);
+  load(objectURL);
+  event.target.value = '';
+};
+$('full').onchange = () => main.classList.toggle('full', $('full').checked);
+$('speed').onchange = () => {
+  if (playing) { pause(); play(); }
+};
+$('scrub').oninput = () => seek(+$('scrub').value);
+$('prev').onclick = () => seek(frame - 1);
+$('next').onclick = () => seek(frame + 1);
+$('play').onclick = () => playing ? pause() : play();
+for (const button of modes) button.onclick = () => select(button.dataset.mode);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('keydown', event => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.target.matches('select')) return;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    seek(frame + (event.key === 'ArrowLeft' ? -1 : 1));
+  } else if (event.key === ' ' && !event.target.matches('button, input[type=checkbox]')) {
+    event.preventDefault();
+    if (!event.repeat) $('play').click();
+  }
+});
+
+select(mode);
+ready.then(() => {
+  draw(frame);
+  if (video.dataset.source) load(video.dataset.source);
+});
+
+// Frame-level inspection/export. The player is a separate offline document.
+if (location.search === '?verify') window.replay = { ready, render };
+README.md
+text
+# Reaction slider
+
+A dependency-free web component that recreates the slider from the supplied
+recording: a spring-loaded thumb on a ticked rail, a portrait bubble that
+leans as you drag, level labels (**Low**, **Medium**, **High**, **Extra high**),
+an elastic overpull at both ends, and a blue wash with a rippling rail at the
+maximum.
+
+The demos ship in **feedback mode**: the `feedback` attribute snaps the value
+to four stops (0%, 33.3%, 66.7%, 100%) and pop an emoji into the bubble —
+😞 Very dissatisfied · 🙁 Dissatisfied · 🙂 Satisfied · 😄 Very satisfied —
+with exactly the same rise, stretch, lean, crossfade-blur and overpull
+animation. Omit `feedback` for the original continuous portrait slider.
+
+## Quick start
+
+Copy `dist/reaction-slider.js` into your project and load it as a classic
+script. It registers the `<reaction-slider>` custom element, embeds the
+portraits and the Inter font, and needs no build step or network access.
+
+```html
+<script src="reaction-slider.js"></script>
+
+<reaction-slider feedback name="satisfaction" label="Satisfaction" value="0"></reaction-slider>
+Or open the self-contained demo in a browser (no server needed):
+
+sh
+npm ci            # install dev dependencies (esbuild, Playwright, React)
+npm run build     # rebuild dist/, index.html, the React demo and the frame player
+npm start         # preview at http://127.0.0.1:<port>/
+npm test          # rebuild, then run the browser and motion tests
+React
+examples/react/ contains a minimal wrapper and app. The wrapper loads the same drop-in script and forwards input / change to callbacks:
+
+jsx
+import ReactionSlider from './ReactionSlider.jsx';
+
+<ReactionSlider
+  feedback=""
+  name="satisfaction"
+  label="Satisfaction"
+  value={level}
+  onValueChange={setLevel}
+/>
+The wrapper imports ../../dist/reaction-slider.js; adjust that path (or load the script separately) if you copy the example elsewhere. In React 19 the custom element also works directly:
+
+jsx
+<reaction-slider name="level" label="Level" value={value} />
+API
+Member	Description
+value (property / value attribute)	Continuous setting, clamped to 0–100.
+level (read-only property)	Low, Medium, High or Extra high for the current value.
+feedback (attribute)	Snap to four stops; emoji bubble + satisfaction labels instead of portraits.
+disabled (property / attribute)	Disables dragging and keyboard input.
+name	Form field name; the element is form-associated.
+label / aria-label	Accessible name (defaults to Level).
+input event	Fired on every user edit (bubbles, composed).
+change event	Fired when a drag ends or a keyboard edit settles.
+Interaction notes:
+
+Dragging anywhere on the rail jumps the thumb to the pointer, captures outside the rail, and rubber-bands past either end (the bubble stretches and grows). Releasing springs back to the limit.
+The bubble appears on hover, focus or drag, leans with velocity, and the portrait crossfades with blur when the level changes. The label rolls to the new level at the same moment.
+Keyboard: arrows step by 1, Page Up/Down by 10, Home/End jump; Esc or pointer cancellation restores the value from before the drag. In feedback mode every navigation key moves one stop instead.
+prefers-reduced-motion draws settled poses immediately; in forced-colors mode the canvas hides and the native range input appears.
+CSS: the host is 320×76 px by default (width: 100% friendly); the canvas overdraws above and to the sides, so give it room (the demos centre it on a #171717 page).
+Frame player and verification
+replay/ holds data measured from the original recording — pointer positions per frame (gestures.json), a reconstructed pose track (poses.json), and the recorded cursor sprites — plus an offline player that steps through all 953 frames at 30 fps in two modes:
+
+Pointer input — the live component driven by the recorded pointer.
+Measured poses — the same renderer drawing the measured thumb, bubble, size, tilt, colour and label ages directly.
+sh
+npm run verify -- path/to/recording.mp4           # deterministic 953-frame comparison
+npm run verify -- path/to/recording.mp4 --embed   # also writes comparison.html with the video embedded
+Open comparison.html (built with --embed) or replay/index.html and click Load recording to view the original beside the reconstruction, scrub frame by frame, or play at 0.25× / 0.5× / 1×.
+
+Measured fidelity (latest run, Chromium 161)
+Comparison crop 448×168 around the slider; recorded cursor pixels excluded. Errors are mean absolute RGB error on a 0–255 scale.
+
+Track	Crop MAE	Foreground MAE	Portrait	Rail	Label	Foreground within ±10
+Measured poses	0.54	2.88	7.06	2.39	4.16	91.1%
+Live pointer input	0.83	4.72	19.14	3.05	5.43	87.1%
+Per-frame numbers land in test-results/*-frames.csv after a verify run.
+
+Known limits, honestly:
+
+The recording is H.264: bright/dark ringing fringes along the blue rail edges and portrait contours are codec artefacts, not part of the control, and are not reproduced.
+The recorded cursor is sampled after the painted frame, so during the fastest flicks (a few frames near frames 306, 352 and 657) even a perfect spring model differs from the measured thumb by up to ~15 px for a frame or two. Steady drags track within ~1–2 px.
+Portrait art is re-derived from the supplied recording (single-frame unmatting at the reference size), so fine detail is softer than the original photographs the recording was made from.
+Licence notes
+The Inter font is embedded under the SIL Open Font License; see dist/Inter-LICENSE.txt. Portrait images were extracted from the recording supplied for this task — replace src/art/ with your own images (40×40 PNGs would follow the same pipeline) before redistributing commercially.
+
+text
+
+### GLOSSARY.md
+
+Reaction slider
+The control maps a continuous setting to a short description and a moving portrait.
+
+Language
+Level: One of four bands of the setting: Low, Medium, High or Extra high.
+
+Reaction: The animated portrait for a level.
+
+Bubble: The circular preview that holds the reaction while someone interacts with the slider.
+
+Overpull: Dragging beyond an endpoint while the setting stays at its limit.
+
+text
+

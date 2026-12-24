@@ -46,6 +46,9 @@ const ANDROID_ONLY = new Set([
 	"googleSignIn",
 	"authSignOut",
 	"logAnalyticsEvent",
+	// Unified in-app feedback (Firebase Analytics for all users + Cloud
+	// Firestore for signed-in users), replacing external mail app handoff.
+	"submitFeedback",
 	// Feedback leaves through the user's own mail app: Android has no
 	// Supabase account service configured, so the renderer hands the
 	// composed message (and attachments) to a mail intent in Kotlin.

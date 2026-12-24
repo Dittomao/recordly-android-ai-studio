@@ -1368,6 +1368,7 @@ class NativeBridge(
             JSONObject().put("success", true)
         }
         "logAnalyticsEvent" -> logAnalyticsEvent(args)
+        "submitFeedback" -> FeedbackService.submit(appContext, args.optJSONObject(0))
         "sendFeedbackEmail" -> sendFeedbackEmail(args)
         "openExternalUrl" -> {
             val raw = args.optString(0, "")
