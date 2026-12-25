@@ -1605,3 +1605,49 @@ the recent-login Google picker waits for the user.
   commit to Home, project menu, deletion review/cancel, and Settings open/Back
   all rendered and responded; test project and fixture/export were removed and
   the signed release was reinstalled fresh at the 1/6 first-run screen.
+
+### Restored Export button glass sweep (2026-12-26)
+
+- Per user request, **only** the Export as video button (`GlassActionButton`)
+  was restored to its liquid-glass droplet pill, `"Exporting…"` spinner,
+  `"Exported ✓"` morph/swell, and full-screen blue Distortion Wave sweep
+  (`from: "center"`, `colors: ['#0b3fb8', '#0a6cff', '#5aa9ff', '#d6e9ff']`).
+  All other `a36fae5` interaction motion, predictive Back, canvas poster reuse,
+  unmounted live settings, `scaleX` progress fill, and Save Again recovery
+  stay intact.
+- Fixed the post-export sweep lag on Android WebView (in both
+  `recordly-upstream/src/components/liquid-glass/` and the committed
+  `EditorWindow-lqCsgZNy.js` / `editor-CxoGn29j.css` bundle; **do not** run a
+  plain `build-renderer.mjs` rebuild or it drops bundle-only UI):
+  - Added a `samePage` fast path in `glass-sweep.ts` (used when `sweep.change`
+    is omitted): skips `document.startViewTransition`, `unname()`
+    `getComputedStyle` walks, the second DOM snapshot, and per-frame 62-vertex
+    `clipPath` rule mutations.
+  - Snapshots only the opaque fixed overlay root (`.cut-export-page`) instead
+    of `document.body` (skipping the hidden PixiJS editor behind it) and caps
+    coarse-pointer backing scale at `1.25` (`450×990` on a `360×792` viewport).
+  - Compacts the blur shader loop (`-18..18`, downsampled with
+    `sigma = min(sigmaPx / f, 5.5)`), early-outs transparent center pixels in
+    the main shader during the rim-fade tail, pre-warms shaders `120 ms` into
+    the pending state, and punches a crisp rounded-rect cutout (`uUnder`) so
+    the live `"Exported ✓"` glass pill renders without double-image blur.
+  - Normal Export Video completion waits for `onCleared` (`2200 ms` safety
+    timeout) before flipping `tsShowDonePlayer = true` and mounting `<video>` /
+    `<img>` so H.264 decode does not contend with the wave; reduced motion and
+    Save Again still hand off immediately (`handoffMs: 7.3 ms` in verifier).
+  - Added `.is-poster-hold` on `.ts-vp-frame` while `!showPlayer` so the
+    poster is visible at `opacity: 1` from frame 0 of the sweep snapshot.
+- Chrome benchmarks (`360×792`, `deviceScaleFactor: 3`, before vs after):
+  - SwiftShader (`720×1584` → `450×990`): `19 → 52` frames, `avg 137.4 → 58.0 ms`,
+    `p95 300.0 → 83.4 ms`, `svtCalls 1 → 0`, `getComputedStyle 878 → 88`,
+    `texUploads 7 → 4`.
+  - Hardware GPU: `266 → 402` frames, `avg 9.8 → 7.5 ms`, `p95 20.8 → 7.1 ms`,
+    `max 111.1 → 55.6 ms`, `over50ms → 1`.
+- Verification: light/dark screenshots inspected at `120 / 260 / 480 / 1200 ms`;
+  bridge `37/37`, strict parity `137/208`, Vitest `214/214` (15 files),
+  `tsc --noEmit` clean, `node --check` OK, `patches/recordly-android.patch`
+  regenerated LF-only (`CR=0`, `REVERSE_CHECK_OK`, strictly 5 files changed),
+  and `verify-cut-room-ui.mjs` (+ `--save-recovery` + `--library-deletion`)
+  passed at `360 / 390 / 430`. Signed release APK/AAB were **not** rebuilt
+  and the connected Nord 5 release install was left untouched; real-device
+  WebView smoothness check remains pending approval/rebuild.

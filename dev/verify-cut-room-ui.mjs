@@ -1036,7 +1036,7 @@ try {
 				const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
 				return pixels.some((channel, i) => i % 4 !== 3 && channel > 16);
 			}), "Export must show a nonblank composite preview");
-			assert.equal(await menu.locator("[data-glass-ready]").count(), 0, "No second WebGL renderer for a button");
+			assert.equal(await menu.locator("[data-glass-ready]").count(), 1, "Export Video button uses its liquid glass layer");
 			assert.doesNotMatch(await menu.innerText(), /4K|QHD|Custom|Advanced/);
 			const exportText = await page.evaluate(() => document.body.innerText);
 			assert(!exportText.includes("Upgrade"), "Export settings must not offer an Upgrade option");

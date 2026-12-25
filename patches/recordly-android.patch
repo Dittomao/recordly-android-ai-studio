@@ -15241,10 +15241,10 @@ index 0000000..3b7fe15
 +});
 diff --git a/src/components/liquid-glass/glass-action-button.tsx b/src/components/liquid-glass/glass-action-button.tsx
 new file mode 100644
-index 0000000..165d47a
+index 0000000..153866e
 --- /dev/null
 +++ b/src/components/liquid-glass/glass-action-button.tsx
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,394 @@
 +'use client'
 +
 +// GlassActionButton — a button for one async action, whose arrow is a separate glass droplet.
@@ -15330,6 +15330,8 @@ index 0000000..165d47a
 +  colors?: readonly string[] | null
 +  /** Numbers of `SWEEP` for this button's turn alone (a palette of its own, say), as `sweepPage` takes them. `from` and `colors` win over it. */
 +  tune?: Partial<typeof SWEEP>
++  /** Called once after a successful sweep front clears the screen (or right after `change` when no sweep plays). */
++  onCleared?: () => void
 +}
 +
 +export type GlassActionButtonProps = {
@@ -15359,8 +15361,6 @@ index 0000000..165d47a
 +   * it does without it, and `change` is still called. One per app, not one per button.
 +   */
 +  sweep?: boolean | GlassActionSweep
-+  /** Use the host's CSS surface without starting a second WebGL renderer. */
-+  staticSurface?: boolean
 +  material?: GlassMaterial
 +  size?: 'sm' | 'md' | 'lg'
 +  /** Clear glass: how much tint covers the backdrop (0–1). */
@@ -15450,7 +15450,6 @@ index 0000000..165d47a
 +  resetKey,
 +  icon,
 +  sweep = false,
-+  staticSurface = false,
 +  material = 'clear',
 +  size = 'md',
 +  tint,
@@ -15572,8 +15571,8 @@ index 0000000..165d47a
 +    // ring, as a filled button is, it would be a hole of the page's colour in the band.
 +    const from = sweepFrom(host, turn.from)
 +    if (material === 'clear') from.under = null
-+    if (sweepPage({ ...from, colors: turn.colors, tune: turn.tune, work: sweepWork, change })) work.catch(fail)
-+    else work.then(change, fail)
++    if (sweepPage({ ...from, colors: turn.colors, tune: turn.tune, samePage: !turn.change, onCleared: turn.onCleared, work: sweepWork, change })) work.catch(fail)
++    else work.then(() => { change(); turn.onCleared?.() }, fail)
 +  }
 +
 +  const swap = touched ? { 'data-glass-in': '' } : {}
@@ -15597,7 +15596,7 @@ index 0000000..165d47a
 +      className={`inline-flex shrink-0 cursor-pointer items-center rounded-full font-semibold whitespace-nowrap outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-default ${s.host} ${fallback[material]} ${className}`}
 +      {...rest}
 +    >
-+      {!staticSurface && <GlassLayer material={material} tint={tint} droplet={state === 'idle' ? 'apart' : 'merged'} pulse={landed} pulseHold={swollen} />}
++      <GlassLayer material={material} tint={tint} droplet={state === 'idle' ? 'apart' : 'merged'} pulse={landed} pulseHold={swollen} />
 +      <style href="liquid-glass-letters" precedence="default">
 +        {LETTERS_CSS}
 +      </style>
@@ -17608,10 +17607,10 @@ index 0000000..649c118
 +export default GlassLayer
 diff --git a/src/components/liquid-glass/glass-sweep.ts b/src/components/liquid-glass/glass-sweep.ts
 new file mode 100644
-index 0000000..769c2fd
+index 0000000..3e23abc
 --- /dev/null
 +++ b/src/components/liquid-glass/glass-sweep.ts
-@@ -0,0 +1,1685 @@
+@@ -0,0 +1,1768 @@
 +// glass-sweep — a page turns behind a wave of colour.
 +//
 +// For the one moment a page is asked for something and becomes another (a slide that opens the
@@ -18259,7 +18258,7 @@ index 0000000..769c2fd
 +  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.3
 +}
 +
-+type WaveTurn = Pick<SweepOptions, 'keep' | 'under' | 'span' | 'above' | 'work' | 'change'> & {
++type WaveTurn = Pick<SweepOptions, 'keep' | 'under' | 'span' | 'above' | 'work' | 'change' | 'samePage' | 'onCleared'> & {
 +  point: { x: number; y: number }
 +  S: typeof SWEEP
 +  from: SweepFrom
@@ -18269,8 +18268,27 @@ index 0000000..769c2fd
 +  w: Wave
 +}
 +
++/** Find an opaque full-viewport fixed overlay so same-page snapshots skip hidden WebGL editors behind it. */
++function opaqueOverlayRoot(element: Element | undefined): Element {
++  let node: Element | null = element ?? null
++  while (node && node !== document.body && node !== document.documentElement) {
++    const style = getComputedStyle(node)
++    if (style.position === 'fixed') {
++      const box = node.getBoundingClientRect()
++      if (box.width >= innerWidth - 2 && box.height >= innerHeight - 2) {
++        const bg = style.backgroundColor
++        const alphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/.exec(bg) ?? /\/\s*([\d.]+)\)$/.exec(bg)
++        const opaque = bg && bg !== 'transparent' && (!alphaMatch || Number(alphaMatch[1]) >= 0.99)
++        if (opaque) return node
++      }
++    }
++    node = node.parentElement
++  }
++  return document.body
++}
++
 +/** The page turns behind the wave: the lean and the blow are the band's own, to the number; what crosses the screen after them is the wave. */
-+function turnBehindWave({ point, keep, under, span, above, work, change, S, from, colors, taken, engine, w }: WaveTurn) {
++function turnBehindWave({ point, keep, under, span, above, work, change, samePage = false, onCleared, S, from, colors, taken, engine, w }: WaveTurn) {
 +  playing = true
 +  // What was pressed takes no second press until the page has turned. (It gets the focus back if it had it.)
 +  const pressed = keep instanceof HTMLElement ? keep : null
@@ -18285,6 +18303,14 @@ index 0000000..769c2fd
 +  const root = document.documentElement
 +  const W = innerWidth
 +  const H = innerHeight
++  const snapshotRoot = samePage ? opaqueOverlayRoot(keep) : document.body
++  let clearedNotified = false
++  let workSucceeded = false
++  const notifyCleared = () => {
++    if (clearedNotified || !onCleared) return
++    clearedNotified = true
++    onCleared()
++  }
 +
 +  // (A lean that a scroll ended on the way has left the page: the sweep starts one of its own, flat.)
 +  const held = taken?.lean.canvas.isConnected ? taken : null
@@ -18318,7 +18344,8 @@ index 0000000..769c2fd
 +  base.particleSize /= Math.sqrt(k)
 +  // On a light page the wave takes his look for a light surface (lightStyle, and uLight in the
 +  // shader), by his rule: the luminance of the page's own colour, read as the wave leaves.
-+  const light = onLight(surfaceColorOf(document.body))
++  const surfaceBg = surfaceColorOf(snapshotRoot)
++  const light = onLight(surfaceBg)
 +  const style = light ? lightStyle(base) : base
 +  const total = duration(style)
 +  const particles = makeParticles(style)
@@ -18328,7 +18355,11 @@ index 0000000..769c2fd
 +
 +  // Where it leaves from, in the wave's own (mirrored) screen: a ring from under what was pressed,
 +  // a front from the edge of the screen, in line with the point the page leaned towards.
-+  const over = ring && under?.isConnected ? under.getBoundingClientRect() : null
++  let over = ring && under?.isConnected ? under.getBoundingClientRect() : null
++  let underHole: { cx: number; cy: number; hx: number; hy: number; r: number; a: number } | null = null
++  /** The farthest corner of what the ring came out from under, from the ring's middle (CSS px). */
++  const farthestOf = (rect: DOMRect) => Math.max(...[rect.left, rect.right].flatMap((x) => [rect.top, rect.bottom].map((y) => Math.hypot(x - (rect.left + rect.width / 2), y - (rect.top + rect.height / 2)))))
++  let farthest = over ? farthestOf(over) : 0
 +  const px = flipX ? W - point.x : point.x
 +  const py = flipY ? H - point.y : point.y
 +  let css: Rect
@@ -18345,7 +18376,9 @@ index 0000000..769c2fd
 +  const src: Rect = { x: css.x / k, y: css.y / k, w: css.w / k, h: css.h / k }
 +
 +  // The pictures the lens reads: the viewport, as the page is in it now.
-+  const bs = Math.min(2, devicePixelRatio || 1, Math.sqrt(MOST / (W * H)))
++  // Same-page celebration rings on touch devices cap backing resolution so mobile GPUs hold 60 fps.
++  const maxBs = samePage && typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 1.25 : 2
++  const bs = Math.min(maxBs, devicePixelRatio || 1, Math.sqrt(MOST / (W * H)))
 +  const PW = Math.max(1, Math.round(W * bs))
 +  const PH = Math.max(1, Math.round(H * bs))
 +  const skip = (el: Element) => el.hasAttribute('data-glass-skip') || el === keep
@@ -18358,13 +18391,27 @@ index 0000000..769c2fd
 +    }
 +    const ctx = picture.getContext('2d')
 +    if (!ctx) return false
++    const bg = surfaceColorOf(snapshotRoot)
 +    ctx.setTransform(flipX ? -bs : bs, 0, 0, flipY ? -bs : bs, flipX ? PW : 0, flipY ? PH : 0)
 +    ctx.globalAlpha = 1
-+    ctx.fillStyle = surfaceColorOf(document.body)
++    ctx.fillStyle = bg
 +    ctx.fillRect(0, 0, W, H)
-+    drawDom(ctx, document.body, { origin: { left: 0, top: 0 }, region: { left: 0, top: 0, right: W, bottom: H }, skip })
++    drawDom(ctx, snapshotRoot, { origin: { left: 0, top: 0 }, region: { left: 0, top: 0, right: W, bottom: H }, skip })
 +    renderer.setScreen(picture, vw, vh, style.blur, slot)
 +    return true
++  }
++  const syncUnderHole = () => {
++    const rect = ring && under?.isConnected ? under.getBoundingClientRect() : null
++    over = rect
++    if (!rect || rect.width <= 0 || rect.height <= 0 || !under) {
++      underHole = null
++      return
++    }
++    const ux = flipX ? W - (rect.left + rect.width / 2) : rect.left + rect.width / 2
++    const uy = flipY ? H - (rect.top + rect.height / 2) : rect.top + rect.height / 2
++    const rad = Math.min(rect.width / 2, rect.height / 2, parseFloat(getComputedStyle(under).borderTopLeftRadius) || rect.height / 2)
++    underHole = { cx: ux / k, cy: uy / k, hx: rect.width / 2 / k, hy: rect.height / 2 / k, r: rad / k, a: 1 }
++    farthest = farthestOf(rect)
 +  }
 +  canvas.width = PW
 +  canvas.height = PH
@@ -18373,6 +18420,16 @@ index 0000000..769c2fd
 +  canvas.style.height = `${H}px`
 +  canvas.style.transform = flipX || flipY ? `scale(${flipX ? -1 : 1}, ${flipY ? -1 : 1})` : ''
 +  renderer.clear()
++  // Warm the wave & dot shaders while the async work is still running so frame 1 never stalls.
++  const primeTimer = window.setTimeout(() => {
++    if (!playing || phase !== 'waiting' || renderer.lost) return
++    try {
++      renderer.setSize(vw, vh)
++      waveFront(0.3, src, vw, vh, style, null, front)
++      const oneDot: DotBuffer = { data: new Float32Array([src.x, src.y, 10.5]), count: 1 }
++      renderer.prime(front, style, rimLumps(0, vw, vh, 0, style.rimPulse), oneDot, { floor: 0, gain: 0, round: true, same: true, light })
++    } catch {}
++  }, 120)
 +
 +  /** What is still ahead of the wave, as a polygon of the screen (moved by dx, dy for a layer that is not at its corner): the screen, with a hole a little behind the front. */
 +  const ahead = (dx = 0, dy = 0) => {
@@ -18457,7 +18514,23 @@ index 0000000..769c2fd
 +      requestAnimationFrame(run)
 +    })
 +  const turn = () => {
++    clearTimeout(primeTimer)
 +    phase = 'turn'
++    // Same-page celebration rings need neither a view transition nor a second snapshot:
++    // the skipped trigger updates live underneath a rounded-rect cutout (`uUnder`).
++    if (samePage) {
++      lean?.still()
++      try {
++        const result = change()
++        if (result && typeof (result as PromiseLike<unknown>).then === 'function') Promise.resolve(result).catch(() => {})
++      } catch {}
++      if (ring) syncUnderHole()
++      two = false
++      take(0, 'content')
++      document.body.appendChild(canvas)
++      run()
++      return
++    }
 +    // The page under the lean is about to be another page: its picture stays as it is.
 +    lean?.still()
 +    take(0, 'content')
@@ -18502,6 +18575,7 @@ index 0000000..769c2fd
 +  }
 +
 +  const finish = () => {
++    clearTimeout(primeTimer)
 +    lean?.end()
 +    lean = null
 +    sunk.end()
@@ -18511,10 +18585,12 @@ index 0000000..769c2fd
 +    canvas.remove()
 +    playing = false
 +    giveBack()
++    if (workSucceeded) notifyCleared()
 +  }
 +  // (The page is given the time it takes to lean in, however soon the work is done.)
 +  Promise.all([work, wait(plain ? 0 : S.gather)]).then(after).then(
 +    () => {
++      workSucceeded = true
 +      readyAt = performance.now()
 +      snapFrom = now.gather
 +      phase = 'snap'
@@ -18522,9 +18598,6 @@ index 0000000..769c2fd
 +    // The work failed: the page is let go and nothing turns.
 +    finish,
 +  )
-+
-+  /** The farthest corner of what the ring came out from under, from the ring's middle (CSS px). */
-+  const farthest = over ? Math.max(...[over.left, over.right].flatMap((x) => [over.top, over.bottom].map((y) => Math.hypot(x - (over.left + over.width / 2), y - (over.top + over.height / 2))))) : 0
 +
 +  engine.drive(() => {
 +    if (!playing) return false
@@ -18574,6 +18647,7 @@ index 0000000..769c2fd
 +        return false
 +      }
 +      waveFront(p, src, vw, vh, style, null, front)
++      if (front.hasCleared) notifyCleared()
 +      if (transition) {
 +        // Nothing of the old page is left on the screen: the transition ends, and the lean with it.
 +        if (front.hasCleared) leave()
@@ -18583,6 +18657,10 @@ index 0000000..769c2fd
 +          w.cut[1].style.clipPath = box ? ahead(box.left, box.top) : ''
 +        }
 +        if (keptFade) keptFade.currentTime = ease(clamp((front.radius * k - farthest - 24) / (0.3 * H))) * 1000
++      }
++      if (samePage && underHole) {
++        underHole.a = 1 - ease(clamp((front.radius * k - farthest - 24) / (0.3 * H)))
++        if (underHole.a <= 0.001) underHole = null
 +      }
 +      let count = 0
 +      for (const particle of particles) {
@@ -18596,7 +18674,7 @@ index 0000000..769c2fd
 +      dots.count = count
 +      renderer.setSize(vw, vh)
 +      renderer.setBlur(style.blur)
-+      renderer.render(front, style, rimLumps(p * total, vw, vh, 0, style.rimPulse), dots, { floor: 0, gain: 1, round: true, same: !two, light, release: two ? release : 0 })
++      renderer.render(front, style, rimLumps(p * total, vw, vh, 0, style.rimPulse), dots, { floor: 0, gain: 1, round: true, same: !two, light, release: two ? release : 0, under: samePage ? underHole : null })
 +    }
 +    now = { gather, haze }
 +    lean?.lean(gather, haze)
@@ -18679,8 +18757,8 @@ index 0000000..769c2fd
 +
 +let playing = false
 +
-+/** Whether a sweep can play here and now: not on a hidden page, not under reduced motion, and with view transitions. */
-+const canSweep = () => typeof document !== 'undefined' && !document.hidden && typeof document.startViewTransition === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches
++/** Whether a sweep can play here and now: not on a hidden page, not under reduced motion, and (unless same-page) with view transitions. */
++const canSweep = (samePage = false) => typeof document !== 'undefined' && !document.hidden && (samePage || typeof document.startViewTransition === 'function') && !matchMedia('(prefers-reduced-motion: reduce)').matches
 +
 +/**
 + * The page's lean towards a point, around what was pressed. That one is left as it is, live, and
@@ -18766,13 +18844,17 @@ index 0000000..769c2fd
 +  work: Promise<unknown>
 +  /** Turns the page. It runs inside the view transition, so what it returns is waited for (200 ms at most). */
 +  change: () => unknown
++  /** Ours: celebration ring over the same page (skips view transition and duplicate snapshot). */
++  samePage?: boolean
++  /** Ours: called once when the wave front finishes clearing the screen (or on a successful finish). */
++  onCleared?: () => void
 +}
 +
 +/**
 + * Turns the page behind a band. `false` when nothing plays (reduced motion, no WebGL, no view
 + * transitions, a hidden page, or a sweep already on the screen): `change` is not called then.
 + */
-+export function sweepPage({ at: point, keep, under = keep, span, above, tune, work, change, ...own }: SweepOptions): boolean {
++export function sweepPage({ at: point, keep, under = keep, span, above, tune, work, change, samePage = false, onCleared, ...own }: SweepOptions): boolean {
 +  /** The numbers of this turn: `SWEEP`'s, with what this call brings of its own. */
 +  const S = { ...SWEEP, ...tune }
 +  const from = own.from ?? S.from
@@ -18780,10 +18862,10 @@ index 0000000..769c2fd
 +  // A slide may have the page leaning already: that lean is this sweep's from here on.
 +  const taken = pulled
 +  pulled = null
-+  const engine = canSweep() && !playing ? getGlassEngine() : null
++  const engine = canSweep(samePage) && !playing ? getGlassEngine() : null
 +  // The wave, where it can be drawn (WebGL2); the band where it cannot.
 +  const w = engine && S.look === 'wave' ? waveOf() : null
-+  if (engine && w) return turnBehindWave({ point, keep, under, span, above, work, change, S, from, colors: given?.length ? given : null, taken, engine, w })
++  if (engine && w) return turnBehindWave({ point, keep, under, span, above, work, change, samePage, onCleared, S, from, colors: given?.length ? given : null, taken, engine, w })
 +  const b = engine && bandOf()
 +  if (!engine || !b) {
 +    taken?.lean.end()
@@ -20075,10 +20157,10 @@ index 0000000..c67260b
 +}
 diff --git a/src/components/liquid-glass/glass-wave-renderer.ts b/src/components/liquid-glass/glass-wave-renderer.ts
 new file mode 100644
-index 0000000..5a1dbbc
+index 0000000..2630abe
 --- /dev/null
 +++ b/src/components/liquid-glass/glass-wave-renderer.ts
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,996 @@
 +// glass-wave-renderer — the WebGL2 renderer of the wave that Sweep turns a page behind: the lens, the progressive blur, the colour on the front and on the edges, the particles.
 +//
 +// Not ours: taken whole from Distortion Waves 0.1.0 by Jakub Antalik (libraries.dev/waves),
@@ -20141,7 +20223,7 @@ index 0000000..5a1dbbc
 +  float r = ceil(uSigma * 3.0);
 +  vec4 acc = vec4(0.0);
 +  float wsum = 0.0;
-+  for (float i = -48.0; i <= 48.0; i += 1.0) {
++  for (float i = -18.0; i <= 18.0; i += 1.0) {
 +    if (abs(i) > r) continue;
 +    float w = exp(-0.5 * i * i / (uSigma * uSigma));
 +    acc += texture(uTex, vUv + uStep * i) * w;
@@ -20201,6 +20283,9 @@ index 0000000..5a1dbbc
 +uniform float uHairO;
 +uniform float uHairWhite;
 +uniform float uLight;
++uniform vec4 uUnder;
++uniform float uUnderR;
++uniform float uUnderA;
 +uniform vec3 uLumps[${LUMPS}];
 +out vec4 outColor;
 +
@@ -20357,6 +20442,27 @@ index 0000000..5a1dbbc
 +    return;
 +  }
 +
++  // Keep a same-page trigger crisp under the expanding ring without view transitions.
++  float underClear = 1.0;
++  if (uUnderA > 0.0 && uUnder.z > 0.0) {
++    vec2 uq = abs(p - uUnder.xy) - uUnder.zw + uUnderR;
++    float uEdge = length(max(uq, 0.0)) + min(max(uq.x, uq.y), 0.0) - uUnderR;
++    underClear = mix(1.0, smoothstep(-0.75, 0.75, uEdge), uUnderA);
++    if (underClear <= 0.001) {
++      outColor = vec4(0.0);
++      return;
++    }
++  }
++
++  vec2 c = p - uSize * 0.5;
++  float inset = max(-edgeSDF(c, uSize * 0.5, uCorner), 0.0);
++  bool nearEdge = uF[13] > 0.0 && inset < max(uRimWidth * 2.2 * (1.0 + 1.9 * uUneven), uHairW * 0.5 + 0.75);
++  // Skip field trig, texture fetches and colour math across the cleared centre tail.
++  if (uContent == 0 && uLens == 0 && uFloor <= 0.0 && uF[11] <= 0.0 && !nearEdge) {
++    outColor = vec4(0.0);
++    return;
++  }
++
 +  Field w = fieldAt(p);
 +  float energy = uF[6], gravity = uF[10];
 +  float held = heldAt(p);
@@ -20413,11 +20519,8 @@ index 0000000..5a1dbbc
 +
 +  // ─── The colour (waveBand) ───
 +  float d = w.d, time = uF[5], glow = uF[11], rim = uF[13];
-+  vec2 c = p - uSize * 0.5;
-+  float inset = max(-edgeSDF(c, uSize * 0.5, uCorner), 0.0);
-+  bool nearEdge = rim > 0.0 && inset < max(uRimWidth * 2.2 * (1.0 + 1.9 * uUneven), uHairW * 0.5 + 0.75);
 +  if (glow <= 0.0 && !nearEdge) {
-+    outColor = vec4((col + dither(gl_FragCoord.xy) / 255.0) * own, own);
++    outColor = vec4((col + dither(gl_FragCoord.xy) / 255.0) * own, own) * underClear;
 +    return;
 +  }
 +  bool ring = uF[15] > 0.5;
@@ -20461,7 +20564,7 @@ index 0000000..5a1dbbc
 +  float a = 1.0 - (1.0 - bandA) * (1.0 - rimA);
 +  float total = 1.0 - (1.0 - a) * (1.0 - hairA);
 +  if (total <= 0.0005) {
-+    outColor = vec4((col + dither(gl_FragCoord.xy) / 255.0) * own, own);
++    outColor = vec4((col + dither(gl_FragCoord.xy) / 255.0) * own, own) * underClear;
 +    return;
 +  }
 +  float flow = 0.62 + (ring ? turn / (2.0 * PI) : along * 0.2) + time * 0.13 + d * 0.0015 + (ring ? 0.0 : 0.05 * sin(w.q.y * 0.009 + time));
@@ -20484,7 +20587,7 @@ index 0000000..5a1dbbc
 +  // The colour over the screens, as the band view over the transition —
 +  // premultiplied, so it lies as well over the page where the canvas is clear.
 +  float over = clamp(total + noise, 0.0, 1.0);
-+  outColor = vec4(col * own * (1.0 - over) + clamp(rgb + noise, 0.0, 1.0) * over, 1.0 - (1.0 - own) * (1.0 - over));
++  outColor = vec4(col * own * (1.0 - over) + clamp(rgb + noise, 0.0, 1.0) * over, 1.0 - (1.0 - own) * (1.0 - over)) * underClear;
 +}`
 +
 +const DOT_VERT = `#version 300 es
@@ -20596,6 +20699,8 @@ index 0000000..5a1dbbc
 +  /** Ours: how far behind the front the canvas lets go of the revealed screen, in points (the
 +      page under it is that screen already). Default 0: it keeps all of it. */
 +  release?: number
++  /** Ours: optional rounded-rect cutout (in points) so a live button stays crisp under a same-page ring. */
++  under?: { cx: number; cy: number; hx: number; hy: number; r: number; a: number } | null
 +}
 +
 +/** Near copy's blur radius, pt, as the SwiftUI stage's. */
@@ -20724,7 +20829,7 @@ index 0000000..5a1dbbc
 +    const gl = this.gl
 +    const pxPerPt = w / this.sizePt.w
 +    const sigmaPx = sigmaPt * pxPerPt
-+    const f = Math.max(1, Math.round(sigmaPx / 5))
++    const f = Math.max(1, Math.ceil(sigmaPx / 4.5))
 +    const dw = Math.max(1, Math.round(w / f))
 +    const dh = Math.max(1, Math.round(h / f))
 +    let small = into
@@ -20741,7 +20846,7 @@ index 0000000..5a1dbbc
 +    gl.uniform1i(this.copy.loc('uTex'), 0)
 +    gl.uniform1f(this.copy.loc('uLod'), Math.log2(f))
 +    this.quadDraw(this.copy)
-+    const sigma = sigmaPx / f
++    const sigma = Math.min(sigmaPx / f, 5.5)
 +    gl.useProgram(this.blur.p)
 +    gl.uniform1i(this.blur.loc('uTex'), 0)
 +    gl.uniform1f(this.blur.loc('uSigma'), Math.max(sigma, 0.01))
@@ -20982,6 +21087,16 @@ index 0000000..5a1dbbc
 +    gl.uniform1f(m.loc('uHairO'), style.hairlineOpacity)
 +    gl.uniform1f(m.loc('uHairWhite'), style.hairlineWhite)
 +    gl.uniform1f(m.loc('uLight'), options.light ? 1 : 0)
++    const under = options.under
++    if (under && under.a > 0 && under.hx > 0 && under.hy > 0) {
++      gl.uniform4f(m.loc('uUnder'), under.cx, under.cy, under.hx, under.hy)
++      gl.uniform1f(m.loc('uUnderR'), under.r)
++      gl.uniform1f(m.loc('uUnderA'), under.a)
++    } else {
++      gl.uniform4f(m.loc('uUnder'), 0, 0, 0, 0)
++      gl.uniform1f(m.loc('uUnderR'), 0)
++      gl.uniform1f(m.loc('uUnderA'), 0)
++    }
 +    gl.uniform3fv(m.loc('uLumps'), lumps)
 +    this.quadDraw(m)
 +
@@ -22208,7 +22323,7 @@ index 1561418..05c3c96 100644
 +	});
 +});
 diff --git a/src/components/video-editor/ExportSettingsMenu.tsx b/src/components/video-editor/ExportSettingsMenu.tsx
-index 58d2d56..4f7bc65 100644
+index 58d2d56..816d622 100644
 --- a/src/components/video-editor/ExportSettingsMenu.tsx
 +++ b/src/components/video-editor/ExportSettingsMenu.tsx
 @@ -1,9 +1,10 @@
@@ -22224,12 +22339,13 @@ index 58d2d56..4f7bc65 100644
  import { Switch } from "@/components/ui/switch";
  import { useScopedT } from "@/contexts/I18nContext";
  import type {
-@@ -52,13 +53,29 @@ interface ExportSettingsMenuProps {
+@@ -52,13 +53,30 @@ interface ExportSettingsMenuProps {
  	onGifLoopChange?: (loop: boolean) => void;
  	gifSizePreset: GifSizePreset;
  	onGifSizePresetChange?: (preset: GifSizePreset) => void;
 -	onExport?: () => void;
 +	onExport?: () => unknown;
++	onExportSweepCleared?: () => void;
 +	exportResetKey?: number;
 +	isExporting?: boolean;
 +	exportProgressPercent?: number;
@@ -22255,10 +22371,11 @@ index 58d2d56..4f7bc65 100644
  export function ExportSettingsMenu({
  	advancedExportSettings = false,
  	onAdvancedExportSettingsChange,
-@@ -89,17 +106,38 @@ export function ExportSettingsMenu({
+@@ -89,17 +107,39 @@ export function ExportSettingsMenu({
  	gifSizePreset,
  	onGifSizePresetChange,
  	onExport,
++	onExportSweepCleared,
 +	exportResetKey = 0,
 +	isExporting = false,
 +	exportProgressPercent = 0,
@@ -22295,7 +22412,7 @@ index 58d2d56..4f7bc65 100644
  		exportFormat === "mp4" &&
  		exportQuality === "custom" &&
  		!isValidCustomExportResolution(customExportResolution);
-@@ -162,7 +200,53 @@ export function ExportSettingsMenu({
+@@ -162,7 +202,53 @@ export function ExportSettingsMenu({
  						]}
  					/>
  				)}
@@ -22350,7 +22467,7 @@ index 58d2d56..4f7bc65 100644
  					<>
  						<ExportChoices
  							label={tSettings("export.resolutionTitle", "Resolution")}
-@@ -300,34 +384,6 @@ export function ExportSettingsMenu({
+@@ -300,34 +386,6 @@ export function ExportSettingsMenu({
  								)}
  							</>
  						)}
@@ -22385,7 +22502,7 @@ index 58d2d56..4f7bc65 100644
  					</>
  				) : (
  					<>
-@@ -358,6 +414,29 @@ export function ExportSettingsMenu({
+@@ -358,6 +416,29 @@ export function ExportSettingsMenu({
  						</Switch>
  					</>
  				)}
@@ -22415,7 +22532,7 @@ index 58d2d56..4f7bc65 100644
  				{exportFormat === "gif" && (
  					<div className="space-y-1 border-t border-foreground/10 pt-3">
  						<GifOptimizeSizeCheckbox
-@@ -376,34 +455,97 @@ export function ExportSettingsMenu({
+@@ -376,34 +457,96 @@ export function ExportSettingsMenu({
  						)}
  					</div>
  				)}
@@ -22446,8 +22563,7 @@ index 58d2d56..4f7bc65 100644
 +						resetKey={exportResetKey}
  						size="lg"
 +						material="tinted"
-+						staticSurface={cutRoom}
-+						className={cutRoom ? "cut-export-action text-white" : "bg-[#0a6cff] text-white"}
++						className="bg-[#0a6cff] text-white"
  						disabled={invalidCustom}
 -						onClick={onExport}
 -						className="w-full"
@@ -22455,7 +22571,7 @@ index 58d2d56..4f7bc65 100644
 +						successLabel={tSettings("export.exported", "Exported")}
 +						errorLabel={tSettings("export.exportFailed", "Export failed")}
 +						onAction={() => onExport?.()}
-+						sweep={!cutRoom && { from: "center", colors: EXPORT_SWEEP_BLUE }}
++						sweep={{ from: "center", colors: EXPORT_SWEEP_BLUE, onCleared: onExportSweepCleared }}
  					>
 -						<Download />
  						{tSettings("export.exportVideo", undefined, {
@@ -32277,10 +32393,10 @@ index 0000000..62582ee
 +}
 diff --git a/src/components/video-editor/layout/CutRoomControlsMotion.css b/src/components/video-editor/layout/CutRoomControlsMotion.css
 new file mode 100644
-index 0000000..3c6e44f
+index 0000000..35b23c4
 --- /dev/null
 +++ b/src/components/video-editor/layout/CutRoomControlsMotion.css
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,174 @@
 +/* A backdrop owns the fade; its panel only travels. Menus have no backdrop. */
 +
 +@keyframes cut-controls-menu-in {
@@ -32451,36 +32567,10 @@ index 0000000..3c6e44f
 +	}
 +}
 +
-+/* Preserve the blue split action without starting a WebGL lens and page
-+   sweep beside the video renderer. The button still owns its async states. */
-+.cut-export-action {
-+	position: relative;
-+	isolation: isolate;
-+	background: transparent;
-+}
-+.cut-export-action::before,
-+.cut-export-action[data-state="idle"] [data-glass-drop] {
-+	border-radius: 999px;
-+	corner-shape: round;
-+	background: #0a6cff;
-+	box-shadow: inset 0 1px 4px #ffffff73, inset 0 -2px 5px #00308b52;
-+}
-+.cut-export-action::before {
-+	content: "";
-+	position: absolute;
-+	inset: 0;
-+	z-index: -1;
-+}
-+.cut-export-action[data-state="idle"]::before { right: 60px; }
-+.cut-export-action [data-glass-fallback] { display: none; }
-+.cut-export-action > span { transition: none; }
-+.cut-export-action [data-glass-letter] { animation: none; }
 +@media (prefers-reduced-motion: no-preference) {
-+	.cut-export-action [data-glass-spin] { animation: cut-export-spin .8s linear infinite; }
-+	.cut-export-action, .cut-export-button { transition: transform 100ms var(--cut-ease); }
-+	.cut-export-action:active, .cut-export-button:active { transform: scale(.97); }
++	.cut-export-button { transition: transform 100ms var(--cut-ease); }
++	.cut-export-button:active { transform: scale(.97); }
 +}
-+@keyframes cut-export-spin { to { transform: rotate(1turn); } }
 diff --git a/src/components/video-editor/layout/CutRoomEditorTools.tsx b/src/components/video-editor/layout/CutRoomEditorTools.tsx
 new file mode 100644
 index 0000000..04ae2b1

@@ -1669,7 +1669,7 @@ body:has(.cut-export-page) .cut-room.cut-editor:not(.cut-export-page){
 }
 /* The final player and footer replace the live controls in one layout. */
 @media (prefers-reduced-motion: no-preference){
-  .ts-vp-frame{animation:cut-controls-fade 150ms var(--cut-ease-out)}
+  .ts-vp-frame:not(.is-poster-hold){animation:cut-controls-fade 150ms var(--cut-ease-out)}
   .ts-vp-controls,.ts-exp-controls-done{animation:ts-exp-done-in 180ms var(--cut-ease-out)}
   .ts-vp-slider-fill{transition:transform 105ms linear}
   .ts-vp-slider:active .ts-vp-slider-fill{transition:none}
@@ -2595,33 +2595,7 @@ body:has(.cut-export-page) .cut-room.cut-editor:not(.cut-export-page){
 	}
 }
 
-/* Preserve the blue split action without starting a WebGL lens and page
-   sweep beside the video renderer. The button still owns its async states. */
-.cut-export-action {
-	position: relative;
-	isolation: isolate;
-	background: transparent;
-}
-.cut-export-action::before,
-.cut-export-action[data-state="idle"] [data-glass-drop] {
-	border-radius: 999px;
-	corner-shape: round;
-	background: #0a6cff;
-	box-shadow: inset 0 1px 4px #ffffff73, inset 0 -2px 5px #00308b52;
-}
-.cut-export-action::before {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-}
-.cut-export-action[data-state="idle"]::before { right: 60px; }
-.cut-export-action [data-glass-fallback] { display: none; }
-.cut-export-action > span { transition: none; }
-.cut-export-action [data-glass-letter] { animation: none; }
 @media (prefers-reduced-motion: no-preference) {
-	.cut-export-action [data-glass-spin] { animation: cut-export-spin .8s linear infinite; }
-	.cut-export-action, .cut-export-button { transition: transform 100ms var(--cut-ease); }
-	.cut-export-action:active, .cut-export-button:active { transform: scale(.97); }
+	.cut-export-button { transition: transform 100ms var(--cut-ease); }
+	.cut-export-button:active { transform: scale(.97); }
 }
-@keyframes cut-export-spin { to { transform: rotate(1turn); } }
