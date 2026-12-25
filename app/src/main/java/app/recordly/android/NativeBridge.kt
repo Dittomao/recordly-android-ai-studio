@@ -24,8 +24,11 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -288,6 +291,14 @@ class NativeBridge(
     private val captionExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "recordly-captions").apply { isDaemon = true }
     }
+
+    /**
+     * Owns the Google sign-in / account-deletion picker coroutines so
+     * [close] can cancel them deterministically instead of leaking
+     * fire-and-forget scopes that outlive the bridge (and its activity).
+     * A supervisor: one failed auth flow must not cancel the other.
+     */
+    private val authScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val subscriptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val closed = AtomicBoolean(false)
 
@@ -328,6 +339,7 @@ class NativeBridge(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         activeImportCancel?.set(true)
+        authScope.cancel()
         autoCaptions.release()
         subscriptions.clear()
         captionExecutor.shutdownNow()
@@ -499,7 +511,7 @@ class NativeBridge(
             future.complete(failure("busy"))
             return future
         }
-        CoroutineScope(Dispatchers.Main).launch {
+        authScope.launch {
             try {
                 val activity = hostActivity
                 if (activity == null || activity.isFinishing || activity.isDestroyed) {
@@ -514,6 +526,8 @@ class NativeBridge(
                 }
                 val googleCredential = try {
                     requestGoogleIdTokenCredential(activity, webClientId)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: GetCredentialCancellationException) {
                     future.complete(failure("cancelled"))
                     return@launch
@@ -557,6 +571,8 @@ class NativeBridge(
                                 }
                             }
                     }
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
                     val originalCode = (error as? FirebaseAuthException)?.errorCode
                     Log.w(TAG, "Firebase sign-in failed (${originalCode ?: "failed"})", error)
@@ -574,6 +590,11 @@ class NativeBridge(
                         .put("user", FirebaseHost.userJson(user))
                         .put("isNewUser", authResult.additionalUserInfo?.isNewUser ?: false),
                 )
+            } catch (error: CancellationException) {
+                // authScope cancelled by close(): propagate so the launched
+                // coroutine actually ends instead of reporting a failure to a
+                // bridge that no longer exists.
+                throw error
             } catch (error: Throwable) {
                 val originalCode = (error as? FirebaseAuthException)?.errorCode
                 Log.w(TAG, "googleSignIn failed (${originalCode ?: "failed"})", error)
@@ -588,10 +609,13 @@ class NativeBridge(
     /**
      * In-app account deletion for Google Play's account-deletion policy.
      *
-     * Deletes the signed-in user's own Firestore feedback documents first,
-     * then deletes the Firebase Authentication user. Firebase may require a
-     * recent sign-in; in that case the Google account picker re-authenticates
-     * the same account before retrying the deletion. Error codes:
+     * Order matters: non-anonymous accounts are re-authenticated to a recent
+     * login *before* anything is deleted (the Google account picker must be
+     * the same account; anonymous accounts need no re-auth). Only then are
+     * the user's Firestore feedback documents removed and the Firebase
+     * Authentication user deleted — so cancelling or failing re-auth leaves
+     * both the account and its feedback untouched, instead of wiping the
+     * feedback and then stranding a still-active account. Error codes:
      * unconfigured, notsignedin, busy, noactivity, cancelled, nocredential,
      * wrongaccount, network, feedback-failed, reauth-failed, failed.
      */
@@ -603,7 +627,7 @@ class NativeBridge(
             future.complete(failure("busy"))
             return future
         }
-        CoroutineScope(Dispatchers.Main).launch {
+        authScope.launch {
             try {
                 val auth = FirebaseHost.auth(appContext)
                 if (auth == null) {
@@ -616,22 +640,7 @@ class NativeBridge(
                     return@launch
                 }
                 val anonymous = user.isAnonymous
-                val cleanup = withContext(Dispatchers.IO) {
-                    AccountDeletion.deleteOwnFeedback(appContext, user.uid)
-                }
-                if (!cleanup.ok) {
-                    Log.w(
-                        TAG,
-                        "account deletion aborted: feedback cleanup failed (${cleanup.errorCode})",
-                    )
-                    future.complete(failure(cleanup.errorCode ?: "feedback-failed"))
-                    return@launch
-                }
-                try {
-                    user.delete().awaitTask()
-                } catch (error: Exception) {
-                    val code = (error as? FirebaseAuthException)?.errorCode
-                    if (code != "ERROR_REQUIRES_RECENT_LOGIN") throw error
+                if (!anonymous) {
                     val activity = hostActivity
                     if (activity == null || activity.isFinishing || activity.isDestroyed) {
                         future.complete(failure("noactivity"))
@@ -644,6 +653,8 @@ class NativeBridge(
                     }
                     val googleCredential = try {
                         requestGoogleIdTokenCredential(activity, webClientId)
+                    } catch (error: CancellationException) {
+                        throw error
                     } catch (error: GetCredentialCancellationException) {
                         future.complete(failure("cancelled"))
                         return@launch
@@ -668,17 +679,43 @@ class NativeBridge(
                         user.reauthenticate(
                             GoogleAuthProvider.getCredential(googleCredential.idToken, null),
                         ).awaitTask()
-                        user.delete().awaitTask()
+                    } catch (error: CancellationException) {
+                        throw error
                     } catch (error: Exception) {
                         Log.w(
                             TAG,
-                            "account deletion after re-auth failed " +
+                            "account-deletion re-auth failed " +
                                 "(${(error as? FirebaseAuthException)?.errorCode ?: "failed"})",
                             error,
                         )
                         future.complete(failure(AccountDeletion.failureCodeFor(error)))
                         return@launch
                     }
+                }
+                val cleanup = withContext(Dispatchers.IO) {
+                    AccountDeletion.deleteOwnFeedback(appContext, user.uid)
+                }
+                if (!cleanup.ok) {
+                    Log.w(
+                        TAG,
+                        "account deletion aborted: feedback cleanup failed (${cleanup.errorCode})",
+                    )
+                    future.complete(failure(cleanup.errorCode ?: "feedback-failed"))
+                    return@launch
+                }
+                try {
+                    user.delete().awaitTask()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(
+                        TAG,
+                        "account deletion failed " +
+                            "(${(error as? FirebaseAuthException)?.errorCode ?: "failed"})",
+                        error,
+                    )
+                    future.complete(failure(AccountDeletion.failureCodeFor(error)))
+                    return@launch
                 }
                 AppAnalytics.recordAccountDeleted(
                     context = appContext,
@@ -691,6 +728,8 @@ class NativeBridge(
                         .put("feedbackDeleted", cleanup.deleted)
                         .put("anonymous", anonymous),
                 )
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 val originalCode = (error as? FirebaseAuthException)?.errorCode
                 Log.w(TAG, "account deletion failed (${originalCode ?: "failed"})", error)
@@ -702,8 +741,13 @@ class NativeBridge(
         return future
     }
 
-    /** One Firebase Analytics event. Names/params are re-validated here so a
-     *  renderer bug can never send reserved or malformed measurements. */
+    /**
+     * One Firebase Analytics event from the renderer. Only the documented
+     * events (docs/ANALYTICS.md) and their documented parameters are
+     * forwarded — names/params are re-validated and sanitized here so a
+     * renderer bug can never send reserved, malformed, or free-form
+     * measurements. Anything else is refused as `invalid`.
+     */
     private fun logAnalyticsEvent(args: JSONArray): JSONObject {
         val analytics = FirebaseHost.analytics(appContext)
             ?: return JSONObject().put("success", false).put("error", "unconfigured")
@@ -716,6 +760,8 @@ class NativeBridge(
         if (!namePattern.matches(name) || reserved(name)) {
             return JSONObject().put("success", false).put("error", "invalid")
         }
+        val allowedParams = ANALYTICS_EVENT_PARAMS[name]
+            ?: return JSONObject().put("success", false).put("error", "invalid")
         val bundle = Bundle()
         val params = args.optJSONObject(1)
         if (params != null) {
@@ -723,7 +769,7 @@ class NativeBridge(
             var count = 0
             while (keys.hasNext() && count < 25) {
                 val key = keys.next()
-                if (!namePattern.matches(key) || reserved(key)) continue
+                if (key !in allowedParams || !namePattern.matches(key) || reserved(key)) continue
                 when (val value = params.opt(key)) {
                     is String -> bundle.putString(key, AppAnalytics.sanitize(value, 100))
                     is Boolean -> bundle.putString(key, value.toString())
@@ -1733,13 +1779,15 @@ class NativeBridge(
 
         "getLastNativeCaptureDiagnostics" -> JSONObject().apply {
             put("success", true)
-            put("diagnostics", CaptureSession.diagnosticsJson())
+            // Capture events are free-form strings that can embed file
+            // paths; sanitize every string before it leaves the bridge.
+            put("diagnostics", sanitizedDiagnostics(CaptureSession.diagnosticsJson()))
         }
 
         // Export diagnostics persist across launches (bug reports after a
         // restart must still see the failed export). One line per entry,
-        // capped to the renderer's 60-entry window; entries arrive already
-        // redacted by the renderer's recorder.
+        // capped to the renderer's 60-entry window; entries are sanitized
+        // natively on append (see appendExportDiagnostic).
         "appendExportDiagnostic" -> {
             appendExportDiagnostic(args.optString(0))
             JSONObject().apply { put("success", true) }
@@ -1783,32 +1831,17 @@ class NativeBridge(
             put("status", "granted")
         }
 
-        "getAccessibilityPermissionStatus" -> {
-            // Bound and enabled is a prerequisite. Only the capture session
-            // knows whether an app actually reported any usable taps.
-            val status = TelemetryClient.status(appContext)
-            AppAnalytics.updateTapFocusStatus(appContext, status.enabled && status.connected)
-            JSONObject().apply {
-                put("success", true)
-                put("trusted", status.enabled && status.connected)
-                put("enabled", status.enabled)
-                put("connected", status.connected)
-                put("prompted", false)
-            }
-        }
+        "getAccessibilityPermissionStatus" -> accessibilityPermissionJson(prompted = false)
 
         "requestAccessibilityPermission" -> {
-            // Android cannot grant this programmatically; the user toggles the
-            // service on its own settings page, so send them there.
-            openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            val status = TelemetryClient.status(appContext)
-            JSONObject().apply {
-                put("success", true)
-                put("trusted", status.enabled && status.connected)
-                put("enabled", status.enabled)
-                put("connected", status.connected)
-                put("prompted", false)
-            }
+            // Android cannot grant this programmatically; the user toggles
+            // the service on its own settings page. Play requires the
+            // prominent disclosure first: TapFocusDisclosure owns the only
+            // route into Accessibility settings, and `prompted` truthfully
+            // reports whether it was actually shown.
+            val activity = hostActivity
+            val prompted = activity != null && TapFocusDisclosure.open(activity)
+            accessibilityPermissionJson(prompted = prompted)
         }
 
         // Upstream answers "unknown" off darwin because its only readers are
@@ -1853,8 +1886,14 @@ class NativeBridge(
         }
 
         "openAccessibilityPreferences" -> {
-            openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            JSONObject().put("success", true)
+            // Same disclosure gate as requestAccessibilityPermission: the
+            // settings screen is reachable only through TapFocusDisclosure.
+            val activity = hostActivity
+            val shown = activity != null && TapFocusDisclosure.open(activity)
+            JSONObject().apply {
+                put("success", shown)
+                if (!shown) put("error", "Accessibility settings unavailable")
+            }
         }
 
         "openMediaPermissionPreferences" -> {
@@ -2148,6 +2187,27 @@ class NativeBridge(
     }
 
     /**
+     * The accessibility-permission answer shared by the status and request
+     * calls. `trusted` is only ever `enabled && connected` — i.e. the state
+     * right now, never the state the user was merely asked about — and
+     * `prompted` reports whether the Tap-focus disclosure was actually
+     * shown to this caller.
+     */
+    private fun accessibilityPermissionJson(prompted: Boolean): JSONObject {
+        // Bound and enabled is a prerequisite. Only the capture session
+        // knows whether an app actually reported any usable taps.
+        val status = TelemetryClient.status(appContext)
+        AppAnalytics.updateTapFocusStatus(appContext, status.enabled && status.connected)
+        return JSONObject().apply {
+            put("success", true)
+            put("trusted", status.enabled && status.connected)
+            put("enabled", status.enabled)
+            put("connected", status.connected)
+            put("prompted", prompted)
+        }
+    }
+
+    /**
      * `"granted" | "denied"`, the two values this host can distinguish.
      *
      * A runtime permission that has never been asked for reads as "denied";
@@ -2229,8 +2289,37 @@ class NativeBridge(
     private fun exportDiagnosticsFile(): File =
         File(appContext.filesDir, "export-diagnostics.log")
 
+    /**
+     * Copies a diagnostics value with every string run through
+     * [AppAnalytics.sanitize] (paths, URIs and e-mail addresses never leave
+     * the device in bug reports), capped per string. Numbers, booleans and
+     * nulls pass through untouched, so the JSON shape is preserved.
+     */
+    private fun sanitizedDiagnostics(value: Any?): Any? = when (value) {
+        is JSONObject -> JSONObject().apply {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, sanitizedDiagnostics(value.opt(key)))
+            }
+        }
+
+        is JSONArray -> JSONArray().apply {
+            for (index in 0 until value.length()) {
+                put(sanitizedDiagnostics(value.opt(index)))
+            }
+        }
+
+        is String -> AppAnalytics.sanitize(value, MAX_DIAGNOSTIC_CHARS)
+
+        else -> value
+    }
+
     private fun appendExportDiagnostic(entry: String) {
-        val line = entry.replace(Regex("[\\r\\n]+"), " ").trim().take(2000)
+        // One sanitized line: AppAnalytics.sanitize collapses whitespace
+        // (including newlines) and strips paths/URIs/e-mails before the
+        // entry is persisted or ever reaches a bug report.
+        val line = AppAnalytics.sanitize(entry, MAX_DIAGNOSTIC_CHARS)
         if (line.isEmpty()) return
         // Multiple bridge worker threads append here; serialize the whole
         // read/truncate/write cycle so concurrent writers cannot drop lines.
@@ -2254,7 +2343,9 @@ class NativeBridge(
 
     /**
      * Native half of the feedback bug report. Every subsection is optional
-     * at collection time; the renderer sanitizes whatever arrives here.
+     * at collection time; free-form strings (capture events, tap counts)
+     * are sanitized here via [sanitizedDiagnostics] before they leave the
+     * bridge, on top of the renderer's own redaction.
      */
     private fun bugReportNativeSection(): JSONObject = runCatching {
         JSONObject().apply {
@@ -2293,10 +2384,16 @@ class NativeBridge(
                         File(appContext.cacheDir, "last-tap-counts.txt").readText()
                     }.getOrNull()
                     if (!counts.isNullOrBlank()) {
-                        put("lastTakeTapCounts", counts.lineSequence().firstOrNull()?.take(2000) ?: "")
+                        put(
+                            "lastTakeTapCounts",
+                            AppAnalytics.sanitize(
+                                counts.lineSequence().firstOrNull() ?: "",
+                                MAX_DIAGNOSTIC_CHARS,
+                            ),
+                        )
                     }
                 })
-                put("capture", CaptureSession.diagnosticsJson())
+                put("capture", sanitizedDiagnostics(CaptureSession.diagnosticsJson()))
                 put("permissions", JSONObject().apply {
                     put("microphone", permissionState(Manifest.permission.RECORD_AUDIO))
                     put("camera", permissionState(Manifest.permission.CAMERA))
@@ -2341,6 +2438,26 @@ class NativeBridge(
     }
 
     /**
+     * Deletes staged feedback attachments older than an hour. Staged files
+     * (individual attachments and zips) must survive while the mail app
+     * reads them through the grant, which no callback reports, so reclamation
+     * is age-based and runs at the start of the next send — the previous zip
+     * was already swept by name; the individual staged files were not, and
+     * accumulated in `cacheDir/feedback/` forever.
+     */
+    private fun sweepStaleFeedbackStagedFiles() {
+        val dir = File(appContext.cacheDir, "feedback")
+        if (!dir.isDirectory) return
+        val cutoffMs = System.currentTimeMillis() - FEEDBACK_STAGED_MAX_AGE_MS
+        for (file in dir.listFiles() ?: emptyArray()) {
+            if (file.isFile && file.lastModified() < cutoffMs) {
+                runCatching { file.delete() }
+                    .onFailure { Log.w(TAG, "cannot sweep stale feedback attachment ${file.name}", it) }
+            }
+        }
+    }
+
+    /**
      * `sendFeedbackEmail` (Android-only): Android has no configured account
      * service for upstream's feedback function, so the composed feedback
      * goes to the user's own mail app, addressed to the support inbox.
@@ -2359,6 +2476,7 @@ class NativeBridge(
             future.complete(failure("Missing feedback"))
             return future
         }
+        sweepStaleFeedbackStagedFiles()
         // SENDTO + mailto keeps the picker to mail apps. Attachments ride
         // EXTRA_STREAM with ClipData grants (below); without ClipData the
         // read grant does not survive the chooser hop and Gmail reports
@@ -2375,13 +2493,13 @@ class NativeBridge(
         // verified against Gmail compose on device.
         val mailtoUri = Uri.Builder()
             .scheme("mailto")
-            .appendQueryParameter("to", "neerubhavidittomao@gmail.com")
+            .appendQueryParameter("to", SUPPORT_EMAIL)
             .appendQueryParameter("subject", subject)
             .appendQueryParameter("body", body)
             .build()
         val intent = Intent(Intent.ACTION_SENDTO).apply {
             data = mailtoUri
-            putExtra(Intent.EXTRA_EMAIL, arrayOf("neerubhavidittomao@gmail.com"))
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(SUPPORT_EMAIL))
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, body)
         }
@@ -2483,7 +2601,18 @@ class NativeBridge(
                         )
                         val readable = appContext.contentResolver
                             .openInputStream(uri)?.use { it.read() >= 0 } == true
-                        if (readable) uri else null
+                        if (readable) {
+                            // The zip now carries copies of every staged
+                            // file; the individual staged files are redundant
+                            // (the age sweep above reclaims any that a later
+                            // failure path leaves behind).
+                            staged.forEach { (_, stagedFile, _) ->
+                                runCatching { stagedFile.delete() }
+                            }
+                            uri
+                        } else {
+                            null
+                        }
                     }.getOrNull() ?: staged[0].third.also {
                         Log.w(TAG, "feedback zip failed; attaching first file only")
                     }
@@ -2817,6 +2946,11 @@ class NativeBridge(
             // the joined file owns the merged sidecar, so make it current.
             currentVideo = output
             currentSession = sessionFor(output, hideOverlayCursor = false)
+            // The open editor re-reads the session on this event (the same
+            // announcement setCurrentVideoPath makes for a new source);
+            // without it the editor keeps resolving telemetry/companion
+            // assets against the pre-join clip.
+            currentSession?.let { emit(EVENT_SESSION_CHANGED, it) }
             AppAnalytics.recordRecordingAppended(appContext, result.durationMs)
 
             return JSONObject().apply {
@@ -2840,9 +2974,16 @@ class NativeBridge(
     private fun finishRecordingImport(keepPath: String, commit: Boolean): JSONObject {
         // Same lock as importRecording: a concurrent import's output is added
         // to pendingImports under this lock, so finish cannot delete it.
+        // Paths are compared canonically: the renderer may spell the kept
+        // file differently (/data/data vs /data/user/0, symlinks, relative
+        // forms), and a spelling mismatch here would delete the accepted
+        // join the commit was meant to keep.
+        fun canonicalOrSelf(path: String): String =
+            runCatching { File(path).canonicalPath }.getOrDefault(path)
+        val keepCanonical = keepPath.takeIf { it.isNotEmpty() }?.let(::canonicalOrSelf)
         synchronized(importLock) {
             for (path in pendingImports.toList()) {
-                if (path == keepPath) {
+                if (keepCanonical != null && canonicalOrSelf(path) == keepCanonical) {
                     if (commit) pendingImports.remove(path)
                     continue
                 }
@@ -4118,10 +4259,39 @@ class NativeBridge(
         /** Keys `set-application-preferences` accepts. */
         val APPLICATION_KEYS = setOf("showInDock", "hideWhileRecording", "launchAtLogin")
 
+        /** The support inbox feedback mail is addressed to (single source). */
+        const val SUPPORT_EMAIL = "neerubhavidittomao@gmail.com"
+
         /** The support address TapSwoop feedback lets through `open-external-url`. */
-        val SUPPORT_MAILTO = setOf(
-            "mailto:neerubhavidittomao@gmail.com",
+        val SUPPORT_MAILTO = setOf("mailto:$SUPPORT_EMAIL")
+
+        /**
+         * Renderer analytics events allowed through `logAnalyticsEvent`,
+         * mapped to their documented parameters (docs/ANALYTICS.md plus the
+         * renderer's `trackEvent` call sites: onboarding funnel,
+         * `signin_completed`, `feature_used`, and the editor app-open —
+         * sent as `app_opened` today and `editor_ready` in the docs, both
+         * accepted). Everything else is refused.
+         */
+        val ANALYTICS_EVENT_PARAMS: Map<String, Set<String>> = mapOf(
+            "app_opened" to setOf("surface"),
+            "editor_ready" to setOf("surface"),
+            "feature_used" to setOf("feature"),
+            "onboarding_step" to setOf("step"),
+            "onboarding_completed" to setOf("start_recording"),
+            "onboarding_acquisition" to setOf("source", "other_detail"),
+            "signin_completed" to setOf("method", "signup"),
+            "export_started" to setOf(
+                "width", "height", "frame_rate", "encoding_mode", "pipeline_model",
+            ),
+            "export_render_finished" to setOf(
+                "success", "pipeline_model", "recovery", "width", "height",
+                "frame_rate", "encoding_mode", "duration_sec", "elapsed_ms",
+            ),
         )
+
+        /** Cap for one sanitized diagnostics string leaving the bridge. */
+        const val MAX_DIAGNOSTIC_CHARS = 2_000
         const val EVENT_RECORDING_STATE = "onRecordingStateChanged"
         // Subscribed as `electronAPI.onRecordingSessionChanged`, not the IPC
         // name `recording-session-changed`; `emit` only delivers to the former.
@@ -4226,6 +4396,10 @@ class NativeBridge(
             ".mic.wav",
             ".system.wav.json",
             ".mic.wav.json",
+            // The camera track and its placement sidecar ride beside the
+            // screen video; without these, deleting a take orphaned both.
+            "-webcam.mp4",
+            "-webcam.json",
         )
 
         val DEVICE_KEYS = arrayOf("microphoneDeviceId", "webcamDeviceId")
@@ -4259,6 +4433,9 @@ class NativeBridge(
         const val MAX_FEEDBACK_FILE_BYTES = 10 * 1024 * 1024
         const val MAX_FEEDBACK_TOTAL_BYTES = 25 * 1024 * 1024
         const val MAX_FEEDBACK_ENCODED_CHARS = 14 * 1024 * 1024
+
+        /** Staged feedback attachments older than this are swept on the next send. */
+        const val FEEDBACK_STAGED_MAX_AGE_MS = 60L * 60L * 1000L
 
         /** Serializes removals/undo batches and trash-bundle sweeps. */
         val trashLock = Any()

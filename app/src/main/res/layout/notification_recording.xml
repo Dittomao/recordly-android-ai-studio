@@ -26,7 +26,7 @@
         android:minWidth="56dp"
         android:paddingStart="10dp"
         android:paddingEnd="10dp"
-        android:text="Pause"
+        android:text="@string/recording_pause_action"
         android:textColor="#3B82F6"
         android:textSize="13sp"
         android:textStyle="bold" />
@@ -42,7 +42,7 @@
         android:minWidth="52dp"
         android:paddingStart="10dp"
         android:paddingEnd="10dp"
-        android:text="Stop"
+        android:text="@string/recording_stop_action"
         android:textColor="#EF4444"
         android:textSize="13sp"
         android:textStyle="bold" />

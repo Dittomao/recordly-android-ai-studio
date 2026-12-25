@@ -54,9 +54,15 @@ class HalogenTimerView @JvmOverloads constructor(
         set(value) {
             accumulatedMs = max(0L, value)
             if (isRunning) runningSinceMs = frameTimeMs()
-            lastFormatted = null
+            // The pill only needs a layout pass when the label's width can
+            // actually change (a digit appears/disappears); per-tick updates
+            // from an external clock are pure redraws. This matches the
+            // frame callback's own length-change rule.
+            val formatted = formatElapsed(accumulatedMs)
+            val lengthChanged = formatted.length != lastFormatted?.length
+            lastFormatted = formatted
             updateContentDescription()
-            requestLayout()
+            if (lengthChanged) requestLayout()
             invalidate()
         }
 
@@ -110,6 +116,16 @@ class HalogenTimerView @JvmOverloads constructor(
     private var accumulatedMs = 0L
     private var runningSinceMs = 0L
     private var lastFormatted: String? = null
+
+    // Memoized label formatting/measurement: the rendered text only depends
+    // on the whole-second count, and its pixel width only on the string and
+    // the current text size, so the 30 fps wave never re-formats or
+    // re-measures the same label.
+    private var cachedFormatSeconds = -1L
+    private var cachedFormatString: String? = null
+    private var cachedMeasureLabel: String? = null
+    private var cachedMeasureTextPx = -1f
+    private var cachedMeasureWidthPx = 0f
 
     // Wave state, accumulated the same way so pause/detach freezes the phase.
     private var waveAccumulatedMs = 0L
@@ -202,7 +218,7 @@ class HalogenTimerView @JvmOverloads constructor(
         val measuredHeight = resolveSize(defaultHeight, heightMeasureSpec)
         computeMetrics(measuredHeight.toFloat())
 
-        val textWidth = textPaint.measureText(formatElapsed(currentElapsedMs(frameTimeMs())))
+        val textWidth = measuredTextWidth(formatElapsed(currentElapsedMs(frameTimeMs())))
         val desiredWidth = (
             leftPadPx + gridBoxWidthPx() + gapPx + textWidth + rightPadPx
             ).roundToInt()
@@ -256,7 +272,7 @@ class HalogenTimerView @JvmOverloads constructor(
         val label = formatElapsed(currentElapsedMs(frameTimeMs()))
         val zoneLeft = leftPadPx + gridBoxWidthPx() + gapPx
         val zoneRight = width - rightPadPx
-        val textWidth = textPaint.measureText(label)
+        val textWidth = measuredTextWidth(label)
         val textX = zoneLeft + (zoneRight - zoneLeft - textWidth) / 2f
         val fontMetrics = textPaint.fontMetrics
         val baseline = heightPx / 2f - (fontMetrics.ascent + fontMetrics.descent) / 2f
@@ -397,17 +413,40 @@ class HalogenTimerView @JvmOverloads constructor(
         if (contentDescription != label) contentDescription = label
     }
 
-    /** Formats as `m:ss`, or `h:mm:ss` at an hour and over (the video's style). */
+    /**
+     * Formats as `m:ss`, or `h:mm:ss` at an hour and over (the video's
+     * style). Memoized by whole second: at most one formatting per displayed
+     * second regardless of frame rate or external tick rate. The output is
+     * a pure function of that second count, so caching cannot change it.
+     */
     internal fun formatElapsed(ms: Long): String {
         val totalSeconds = (max(0L, ms) / 1000L)
+        if (totalSeconds == cachedFormatSeconds) {
+            cachedFormatString?.let { return it }
+        }
         val seconds = totalSeconds % 60
         val minutes = (totalSeconds / 60) % 60
         val hours = totalSeconds / 3600
-        return if (hours > 0) {
+        val formatted = if (hours > 0) {
             "%d:%02d:%02d".format(Locale.US, hours, minutes, seconds)
         } else {
             "%d:%02d".format(Locale.US, totalSeconds / 60, seconds)
         }
+        cachedFormatSeconds = totalSeconds
+        cachedFormatString = formatted
+        return formatted
+    }
+
+    /** Pixel width of [label] at the current text size, memoized per (label, size). */
+    private fun measuredTextWidth(label: String): Float {
+        if (label == cachedMeasureLabel && textPx == cachedMeasureTextPx) {
+            return cachedMeasureWidthPx
+        }
+        val widthPx = textPaint.measureText(label)
+        cachedMeasureLabel = label
+        cachedMeasureTextPx = textPx
+        cachedMeasureWidthPx = widthPx
+        return widthPx
     }
 
     private class SavedState : BaseSavedState {

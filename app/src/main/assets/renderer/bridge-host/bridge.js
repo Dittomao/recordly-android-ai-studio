@@ -43,7 +43,12 @@
 	var sequence = 0;
 	var nativeFailureStreak = 0;
 
-	/** Default per-call timeout; user-interaction calls get ten minutes. */
+	/**
+	 * Default per-call timeout; user-interaction calls and multi-minute
+	 * export finalize/mux/render calls get ten minutes. The 30 s default
+	 * would otherwise kill a legitimate long export finalize (audio mux,
+	 * temp-file publication) and report it as a timeout failure.
+	 */
 	var DEFAULT_NATIVE_TIMEOUT_MS = 30000;
 	var LONG_NATIVE_TIMEOUT_MS = 10 * 60 * 1000;
 	var LONG_TIMEOUT_METHODS = {
@@ -65,6 +70,14 @@
 		downloadCaptionModel: true,
 		downloadWhisperSmallModel: true,
 		downloadParakeetModel: true,
+		/* export finalize/mux/render: whole-file work that routinely runs
+		 * for minutes on a long take */
+		finalizeExportedVideo: true,
+		muxExportedVideoAudioFromPath: true,
+		muxNativeWindowsRecording: true,
+		nativeVideoExportFinish: true,
+		nativeStaticLayoutExport: true,
+		optimizeGif: true,
 	};
 
 	/** Matches `src/lib/exporter/muxer.ts`; large enough to keep overhead low. */
@@ -737,6 +750,60 @@
 		openWhisperExecutablePicker: true,
 		openWhisperModelPicker: true,
 		generateAutoCaptions: true,
+		/* settings/navigation side effects whose dev defaults answer
+		 * `{success:true}` (or undefined) without doing anything: a real
+		 * native failure must surface, not be reported as done */
+		openMediaPermissionPreferences: true,
+		openAccessibilityPreferences: true,
+		openScreenRecordingPreferences: true,
+		showRecordingPermissions: true,
+		openProjectsDirectory: true,
+		openRecordingsFolder: true,
+		openLoadingRecordingEditor: true,
+		showProjectDashboard: true,
+		switchToEditor: true,
+	};
+
+	/*
+	 * Read-only permission statuses whose dev defaults must never be
+	 * fabricated on a native failure: a dev `granted`/`trusted` would let
+	 * onboarding and recording proceed on a permission nobody checked.
+	 * These fail closed (denied/untrusted, `success:false`) on any native
+	 * rejection. Genuinely unimplemented native methods elsewhere keep
+	 * their documented neutral dev fallback (see the catch in makeMethod).
+	 */
+	var FAIL_CLOSED_PERMISSION_METHODS = {
+		getScreenRecordingPermissionStatus: function (reason) {
+			return { success: false, status: "denied", error: "native call failed: " + reason };
+		},
+		getMediaPermissionStatus: function (reason) {
+			return {
+				success: false,
+				microphone: "denied",
+				camera: "denied",
+				error: "native call failed: " + reason,
+			};
+		},
+		getAccessibilityPermissionStatus: function (reason) {
+			return { success: false, trusted: false, error: "native call failed: " + reason };
+		},
+	};
+
+	/*
+	 * Boolean-returning side effects. Their failure shape must be `false`,
+	 * not a `{success:false}` object (which is truthy and would be read as
+	 * "handled"): on a real native error `showOnboardingWindow` returning
+	 * false makes the renderer show its inline onboarding fallback, and
+	 * `authStorageAvailable` returning false keeps auth storage memory-only
+	 * instead of falling back to a plaintext store. When Kotlin reports
+	 * the method itself unimplemented (error message === method name, from
+	 * its UnsupportedOperationException), the documented dev fallback is
+	 * kept instead — see the catch in makeMethod.
+	 */
+	var BOOLEAN_FAIL_CLOSED_METHODS = {
+		authStorageAvailable: true,
+		showOnboardingWindow: true,
+		closeOnboardingWindow: true,
 	};
 
 	/* Methods that take a callback and return an unsubscribe function. */
@@ -885,6 +952,36 @@
 	};
 
 	/**
+	 * True when a value graph carries raw bytes (ArrayBuffer / typed
+	 * array) that JSON.stringify would silently corrupt.
+	 * `muxExportedVideoAudioFromPath` is only binary when the caller
+	 * passes edited audio inline; its path-only form (source path +
+	 * trim/strategy options) is plain JSON and may cross the native
+	 * transport — which is also what gives it the long export timeout
+	 * above. The bytes-carrying form keeps failing explicitly below.
+	 */
+	function containsBinaryData(value, seen) {
+		if (
+			typeof ArrayBuffer !== "undefined" &&
+			(value instanceof ArrayBuffer || ArrayBuffer.isView(value))
+		)
+			return true;
+		if (!value || typeof value !== "object") return false;
+		seen = seen || new Set();
+		if (seen.has(value)) return false;
+		seen.add(value);
+		var keys = Object.keys(value);
+		for (var i = 0; i < keys.length; i++) {
+			if (containsBinaryData(value[keys[i]], seen)) return true;
+		}
+		return false;
+	}
+
+	function isPathOnlyMuxFromPath(name, args) {
+		return name === "muxExportedVideoAudioFromPath" && !containsBinaryData(args);
+	}
+
+	/**
 	 * Methods whose RESULT is raw bytes.
 	 *
 	 * Native answers `{ success: true, url }` and the bytes are fetched from the
@@ -897,6 +994,19 @@
 		readLocalFile: true,
 	};
 
+	/**
+	 * Loopback media/export URLs carry the shared-secret bridge token
+	 * (`?token=…`, or `&t=…` on media URLs). Console output reaches
+	 * logcat, so never log one: strip the token value, keep the rest of
+	 * the URL (origin + path + other params) useful for debugging.
+	 */
+	function redactUrlForLog(value) {
+		return String(value == null ? "" : value).replace(
+			/(^|[?&#])(token|t)=([^&#\s]*)/gi,
+			"$1$2=[redacted]",
+		);
+	}
+
 	function hydrateBytes(payload) {
 		if (!payload || !payload.success || !payload.url) return payload;
 		return fetch(payload.url)
@@ -908,7 +1018,10 @@
 				return { success: true, data: new Uint8Array(buffer) };
 			})
 			.catch(function (error) {
-				console.warn("[bridge] could not fetch result bytes for " + payload.url, error);
+				console.warn(
+					"[bridge] could not fetch result bytes for " + redactUrlForLog(payload.url),
+					redactUrlForLog(error && error.message ? error.message : String(error)),
+				);
 				return { success: false, error: "bytes unavailable" };
 			});
 	}
@@ -961,7 +1074,9 @@
 				});
 			})
 			.catch(function (error) {
-				return { success: false, error: "export write failed: " + String(error) };
+				// The request URL carries the loopback token; a fetch error
+				// message may echo it back into a log-visible string.
+				return { success: false, error: redactUrlForLog("export write failed: " + String(error)) };
 			});
 	}
 
@@ -1124,7 +1239,7 @@
 							return { success: false, error: String(error) };
 						});
 				}
-				if (BINARY_METHODS[name]) {
+				if (BINARY_METHODS[name] && !isPathOnlyMuxFromPath(name, args)) {
 					var binaryFallback = DEV_DEFAULTS[name];
 					console.warn("[bridge] " + name + " carries bytes and needs the byte channel");
 					return Promise.resolve(
@@ -1150,10 +1265,28 @@
 						return URL_BYTES_METHODS[name] ? hydrateBytes(payload) : payload;
 					})
 					.catch(function (error) {
+						var reason = (error && error.message) || name;
 						if (MUTATING_METHODS[name]) {
-							var reason = (error && error.message) || name;
 							console.warn("[bridge] native failed for " + name + ":", reason);
 							return { success: false, error: "native call failed: " + reason };
+						}
+						// Permission statuses must fail closed, never fall back to a
+						// fabricated `granted`/`trusted` dev value (see above).
+						if (FAIL_CLOSED_PERMISSION_METHODS[name]) {
+							console.warn("[bridge] native failed for " + name + ":", reason);
+							return FAIL_CLOSED_PERMISSION_METHODS[name](reason);
+						}
+						/*
+						 * Kotlin reports a genuinely unimplemented method by throwing
+						 * UnsupportedOperationException(method), which arrives here
+						 * with the message exactly equal to the method name. That
+						 * documented parity fallback (neutral dev value) is kept;
+						 * any other rejection is a real native failure, and for the
+						 * boolean side effects above it must not read as success.
+						 */
+						if (BOOLEAN_FAIL_CLOSED_METHODS[name] && reason !== name) {
+							console.warn("[bridge] native failed for " + name + ":", reason);
+							return false;
 						}
 						// A native failure must not white-screen the editor: fall back
 						// to the dev default so the UI degrades instead of crashing.

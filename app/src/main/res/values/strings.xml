@@ -5,5 +5,7 @@
          the service does, because this is the screen a user decides on. -->
     <string name="telemetry_service_description">Records where you tap so TapSwoop can auto-zoom your recordings toward what you touched. Tap positions never leave this device.</string>
     <string name="recording_channel_description">Shown while %1$s is recording your screen</string>
+    <string name="recording_pause_action">Pause</string>
+    <string name="recording_stop_action">Stop</string>
     <string name="startup_error">%1$s failed to start.</string>
 </resources>

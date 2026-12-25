@@ -583,10 +583,21 @@ object CameraBubble {
     private var appliedBufferHeight = 0
     private var appliedMirror = false
 
-    // Track (separate-file) recorder state, touched only on the camera thread.
+    // Track (separate-file) recorder state, normally touched only on the
+    // camera thread. The fields are @Volatile and hand-offs go through
+    // recorderLock because failOffThread may have to release the recorder
+    // when the camera thread is already gone: releaseRecorder() atomically
+    // swaps the fields out under the lock, so a concurrent camera-thread
+    // assignment can never be half-overwritten.
+    @Volatile
     private var recorder: MediaRecorder? = null
+
+    @Volatile
     private var recorderSurface: Surface? = null
+
+    @Volatile
     private var recorderStarted = false
+    private val recorderLock = Any()
     private var deviceOpening = false
     private var sessionGeneration = 0
 
@@ -716,13 +727,13 @@ object CameraBubble {
             handler = cameraHandler
         }
         if (handler == null) {
-            failOffThread(handle, "Camera unavailable")
+            failOffThread(handle, "Camera unavailable", generation)
             return handle
         }
         val posted = postCameraTask(generation, "start recorder", handle) {
             startRecorder(app, handle)
         }
-        if (!posted) failOffThread(handle, "Camera unavailable")
+        if (!posted) failOffThread(handle, "Camera unavailable", generation)
         return handle
     }
 
@@ -735,13 +746,14 @@ object CameraBubble {
             handler = cameraHandler
         }
         if (handler == null) {
-            failOffThread(handle, "Camera thread unavailable")
+            failOffThread(handle, "Camera thread unavailable", generation)
             return
         }
         val posted = postCameraTask(generation, "stop track segment", handle) {
             try {
-                if (recorderStarted) {
-                    runCatching { recorder?.stop() }
+                val created = synchronized(recorderLock) { recorder }
+                if (recorderStarted && created != null) {
+                    runCatching { created.stop() }
                         .onFailure { error ->
                             Log.w(TAG, "camera recorder stop failed", error)
                             // A recorder that will not stop cleanly usually
@@ -768,7 +780,7 @@ object CameraBubble {
                 handle.stopped.countDown()
             }
         }
-        if (!posted) failOffThread(handle, "Camera thread unavailable")
+        if (!posted) failOffThread(handle, "Camera thread unavailable", generation)
     }
 
     /**
@@ -862,7 +874,7 @@ object CameraBubble {
         return try {
             handler.post {
                 if (!enterCameraTask(generation)) {
-                    if (handle != null) failOffThread(handle, "Camera session ended before $label")
+                    if (handle != null) failOffThread(handle, "Camera session ended before $label", generation)
                     return@post
                 }
                 cameraTask(label, handle, block)
@@ -919,11 +931,20 @@ object CameraBubble {
         }
     }
 
-    /** Fails a handle when its camera thread is gone; safe off the camera thread. */
-    private fun failOffThread(handle: TrackHandle, reason: String) {
+    /**
+     * Fails a handle when its camera thread is gone (or its generation went
+     * stale); safe to call off the camera thread. The recorder fields are
+     * only swapped out (see [releaseRecorder]) when [generation] still owns
+     * them or nobody does: a newer generation that claimed ownership
+     * releases/replaces them on its own camera thread, so a delayed failure
+     * here can never release a live new recorder. When ownership has moved
+     * on, the recorder is left for that generation's teardown
+     * ([enterCameraTask]/[closeCamera]) — which performs the same atomic
+     * swap — instead of being mutated racily from this thread.
+     */
+    private fun failOffThread(handle: TrackHandle, reason: String, generation: Long) {
         handle.failed = true
         if (handle.failureReason == null) handle.failureReason = reason
-        releaseRecorder()
         synchronized(lock) {
             if (trackHandle === handle) {
                 trackHandle = null
@@ -931,6 +952,12 @@ object CameraBubble {
             }
         }
         handle.stopped.countDown()
+        val ownsRecorder = synchronized(lock) {
+            resourceOwnerGeneration == generation || resourceOwnerGeneration == -1L
+        }
+        if (ownsRecorder) {
+            releaseRecorder()
+        }
     }
 
     fun setShape(context: Context, next: Shape) {
@@ -1880,8 +1907,10 @@ object CameraBubble {
             }
             // Publish immediately so configure/prepare failures release this
             // instance via failTrack -> releaseRecorder instead of leaking it.
-            recorder = created
-            recorderStarted = false
+            synchronized(recorderLock) {
+                recorder = created
+                recorderStarted = false
+            }
             created.apply {
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -1893,7 +1922,9 @@ object CameraBubble {
                 setOutputFile(handle.file.absolutePath)
                 prepare()
             }
-            recorderSurface = created.surface
+            synchronized(recorderLock) {
+                recorderSurface = created.surface
+            }
             ensureDevice(app)
             configureSession()
         } catch (error: Throwable) {
@@ -1909,11 +1940,16 @@ object CameraBubble {
 
     private fun maybeStartRecorder() {
         val handle = trackHandle ?: return
-        val created = recorder ?: return
+        val created = synchronized(recorderLock) { recorder } ?: return
         if (recorderStarted || !trackActive) return
         try {
             created.start()
-            recorderStarted = true
+            // Only mark started if this instance is still the published one
+            // (an off-thread release may have swapped it out meanwhile; that
+            // path fails the handle via failTrack on its own turn).
+            synchronized(recorderLock) {
+                if (recorder === created) recorderStarted = true
+            }
             handle.startedMonoUs = System.nanoTime() / 1000L
         } catch (error: Throwable) {
             Log.w(TAG, "camera recorder start failed", error)
@@ -1925,13 +1961,24 @@ object CameraBubble {
         }
     }
 
+    /**
+     * Atomically swaps the recorder fields out under [recorderLock] and
+     * releases them outside it. Safe from any thread: whichever caller wins
+     * the swap owns the release, and a camera-thread assignment racing this
+     * either lands before the swap (and is released here) or after it (and
+     * is the new owner's to release).
+     */
     private fun releaseRecorder() {
-        val created = recorder
-        recorder = null
-        recorderStarted = false
+        val created: MediaRecorder?
+        val surface: Surface?
+        synchronized(recorderLock) {
+            created = recorder
+            recorder = null
+            recorderStarted = false
+            surface = recorderSurface
+            recorderSurface = null
+        }
         runCatching { created?.release() }
-        val surface = recorderSurface
-        recorderSurface = null
         runCatching { surface?.release() }
     }
 

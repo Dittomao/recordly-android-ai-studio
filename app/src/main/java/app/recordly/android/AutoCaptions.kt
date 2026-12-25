@@ -6,6 +6,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.StatFs
+import android.os.SystemClock
 import android.util.Log
 import dev.ffmpegkit.whisper.Whisper
 import dev.ffmpegkit.whisper.WhisperConfig
@@ -441,6 +442,39 @@ class AutoCaptions(
     private fun isValidModelFile(file: File, spec: CaptionModelSpec): Boolean =
         file.isFile && file.length() == spec.expectedBytes
 
+    /**
+     * SHA-256 of [file] as lowercase hex, or null when unreadable. Streams
+     * the file (models are 60–190 MB) instead of loading it into memory.
+     */
+    private fun sha256OfFile(file: File): String? = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        sha256Hex(digest)
+    }.getOrNull()
+
+    /** True only for the exact pinned artifact: right name (by [spec]), right size, right SHA-256. */
+    private fun isPinnedValidModelFile(file: File, spec: CaptionModelSpec): Boolean =
+        file.isFile &&
+            file.length() == spec.expectedBytes &&
+            sha256OfFile(file) == spec.sha256
+
+    /**
+     * Resolves the model file to load for transcription. Only catalog-pinned
+     * artifacts are ever loaded: a requested path must sit under the models
+     * directory, carry a known pinned file name, and match that pin's exact
+     * size *and* SHA-256. Unknown `.bin` names (previously accepted without
+     * any hash) and size-only matches are rejected, falling back to the
+     * requested spec's own pinned file — which is held to the same standard.
+     * ([isValidModelFile]'s size-only check remains for cheap status
+     * reporting; nothing is *executed* from a merely size-valid file.)
+     */
     private fun resolveValidModelFile(spec: CaptionModelSpec, requestedModelPath: String?): File? {
         val modelsRoot = runCatching { modelsDir.canonicalFile }.getOrNull()
         if (!requestedModelPath.isNullOrBlank() && modelsRoot != null) {
@@ -451,14 +485,15 @@ class AutoCaptions(
                 requested.name.endsWith(".bin") &&
                 requested.length() > 0L
             ) {
-                val matchingSpec = MODEL_CATALOG.firstOrNull { it.fileName == requested.name }
-                if (matchingSpec == null || requested.length() == matchingSpec.expectedBytes) {
+                val matchingSpec = pinnedSpecForFileName(requested.name)
+                if (matchingSpec != null && isPinnedValidModelFile(requested, matchingSpec)) {
                     return requested
                 }
+                Log.w(TAG, "rejecting unpinned caption model file: ${requested.name}")
             }
         }
         val defaultFile = modelFileFor(spec)
-        return defaultFile.takeIf { isValidModelFile(it, spec) }
+        return defaultFile.takeIf { isPinnedValidModelFile(it, spec) }
     }
 
     private fun emitProgress(
@@ -558,6 +593,14 @@ internal fun modelSpecFor(modelId: String?): CaptionModelSpec = when (canonicalC
     "whisper-small" -> AutoCaptions.WHISPER_SMALL
     else -> AutoCaptions.WHISPER_BASE
 }
+
+/**
+ * The pinned catalog spec for an exact model file name, or null for any
+ * other name. Unknown names are never loadable model files, however
+ * plausible they look.
+ */
+internal fun pinnedSpecForFileName(fileName: String): CaptionModelSpec? =
+    AutoCaptions.MODEL_CATALOG.firstOrNull { it.fileName == fileName }
 
 /** Lowercase hex SHA-256 of everything fed into [digest] so far. */
 internal fun sha256Hex(digest: MessageDigest): String =
@@ -1060,6 +1103,17 @@ internal fun buildCaptionWavFromPcmSources(
 internal object AudioToWavDecoder {
     private const val TIMEOUT_US = 10_000L
 
+    /**
+     * Wall-clock bound on decoder progress: the loop must queue a sample,
+     * receive an output buffer, or change format at least this often. The
+     * post-EOS idle-poll cap below only covers a decoder that stalls *after*
+     * input ended; a decoder that wedges mid-stream (no input accepted, no
+     * output produced) previously spun here forever, hanging caption
+     * generation. 30 s of zero progress is far beyond any legitimate
+     * per-buffer latency at this dequeue timeout.
+     */
+    private const val DECODE_STALL_TIMEOUT_MS = 30_000L
+
     fun decodeTo16kMonoPcm(inputFile: File, outputPcmFile: File): Long {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -1105,8 +1159,16 @@ internal object AudioToWavDecoder {
             var sawOutputEos = false
             var eosIdlePolls = 0
             var writeBuf = ByteArray(0)
+            var lastProgressUptimeMs = SystemClock.uptimeMillis()
 
             while (!sawOutputEos) {
+                if (SystemClock.uptimeMillis() - lastProgressUptimeMs > DECODE_STALL_TIMEOUT_MS) {
+                    Log.w(
+                        "AutoCaptions",
+                        "audio decoder stalled before EOS; finishing with $totalDataBytes bytes",
+                    )
+                    break
+                }
                 if (!sawInputEos) {
                     val inputIndex = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inputIndex >= 0) {
@@ -1122,6 +1184,7 @@ internal object AudioToWavDecoder {
                                     MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                                 )
                                 sawInputEos = true
+                                lastProgressUptimeMs = SystemClock.uptimeMillis()
                             } else {
                                 decoder.queueInputBuffer(
                                     inputIndex,
@@ -1131,6 +1194,7 @@ internal object AudioToWavDecoder {
                                     0,
                                 )
                                 extractor.advance()
+                                lastProgressUptimeMs = SystemClock.uptimeMillis()
                             }
                         }
                     }
@@ -1140,6 +1204,7 @@ internal object AudioToWavDecoder {
                 when {
                     outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         eosIdlePolls = 0
+                        lastProgressUptimeMs = SystemClock.uptimeMillis()
                         val outFmt = decoder.outputFormat
                         sampleRate = outFmt.getIntegerOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
                         channelCount = outFmt.getIntegerOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount)
@@ -1147,6 +1212,7 @@ internal object AudioToWavDecoder {
                     }
                     outputIndex >= 0 -> {
                         eosIdlePolls = 0
+                        lastProgressUptimeMs = SystemClock.uptimeMillis()
                         val outputBuffer = decoder.getOutputBuffer(outputIndex)
                         if (outputBuffer != null && info.size > 0) {
                             outputBuffer.position(info.offset)

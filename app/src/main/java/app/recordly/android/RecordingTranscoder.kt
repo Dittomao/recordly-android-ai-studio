@@ -26,7 +26,10 @@ import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Pure full-format comparison for sample-copy joins: two video tracks may
@@ -79,6 +82,16 @@ internal object VideoFormatCompatibility {
 internal object RecordingTranscoder {
     private const val TAG = "RecordingTranscoder"
     private const val CANCEL_CHECK_MS = 100L
+
+    /**
+     * Upper bound on waiting for Media3 to finish. Deliberately generous —
+     * a full re-encode of a long take legitimately runs for minutes — so it
+     * only trips on a wedged pipeline that never calls back (cooperative
+     * cancellation via [CANCEL_CHECK_MS] handles the normal cancel path).
+     * On expiry the transformer is cancelled instead of leaving the caller
+     * blocked forever.
+     */
+    private const val TRANSCODE_TIMEOUT_MS = 15L * 60L * 1000L
 
     // Encoder parity with ScreenCaptureService's segment encoder, whose
     // output these files are sample-copied alongside: no B-frames
@@ -190,6 +203,17 @@ internal object RecordingTranscoder {
         val thread = HandlerThread("recordly-import").apply { start() }
         val handler = Handler(thread.looper)
         val done = CompletableFuture<ExportResult>()
+        // Published from the handler thread once built, so the waiting caller
+        // can cancel a wedged or interrupted transcode instead of abandoning it.
+        val transformerRef = AtomicReference<Transformer?>()
+        fun cancelTransformer() {
+            // Transformer must be touched on its looper thread (the same
+            // thread the periodic cancel check above runs on).
+            handler.post {
+                runCatching { transformerRef.get()?.cancel() }
+                    .onFailure { Log.w(TAG, "Could not cancel transcode cleanly", it) }
+            }
+        }
         handler.post {
             if (isCancelled()) {
                 done.completeExceptionally(RecordingImport.Failure("Import cancelled"))
@@ -238,6 +262,7 @@ internal object RecordingTranscoder {
                         }
                     })
                     .build()
+                transformerRef.set(transformer)
                 transformer.start(composition, output.path)
                 handler.post(object : Runnable {
                     override fun run() {
@@ -256,8 +281,19 @@ internal object RecordingTranscoder {
             }
         }
         val result = try {
-            done.get()
+            done.get(TRANSCODE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (error: TimeoutException) {
+            cancelTransformer()
+            Log.w(TAG, "transcode to ${width}x$height H.264 timed out after ${TRANSCODE_TIMEOUT_MS}ms")
+            throw RecordingImport.Failure(
+                "Android timed out converting these recordings at ${width}×$height.",
+            ).apply { initCause(error) }
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            cancelTransformer()
+            throw RecordingImport.Failure("Import cancelled").apply { initCause(error) }
         } catch (error: ExecutionException) {
+            cancelTransformer()
             val cause = error.cause ?: error
             if (cause is RecordingImport.Failure) throw cause
             Log.w(TAG, "Could not transcode recordings into ${width}x$height H.264", cause)

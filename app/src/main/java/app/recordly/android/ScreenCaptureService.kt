@@ -538,7 +538,7 @@ class ScreenCaptureService : Service() {
      * codec normalization), if any. A segment excluded for any other
      * transcode failure is a partial loss the join absorbs; a full disk
      * is different — swallowing it would save a take silently missing a
-     * segment, so [stopInternalLocked] surfaces [CaptureStoragePreflight.NO_SPACE_MESSAGE]
+     * segment, so [stopInternal] surfaces [CaptureStoragePreflight.NO_SPACE_MESSAGE]
      * from this instead. Reset at take start and before each fit.
      */
     @Volatile
@@ -558,6 +558,16 @@ class ScreenCaptureService : Service() {
     private var timelineBasePtsUs = -1L
 
     private val originAligned = AtomicBoolean(false)
+
+    /**
+     * Claimed by the first [stopInternal] for a take. Stop can be requested
+     * from several directions at once (the bridge's ACTION_STOP task, the
+     * notification path, [onDestroy]); only the winner finalizes. Without
+     * this, a duplicate stop re-ran the whole finalize over an already-joined
+     * (and cleared) segment list and reported the take failed a second time.
+     * Reset at take start.
+     */
+    private val finalizeClaimed = AtomicBoolean(false)
 
     private val finalizer = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "recordly-capture").apply { isDaemon = true }
@@ -641,7 +651,8 @@ class ScreenCaptureService : Service() {
             // The projection dies with this service, so finish the file now on
             // a background thread rather than lose every segment on disk.
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                finalizer.execute { runCatching { stopInternal() } }
+                runCatching { finalizer.execute { runCatching { stopInternal() } } }
+                    .onFailure { Log.w(TAG, "finalize on destroy dropped: finalizer shut down", it) }
             } else {
                 runCatching { stopInternal() }
             }
@@ -730,6 +741,7 @@ class ScreenCaptureService : Service() {
         microphoneUnavailableNotified = false
         timelineBasePtsUs = -1L
         originAligned.set(false)
+        finalizeClaimed.set(false)
         nextSegmentOutcome = 0
         // Android requires the projection to be tied to a live foreground
         // service. If the notification cannot start, continuing would leave a
@@ -1113,27 +1125,38 @@ class ScreenCaptureService : Service() {
     // Pause / resume
     // ------------------------------------------------------------------ //
 
-    private fun pauseInternal(): Boolean = synchronized(captureLock) {
-        pauseInternalLocked()
-    }
-
-    private fun pauseInternalLocked(): Boolean {
-        if (!recording || paused || stopping) return false
-        paused = true
-        // Same instant for the telemetry clock and for the next segment's
-        // offset, so the two timelines stay in lockstep.
-        val boundary = SystemClock.uptimeMillis()
-        val endMonoUs = System.nanoTime() / 1000L
-        TelemetryClient.pauseClock(boundary, this)
-        SileoOverlay.dispatchRecordingEvent("tapswoop-recording-paused")
-        // The camera track stops with the segment below (endCurrentSegment),
-        // in lockstep with the screen encoder and the telemetry clock.
-        // Detach before ending the segment so SurfaceFlinger cleanly disconnects
-        // before the encoder releases its BufferQueue consumer.
-        runCatching { virtualDisplay?.surface = null }
-        endCurrentSegment(endMonoUs)
-        showNotification()
-        Log.i(TAG, "capture paused")
+    private fun pauseInternal(): Boolean {
+        // Phase 1, under captureLock: state hand-off and the end request
+        // only. The segment drains (bounded awaits that can take seconds)
+        // run outside the lock in phase 2, so the main thread's
+        // start/teardown paths are never parked behind a pause drain.
+        val pending = synchronized(captureLock) {
+            if (!recording || paused || stopping) return false
+            paused = true
+            // Same instant for the telemetry clock and for the next segment's
+            // offset, so the two timelines stay in lockstep.
+            val boundary = SystemClock.uptimeMillis()
+            val endMonoUs = System.nanoTime() / 1000L
+            TelemetryClient.pauseClock(boundary, this)
+            SileoOverlay.dispatchRecordingEvent("tapswoop-recording-paused")
+            // The camera track stops with the segment below
+            // (requestEndOfPendingSegments), in lockstep with the screen
+            // encoder and the telemetry clock. Detach before ending the
+            // segment so SurfaceFlinger cleanly disconnects before the
+            // encoder releases its BufferQueue consumer.
+            runCatching { virtualDisplay?.surface = null }
+            requestEndOfPendingSegments(endMonoUs)
+        }
+        awaitPendingSegmentOutcomes(pending)
+        synchronized(captureLock) {
+            // A resume may have superseded this pause while the drains
+            // completed alongside it; only a still-paused take gets the
+            // paused notification/log.
+            if (paused && recording && !stopping) {
+                showNotification()
+                Log.i(TAG, "capture paused")
+            }
+        }
         return true
     }
 
@@ -1254,29 +1277,40 @@ class ScreenCaptureService : Service() {
      * pause/resume and a new take cannot mutate the snapshot while it runs.
      */
     private fun stopInternal() {
-        val plan = synchronized(captureLock) { stopInternalLocked() }
-        finishStopInternal(plan)
-    }
-
-    /** Must be called while holding [captureLock]. */
-    private fun stopInternalLocked(): FinalizePlan {
-        stopping = true
-        recording = false
-        paused = false
-        SileoOverlay.hideRecordingHud()
-        val endMonoUs = System.nanoTime() / 1000L
-        val tapSession = TelemetryClient.stopSession(this)
-        runCatching { virtualDisplay?.surface = null }
-        endCurrentSegment(endMonoUs)
-        // The camera is done the moment the last segment ends: stop the
-        // bubble NOW, before the (potentially long) canvas fit / transcode
-        // and joins, instead of holding the camera device open through
-        // finalize. In Mode B this also takes the burned-in preview off
-        // screen at the true end of the take. stop() is idempotent; the
-        // later calls on the success/failure paths are harmless no-ops.
-        CameraBubble.stop()
-        // Take ownership before dropping the projection and joining the MP4.
-        // A failed provider read must not masquerade as a take with no taps.
+        // Idempotent: the first stop for a take finalizes it; concurrent or
+        // repeated stops (bridge task + onDestroy, say) stand down instead of
+        // re-running the finalize over cleared state.
+        if (!finalizeClaimed.compareAndSet(false, true)) {
+            Log.w(TAG, "duplicate stop ignored: finalize already claimed for this take")
+            return
+        }
+        // Phase 1, under captureLock: state hand-off and the segment-end
+        // requests only — no drain awaits while holding the lock, so a
+        // main-thread start/teardown is never parked behind finalize.
+        val pending: List<Segment>
+        val tapSession: TelemetryClient.StoppedSession?
+        synchronized(captureLock) {
+            stopping = true
+            recording = false
+            paused = false
+            SileoOverlay.hideRecordingHud()
+            val endMonoUs = System.nanoTime() / 1000L
+            tapSession = TelemetryClient.stopSession(this)
+            runCatching { virtualDisplay?.surface = null }
+            pending = requestEndOfPendingSegments(endMonoUs)
+            // The camera is done the moment the last segment ends: stop the
+            // bubble NOW, before the (potentially long) canvas fit /
+            // transcode and joins, instead of holding the camera device open
+            // through finalize. In Mode B this also takes the burned-in
+            // preview off screen at the true end of the take. stop() is
+            // idempotent; the later calls on the success/failure paths are
+            // harmless no-ops.
+            CameraBubble.stop()
+        }
+        // Phase 2, outside the lock: wait out the segment drains, then take
+        // ownership of the taps before dropping the projection. A failed
+        // provider read must not masquerade as a take with no taps.
+        awaitPendingSegmentOutcomes(pending)
         val taps = if (tapSession == null || tapSession.sampleCount == 0) JSONArray() else {
             // samplesOrNull distinguishes a failed provider read (retry once,
             // then report the mismatch) from a confirmed quiet take.
@@ -1309,7 +1343,7 @@ class ScreenCaptureService : Service() {
             ?.let { it.firstVideoMonoUs - it.pauseOffsetMs * 1000L }
             ?: -1L
         val segmentSnapshot = synchronized(segments) { segments.toList() }
-        return FinalizePlan(
+        val plan = FinalizePlan(
             target = target,
             webcamTarget = webcamTarget,
             cameraSidecarTarget = cameraSidecarTarget,
@@ -1320,6 +1354,7 @@ class ScreenCaptureService : Service() {
             tapConnectivityLost = tapConnectivityLost,
             segmentSnapshot = segmentSnapshot,
         )
+        finishStopInternal(plan)
     }
 
     /** Heavy finalize work, intentionally outside [captureLock]. */
@@ -1367,9 +1402,14 @@ class ScreenCaptureService : Service() {
             }
         var webcamWritten = false
         var cameraJoinError: Throwable? = null
+        // One 8 MiB direct buffer serves both join stages: the camera join
+        // and the screen join run sequentially on this finalize thread and
+        // each sample read clears the buffer before use, so sharing it is
+        // behavior-neutral and halves the direct-memory allocation.
+        val joinBuffer = java.nio.ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
         if (cameraTrackEnabled) {
             webcamWritten = try {
-                joinCameraSegments(webcamTarget, joinSegmentsList, originBasePtsUs)
+                joinCameraSegments(webcamTarget, joinSegmentsList, originBasePtsUs, joinBuffer)
             } catch (error: Throwable) {
                 Log.e(TAG, "could not join camera segments", error)
                 AppAnalytics.recordCompatibilityError(this, "camera", "join_camera_segments", error.message, error)
@@ -1393,7 +1433,7 @@ class ScreenCaptureService : Service() {
         }
         var joinError: Throwable? = null
         val written = try {
-            joinSegments(target, joinSegmentsList, originBasePtsUs)
+            joinSegments(target, joinSegmentsList, originBasePtsUs, joinBuffer)
         } catch (error: Throwable) {
             Log.e(TAG, "could not join recording segments", error)
             AppAnalytics.recordCompatibilityError(this, "codec", "join_recording_segments", error.message, error)
@@ -1491,16 +1531,49 @@ class ScreenCaptureService : Service() {
         projection = null
     }
 
-    private fun endCurrentSegment(endedMonoUs: Long = System.nanoTime() / 1000L) {
+    /**
+     * Requests the end of every segment whose outcome has not been processed
+     * yet and returns that pending list for [awaitPendingSegmentOutcomes].
+     * Must be called while holding [captureLock] (reads [nextSegmentOutcome]);
+     * performs no blocking waits, so callers can drop the lock before
+     * awaiting the drains. Split from the await half so pause/stop never
+     * hold [captureLock] across multi-second drain waits.
+     */
+    private fun requestEndOfPendingSegments(endedMonoUs: Long): List<Segment> {
         val pending = synchronized(segments) { segments.drop(nextSegmentOutcome) }
-        val current = pending.lastOrNull() ?: return
+        val current = pending.lastOrNull()
         // After a failed rotation bind, the last segment already received
         // its stop request. Never request a second stop on its recorders.
-        if (!current.endRequested) requestSegmentEnd(current, endedMonoUs)
+        if (current != null && !current.endRequested) requestSegmentEnd(current, endedMonoUs)
+        return pending
+    }
+
+    /**
+     * Waits out each pending segment's drains in recording order and advances
+     * [nextSegmentOutcome] under [captureLock] per segment. The awaits run
+     * without the lock held; only the counter bump re-acquires it, briefly.
+     */
+    private fun awaitPendingSegmentOutcomes(pending: List<Segment>) {
         for (segment in pending) {
             awaitSegmentEnd(segment)
-            nextSegmentOutcome++
+            synchronized(captureLock) {
+                // Two awaiters can legitimately wait on the same segment now
+                // that drains run outside the lock (a pause racing a stop).
+                // Only the awaiter that finds this segment still at the
+                // outcome pointer counts it, so the pointer advances exactly
+                // once per segment regardless of interleaving.
+                val accounted = synchronized(segments) {
+                    segments.getOrNull(nextSegmentOutcome) === segment
+                }
+                if (accounted) nextSegmentOutcome++
+            }
         }
+    }
+
+    private fun endCurrentSegment(endedMonoUs: Long = System.nanoTime() / 1000L) {
+        val pending = synchronized(captureLock) { requestEndOfPendingSegments(endedMonoUs) }
+        if (pending.isEmpty()) return
+        awaitPendingSegmentOutcomes(pending)
     }
 
     /**
@@ -1640,6 +1713,7 @@ class ScreenCaptureService : Service() {
         target: File,
         usable: List<Segment>,
         originBasePtsUs: Long = -1L,
+        buffer: java.nio.ByteBuffer,
     ): Boolean {
         val stalled = synchronized(segments) {
             segments.count { it.sampleCount > 0 && it.finished.count != 0L }
@@ -1651,7 +1725,6 @@ class ScreenCaptureService : Service() {
         target.parentFile?.mkdirs()
 
         val muxer = MediaMuxer(target.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        val buffer = java.nio.ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
         val info = MediaCodec.BufferInfo()
         var muxerStarted = false
         var writtenSamples = 0
@@ -1675,7 +1748,7 @@ class ScreenCaptureService : Service() {
             var lastVideoFlags = 0
             var lastVideoWasKeyframe = false
             // Origin preserved from the original Segment 0 when the caller
-            // supplies it (see stopInternalLocked): if Segment 0 was
+            // supplies it (see stopInternal): if Segment 0 was
             // excluded by the canvas fit, kept segments keep their true
             // offset from the take start instead of being rebased onto
             // Segment 1, which would shift every tap by Segment 0's span.
@@ -2395,6 +2468,7 @@ class ScreenCaptureService : Service() {
         target: File,
         usableScreen: List<Segment>,
         originBasePtsUs: Long = -1L,
+        buffer: java.nio.ByteBuffer,
     ): Boolean {
         val parts = usableScreen.mapNotNull { it.cameraTrack }
         val usableParts = usableScreen.mapNotNull { segment ->
@@ -2506,7 +2580,6 @@ class ScreenCaptureService : Service() {
             return false
         }
         val muxer = MediaMuxer(target.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        val buffer = java.nio.ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
         val info = MediaCodec.BufferInfo()
         var muxerStarted = false
         var written = 0
@@ -2546,6 +2619,12 @@ class ScreenCaptureService : Service() {
                 // collapses onto the gap.
                 var spanUs = part.durationMs.coerceAtLeast(0L) * 1000L
                 if (part.included) {
+                    // A fresh extractor per part: the public MediaExtractor
+                    // API has no reset(), and re-setDataSource on a used
+                    // extractor is not documented to work, so parts are not
+                    // shared here (the screen join additionally holds its
+                    // video+audio readers open simultaneously). The 8 MiB
+                    // sample buffer above IS shared across both joins.
                     val extractor = MediaExtractor()
                     try {
                         extractor.setDataSource(part.joinFile.path)
@@ -3258,7 +3337,10 @@ class ScreenCaptureService : Service() {
             segment.finished.countDown()
         }
         if (unexpectedFailure && recording && !paused && !stopping) {
-            finalizer.execute { recoverDroppedSegment() }
+            // The finalizer may already be shut down by onDestroy; a dropped
+            // recovery attempt must not crash the drain thread on its way out.
+            runCatching { finalizer.execute { recoverDroppedSegment() } }
+                .onFailure { Log.w(TAG, "segment recovery dropped: finalizer shut down", it) }
         }
     }
 
@@ -3282,58 +3364,91 @@ class ScreenCaptureService : Service() {
         return ptsUs + segment.videoPtsToMonoOffsetUs
     }
 
-    private fun recoverDroppedSegment() = synchronized(captureLock) {
-        if (!recording || paused || stopping) return@synchronized
-        val current = synchronized(segments) { segments.lastOrNull() }
-        if (current != null && !current.failedUnexpectedly) return@synchronized
-        // A full disk killed this segment; a replacement segment fills the
-        // same disk and truncates too, so do not spend recovery attempts
-        // discovering that — interrupt with the storage reason instead.
-        if (CaptureStoragePreflight.isNoSpaceError(current?.failureError)) {
-            Log.e(TAG, "capture segment stopped: storage full", current?.failureError)
-            AppAnalytics.recordCompatibilityError(this, "storage", "segment_storage_full", current?.failureError?.message, current?.failureError)
-            CaptureSession.onCaptureInterrupted(CaptureStoragePreflight.NO_SPACE_MESSAGE)
-            return@synchronized
+    private fun recoverDroppedSegment() {
+        // Phase 1, under captureLock: validate and snapshot the failed
+        // segment. The drain waits below (bounded, but seconds long) run
+        // outside the lock so pause/stop/start on other threads are never
+        // parked behind a recovery; phase 3 re-validates before starting
+        // the replacement.
+        val failed: Segment?
+        val snapshotPauseOffsetMs: Long
+        synchronized(captureLock) {
+            if (!recording || paused || stopping) return
+            val current = synchronized(segments) { segments.lastOrNull() }
+            if (current != null && !current.failedUnexpectedly) return
+            // A full disk killed this segment; a replacement segment fills the
+            // same disk and truncates too, so do not spend recovery attempts
+            // discovering that — interrupt with the storage reason instead.
+            if (CaptureStoragePreflight.isNoSpaceError(current?.failureError)) {
+                Log.e(TAG, "capture segment stopped: storage full", current?.failureError)
+                AppAnalytics.recordCompatibilityError(this, "storage", "segment_storage_full", current?.failureError?.message, current?.failureError)
+                CaptureSession.onCaptureInterrupted(CaptureStoragePreflight.NO_SPACE_MESSAGE)
+                return
+            }
+            if (projection == null || virtualDisplay == null || recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+                Log.e(TAG, "capture segment stopped unexpectedly and cannot recover (attempts=$recoveryAttempts)")
+                CaptureSession.onCaptureInterrupted("Screen capture encoder stopped unexpectedly.")
+                return
+            }
+            failed = current
+            snapshotPauseOffsetMs = current?.pauseOffsetMs ?: 0L
         }
-        if (projection == null || virtualDisplay == null || recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
-            Log.e(TAG, "capture segment stopped unexpectedly and cannot recover (attempts=$recoveryAttempts)")
-            CaptureSession.onCaptureInterrupted("Screen capture encoder stopped unexpectedly.")
-            return@synchronized
-        }
-        recoveryAttempts++
-        Log.w(TAG, "recovering encoder on live virtual display (attempt $recoveryAttempts)")
-        // The failed segment's microphone and camera recorder are still holding
-        // their resources: drain/release them before the replacement starts
-        // its own, otherwise the new track fails because the old one is active
-        // and the old file never gets its index written. Its screen file stays
-        // in the join; the camera part is counted like any other segment's.
-        current?.let { failed ->
-            failed.microphone?.let { microphone ->
+        // Phase 2, outside the lock: drain/release the failed segment's
+        // microphone and camera recorder before the replacement starts its
+        // own, otherwise the new track fails because the old one is active
+        // and the old file never gets its index written. Its screen file
+        // stays in the join; the camera part is counted like any other
+        // segment's (in phase 3, under the lock, via recordCameraTrackOutcome).
+        var cameraHandle: CameraBubble.TrackHandle? = null
+        var cameraStopped = false
+        failed?.let { segment ->
+            segment.microphone?.let { microphone ->
                 // Stop at the failed segment's boundary and bound the wait so
                 // the audio device is released before the replacement starts.
-                if (failed.endedMonoUs > 0L) microphone.requestStop(failed.endedMonoUs)
+                if (segment.endedMonoUs > 0L) microphone.requestStop(segment.endedMonoUs)
                 else microphone.requestStop()
                 if (!microphone.finished.await(SEGMENT_DRAIN_TIMEOUT_S, TimeUnit.SECONDS)) {
-                    Log.w(TAG, "microphone segment ${failed.index} did not drain before recovery")
+                    Log.w(TAG, "microphone segment ${segment.index} did not drain before recovery")
                 }
             }
-            failed.cameraTrack?.let { handle ->
-                if (!failed.cameraOutcomeRecorded) {
-                    failed.cameraOutcomeRecorded = true
+            segment.cameraTrack?.let { handle ->
+                if (!segment.cameraOutcomeRecorded) {
+                    segment.cameraOutcomeRecorded = true
                     CameraBubble.stopTrackSegment(handle)
-                    val stopped = handle.stopped.await(SEGMENT_DRAIN_TIMEOUT_S, TimeUnit.SECONDS)
-                    recordCameraTrackOutcome(failed.index, handle, stopped)
+                    cameraStopped = handle.stopped.await(SEGMENT_DRAIN_TIMEOUT_S, TimeUnit.SECONDS)
+                    cameraHandle = handle
                 }
             }
         }
-        val recoveryPauseOffsetMs = TelemetryClient.currentPausedTotalMsOrNull(this)
-            ?: current?.pauseOffsetMs
-            ?: 0L
-        val replacement = startSegment(recoveryPauseOffsetMs)
-        if (replacement == null) {
-            CaptureSession.onCaptureInterrupted(
-                encoderFailureMessage("Could not recover the screen capture encoder."),
-            )
+        // Phase 3, under captureLock again: re-validate (a pause/stop/resume
+        // may have won the race while the drains ran), count the camera
+        // outcome, and start the replacement segment.
+        synchronized(captureLock) {
+            if (!recording || paused || stopping) return@synchronized
+            val current = synchronized(segments) { segments.lastOrNull() }
+            // A newer live segment (resume/rotation) already superseded the
+            // failed one; starting another would double-capture.
+            if (current != null && current !== failed && !current.failedUnexpectedly) {
+                return@synchronized
+            }
+            if (projection == null || virtualDisplay == null || recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+                Log.e(TAG, "capture segment stopped unexpectedly and cannot recover (attempts=$recoveryAttempts)")
+                CaptureSession.onCaptureInterrupted("Screen capture encoder stopped unexpectedly.")
+                return@synchronized
+            }
+            recoveryAttempts++
+            Log.w(TAG, "recovering encoder on live virtual display (attempt $recoveryAttempts)")
+            cameraHandle?.let { handle ->
+                recordCameraTrackOutcome(failed!!.index, handle, cameraStopped)
+            }
+            val recoveryPauseOffsetMs = TelemetryClient.currentPausedTotalMsOrNull(this)
+                ?: snapshotPauseOffsetMs
+            val replacement = startSegment(recoveryPauseOffsetMs)
+            if (replacement == null) {
+                CaptureSession.onCaptureInterrupted(
+                    encoderFailureMessage("Could not recover the screen capture encoder."),
+                )
+            }
         }
     }
 

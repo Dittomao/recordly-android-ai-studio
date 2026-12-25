@@ -84,24 +84,59 @@ if ($needsRenderer) {
     }
 }
 
-# Gradle can report assembleDebug up-to-date when only assets changed, leaving
-# the previous renderer in the APK. If the asset tree is newer than the APK,
-# drop the asset-merge and packaging outputs so the next build re-merges and
-# repackages. Kotlin and other incremental outputs are untouched.
-$debugApk = Join-Path $androidRoot 'app\build\outputs\apk\debug\app-debug.apk'
-if (@($Tasks) -contains ':app:assembleDebug') {
+# Gradle can report package tasks up-to-date when only assets changed, leaving
+# the previous renderer in the APK/AAB. If the asset tree is newer than the
+# requested output, drop that variant's asset-merge and packaging outputs so
+# the next build re-merges and repackages. Kotlin and other incremental
+# outputs are untouched. Release targets are handled exactly like debug:
+# assembleRelease owns the release APK, bundleRelease owns the release AAB,
+# and both share the mergeReleaseAssets output.
+$packageTargets = @(
+    @{
+        Task = ':app:assembleDebug'
+        Label = 'debug APK'
+        Output = Join-Path $androidRoot 'app\build\outputs\apk\debug\app-debug.apk'
+        Cleanup = @(
+            (Join-Path $androidRoot 'app\build\intermediates\assets\debug\mergeDebugAssets'),
+            (Join-Path $androidRoot 'app\build\intermediates\apk\debug')
+        )
+    },
+    @{
+        Task = ':app:assembleRelease'
+        Label = 'release APK'
+        Output = Join-Path $androidRoot 'app\build\outputs\apk\release\app-release.apk'
+        Cleanup = @(
+            (Join-Path $androidRoot 'app\build\intermediates\assets\release\mergeReleaseAssets'),
+            (Join-Path $androidRoot 'app\build\intermediates\apk\release')
+        )
+    },
+    @{
+        Task = ':app:bundleRelease'
+        Label = 'release AAB'
+        Output = Join-Path $androidRoot 'app\build\outputs\bundle\release\app-release.aab'
+        Cleanup = @(
+            (Join-Path $androidRoot 'app\build\intermediates\assets\release\mergeReleaseAssets'),
+            (Join-Path $androidRoot 'app\build\intermediates\bundle\release'),
+            (Join-Path $androidRoot 'app\build\outputs\bundle\release\app-release.aab')
+        )
+    }
+)
+foreach ($target in $packageTargets) {
+    if (@($Tasks) -notcontains $target.Task) { continue }
     $newestAsset = Get-ChildItem -LiteralPath $rendererAssets -Recurse -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    $apkTime = if (Test-Path -LiteralPath $debugApk) {
-        (Get-Item -LiteralPath $debugApk).LastWriteTimeUtc
+    $outputPath = $target.Output
+    $outputTime = if (Test-Path -LiteralPath $outputPath) {
+        (Get-Item -LiteralPath $outputPath).LastWriteTimeUtc
     } else {
         $null
     }
-    if (-not $apkTime -or ($newestAsset -and $newestAsset.LastWriteTimeUtc -gt $apkTime)) {
-        Write-Host 'Renderer assets are newer than the debug APK; forcing repackage...'
-        Remove-Item -Recurse -Force (Join-Path $androidRoot 'app\build\intermediates\assets\debug\mergeDebugAssets') -ErrorAction SilentlyContinue
-        Remove-Item -Recurse -Force (Join-Path $androidRoot 'app\build\intermediates\apk\debug') -ErrorAction SilentlyContinue
-        Remove-Item -Force $debugApk -ErrorAction SilentlyContinue
+    if (-not $outputTime -or ($newestAsset -and $newestAsset.LastWriteTimeUtc -gt $outputTime)) {
+        Write-Host "Renderer assets are newer than the $($target.Label); forcing repackage..."
+        foreach ($path in @($target.Cleanup)) {
+            Remove-Item -Recurse -Force $path -ErrorAction SilentlyContinue
+        }
+        Remove-Item -Force $outputPath -ErrorAction SilentlyContinue
     }
 }
 

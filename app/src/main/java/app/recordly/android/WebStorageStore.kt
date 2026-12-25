@@ -25,6 +25,16 @@ class WebStorageStore(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * Running total of stored chars (keys + string values), maintained
+     * incrementally by every mutation so writes never rescan [prefs.all].
+     * `-1` means "not yet computed": the first write derives it from the
+     * persisted prefs with the same formula the old per-write scan used, so
+     * totals (and therefore accept/refuse decisions) are unchanged.
+     * Guarded by this instance's monitor (all entry points synchronized).
+     */
+    private var totalChars = -1
+
     /** The whole store as one JSON object string (`"{}"` when empty). */
     @Synchronized
     fun snapshot(): String {
@@ -42,27 +52,58 @@ class WebStorageStore(context: Context) {
             Log.w(TAG, "refusing oversized web-storage value for key '${key.take(64)}' (${value.length} chars)")
             return
         }
-        var total = key.length + value.length
-        for ((existingKey, existingValue) in prefs.all) {
-            if (existingKey == key) continue
-            total += existingKey.length + (existingValue as? String)?.length.orZero()
-        }
-        if (total > MAX_TOTAL_CHARS) {
+        val currentTotal = totalCharsLocked()
+        val replacedChars = storedCharsFor(key)
+        val nextTotal = currentTotal - replacedChars + key.length + value.length
+        if (nextTotal > MAX_TOTAL_CHARS) {
             Log.w(TAG, "refusing web-storage write over the ${MAX_TOTAL_CHARS}-char budget")
             return
         }
         prefs.edit().putString(key, value).apply()
+        totalChars = nextTotal
     }
 
     @Synchronized
     fun removeItem(key: String) {
         if (key.isEmpty()) return
+        val removedChars = storedCharsFor(key)
         prefs.edit().remove(key).apply()
+        if (totalChars >= 0) {
+            totalChars = (totalChars - removedChars).coerceAtLeast(0)
+        }
     }
 
     @Synchronized
     fun clear() {
         prefs.edit().clear().apply()
+        totalChars = 0
+    }
+
+    /**
+     * The tracked total, derived from the persisted prefs on first use with
+     * the exact accounting the previous per-write scan applied (every key,
+     * plus the length of string values only).
+     */
+    private fun totalCharsLocked(): Int {
+        if (totalChars < 0) {
+            var total = 0
+            for ((existingKey, existingValue) in prefs.all) {
+                total += existingKey.length + (existingValue as? String)?.length.orZero()
+            }
+            totalChars = total
+        }
+        return totalChars
+    }
+
+    /**
+     * Chars currently stored under [key] with the same accounting as
+     * [totalCharsLocked]: key + string-value length, key alone for a
+     * non-string entry, 0 when absent. One lookup, never a full scan.
+     */
+    private fun storedCharsFor(key: String): Int {
+        if (!prefs.contains(key)) return 0
+        val value = runCatching { prefs.getString(key, null) }.getOrNull()
+        return key.length + value?.length.orZero()
     }
 
     private fun Int?.orZero(): Int = this ?: 0

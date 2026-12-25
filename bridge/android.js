@@ -24,6 +24,27 @@
 	// then mirror every later mutation back. Only `window.localStorage`
 	// mirrors: the wrappers sit on the shared `Storage.prototype`, so the
 	// identity check inside is what keeps `sessionStorage` untouched.
+	//
+	// Every native (synchronous JNI) call below can throw — a dead host
+	// binding, a failed preferences write. Mirroring must never throw
+	// into the app's own localStorage call, but it must not fail silently
+	// either: log the first failure per context so it reaches logcat.
+	var loggedStorageFailures = {};
+	function logStorageMirrorFailure(context, error) {
+		if (loggedStorageFailures[context]) return;
+		loggedStorageFailures[context] = true;
+		try {
+			if (typeof console !== "undefined" && console && (console.warn || console.error)) {
+				var log = console.warn || console.error;
+				log.call(
+					console,
+					"[bridge] web storage mirror failed (" + context + "):",
+					error && error.message ? error.message : error,
+				);
+			}
+		} catch (_) {}
+	}
+
 	try {
 		if (typeof host.readWebStorageSnapshot === "function" &&
 			typeof Storage !== "undefined" && window.localStorage) {
@@ -39,55 +60,68 @@
 							if (localStorageRef.getItem(key) === null) {
 								originalSetItem.call(localStorageRef, key, String(snapshot[key]));
 							}
-						} catch (_) {}
+						} catch (error) {
+							logStorageMirrorFailure("seed", error);
+						}
 					});
 				}
-			} catch (_) {
+			} catch (error) {
 				// A malformed snapshot must not block the mirror below.
+				logStorageMirrorFailure("snapshot", error);
 			}
-			function mirrorWrapper(original, mirror, apply) {
+			function mirrorWrapper(original, mirror, apply, context) {
 				if (!mirror || !original || original.__recordlyWebStorageMirror) return;
 				try {
 					var wrapped = function () {
 						var result = original.apply(this, arguments);
 						if (this === localStorageRef) {
-							try { apply(mirror, arguments); } catch (_) {}
+							try { apply(mirror, arguments); } catch (error) {
+								logStorageMirrorFailure(context || "mirror", error);
+							}
 						}
 						return result;
 					};
 					wrapped.__recordlyWebStorageMirror = true;
 					return wrapped;
-				} catch (_) {
+				} catch (error) {
+					logStorageMirrorFailure((context || "mirror") + " install", error);
 					return null;
 				}
 			}
 			if (typeof host.setWebStorageItem === "function") {
 				var setWrapper = mirrorWrapper(originalSetItem, host.setWebStorageItem, function (mirror, args) {
 					mirror.call(host, String(args[0]), String(args[1]));
-				});
+				}, "setItem");
 				if (setWrapper) {
-					try { Storage.prototype.setItem = setWrapper; } catch (_) {}
+					try { Storage.prototype.setItem = setWrapper; } catch (error) {
+						logStorageMirrorFailure("setItem install", error);
+					}
 				}
 			}
 			if (typeof host.removeWebStorageItem === "function") {
 				var removeWrapper = mirrorWrapper(originalRemoveItem, host.removeWebStorageItem, function (mirror, args) {
 					mirror.call(host, String(args[0]));
-				});
+				}, "removeItem");
 				if (removeWrapper) {
-					try { Storage.prototype.removeItem = removeWrapper; } catch (_) {}
+					try { Storage.prototype.removeItem = removeWrapper; } catch (error) {
+						logStorageMirrorFailure("removeItem install", error);
+					}
 				}
 			}
 			if (typeof host.clearWebStorage === "function") {
 				var clearWrapper = mirrorWrapper(originalClear, host.clearWebStorage, function (mirror) {
 					mirror.call(host);
-				});
+				}, "clear");
 				if (clearWrapper) {
-					try { Storage.prototype.clear = clearWrapper; } catch (_) {}
+					try { Storage.prototype.clear = clearWrapper; } catch (error) {
+						logStorageMirrorFailure("clear install", error);
+					}
 				}
 			}
 		}
-	} catch (_) {
+	} catch (error) {
 		// Storage unavailable on this origin: keep the native behavior.
+		logStorageMirrorFailure("unavailable", error);
 	}
 
 	// Android Back is a navigation stack, not an app exit:
@@ -162,11 +196,16 @@
 		return event.defaultPrevented;
 	}
 
+	// Back targets are matched only on locale-independent hooks
+	// (data-slot / data-cut-* / data-export-cancel / ARIA roles): visible
+	// button text and aria-labels are localized, so matching English
+	// labels ('Close', 'Cancel') would silently stop working in other
+	// languages. Surfaces without a structural close hook still dismiss
+	// through the role="dialog" Escape path below.
 	function backModalTarget(homeVisible) {
 		var triggers = document.querySelectorAll(
 			"[data-slot='modal-close-trigger'], [data-slot='modal-close'], " +
-				"[data-cut-close], [data-cut-back], " +
-				"button[aria-label='Close'], button[aria-label='Cancel']",
+				"[data-cut-close], [data-cut-back]",
 		);
 		for (var index = triggers.length - 1; index >= 0; index -= 1) {
 			var trigger = triggers[index];
@@ -202,8 +241,7 @@
 		// the standard modal close trigger.
 		var ownClose = backFirstVisible(
 			overlay,
-			"[data-slot='modal-close-trigger'], [data-slot='modal-close'], " +
-				"button[aria-label='Close'], button[aria-label='Cancel']",
+			"[data-slot='modal-close-trigger'], [data-slot='modal-close']",
 		);
 		if (backClick(ownClose)) return true;
 		// The inline rename field closes on Escape in its own input handler.
@@ -291,14 +329,12 @@
 			}
 			var exportCancel = null;
 			try {
-				if (exportNode.matches &&
-					exportNode.matches("[data-export-cancel], button[aria-label='Cancel export'], button[aria-label='Cancel']")) {
+				if (exportNode.matches && exportNode.matches("[data-export-cancel]")) {
 					exportCancel = exportNode;
 				}
 			} catch (_) {}
 			if (!exportCancel) {
-				exportCancel = backFirstVisible(exportNode,
-					"[data-export-cancel], button[aria-label='Cancel export'], button[aria-label='Cancel']");
+				exportCancel = backFirstVisible(exportNode, "[data-export-cancel]");
 			}
 			// Blocked for the gesture: no slide-away preview while an export
 			// runs. The commit still clicks Cancel, which only opens the
@@ -398,7 +434,12 @@
 			clearPreview(state);
 		}
 		if (!remaining) finish();
-		else Promise.all(state.animations.map(function (a) { return a.finished; })).then(finish, function () {});
+		// A cancelled/interrupted animation rejects its `finished` promise
+		// (AbortError). Settling must still complete — finish() re-checks
+		// the live Back target before dismissing and always clears the
+		// preview — so a rejection settles exactly like a fulfilment
+		// instead of stranding the preview (and eating the Back press).
+		else Promise.all(state.animations.map(function (a) { return a.finished; })).then(finish, finish);
 	}
 
 	window.__recordlyBackPreview = {
@@ -575,16 +616,41 @@
 			// Serialize the session's lifecycle transitions on the JS bridge thread.
 			// The general worker pool can finish a quick stop before its start.
 			if (method === "setExportInProgress" && typeof host.setExportActive === "function") {
+				// A native failure here must reach the caller as a failure:
+				// bridge.js turns the reject into `{success:false}` for this
+				// mutating method. Reporting success would leave the export
+				// session believing foreground protection is on when the
+				// service was never started (or never stopped).
+				function rejectExportActive(error) {
+					var message = error && error.message ? String(error.message) : String(error || "setExportActive failed");
+					try {
+						if (typeof console !== "undefined" && console && console.warn) {
+							console.warn("[bridge] setExportActive failed:", message);
+						}
+					} catch (_) {}
+					if (typeof window.__recordlyNativeReject === "function") {
+						window.__recordlyNativeReject(String(id), message);
+					} else if (typeof window.__recordlyNativeResolve === "function") {
+						window.__recordlyNativeResolve(
+							String(id),
+							JSON.stringify({ __error: message }),
+						);
+					}
+				}
 				var active = false;
 				try {
 					var parsed = JSON.parse(argsJson);
 					active = Array.isArray(parsed) && parsed[0] === true;
-				} catch (_) {
-					active = false;
+				} catch (error) {
+					rejectExportActive(error);
+					return;
 				}
 				try {
 					host.setExportActive(active);
-				} catch (_) {}
+				} catch (error) {
+					rejectExportActive(error);
+					return;
+				}
 				if (typeof window.__recordlyNativeResolve === "function") {
 					window.__recordlyNativeResolve(String(id), '{"success":true}');
 				}

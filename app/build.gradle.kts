@@ -65,6 +65,10 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // arm64-v8a only: the bundled whisper.cpp native binding is arm64
+        // (and Play requires 64-bit), so other ABIs would ship a broken
+        // captions engine. Dropping them also stops duplicate .so packaging.
+        ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(localProp("tapswoop.firebaseApiKey")))
         buildConfigField(
             "String",
@@ -167,15 +171,23 @@ android {
     }
 
     packaging {
-        resources.excludes += setOf(
-            "META-INF/*.kotlin_module",
-            "META-INF/LICENSE*",
-            "META-INF/NOTICE*",
-        )
+        resources {
+            // Per-module Kotlin metadata never collides; excluding it is safe.
+            excludes += "META-INF/*.kotlin_module"
+            // Library LICENSE/NOTICE files must ship (attribution), but many
+            // dependencies carry same-named copies that would fail packaging
+            // as duplicates. pickFirsts keeps one copy of each instead of
+            // stripping every license file from the APK/AAB.
+            pickFirsts += setOf(
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+            )
+        }
     }
 
     lint {
-        abortOnError = false
+        // :app:lintDebug is clean (0 errors); warnings stay non-fatal.
+        abortOnError = true
     }
 }
 

@@ -19,6 +19,18 @@ class AccountDeletionTest {
     }
 
     @Test
+    fun feedbackDeletesAreChunkedIntoFirestoreBatchSizedGroups() {
+        assertEquals(emptyList<Int>(), AccountDeletion.batchSizes(0))
+        assertEquals(listOf(1), AccountDeletion.batchSizes(1))
+        assertEquals(listOf(500), AccountDeletion.batchSizes(500))
+        assertEquals(listOf(500, 1), AccountDeletion.batchSizes(501))
+        assertEquals(listOf(500, 500, 200), AccountDeletion.batchSizes(1200))
+        // No batch ever exceeds Firestore's 500-operation limit.
+        assertTrue(AccountDeletion.batchSizes(10_001).all { it in 1..500 })
+        assertEquals(10_001, AccountDeletion.batchSizes(10_001).sum())
+    }
+
+    @Test
     fun feedbackCleanupOnlySucceedsWhenEveryDocumentWasRemoved() {
         assertTrue(AccountDeletion.FeedbackCleanup(deleted = 3, failed = 0, performed = true).ok)
         assertTrue(AccountDeletion.FeedbackCleanup(deleted = 0, failed = 0, performed = true).ok)

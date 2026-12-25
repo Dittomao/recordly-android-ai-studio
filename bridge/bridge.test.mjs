@@ -7,6 +7,7 @@ const source = readFileSync(new URL("./bridge.js", import.meta.url), "utf8");
 
 function createBridge({ handleNative, fetch, token, getSync, subscribe, globals, epoch } = {}) {
 	const calls = [];
+	const logs = [];
 	const storage = new Map();
 	const window = {
 		__recordlyPlatform: "win32",
@@ -43,12 +44,15 @@ function createBridge({ handleNative, fetch, token, getSync, subscribe, globals,
 			removeItem: (key) => storage.delete(key),
 		},
 		fetch,
-		console: { warn() {}, error() {} },
+		console: {
+			warn: (...args) => logs.push(args),
+			error: (...args) => logs.push(args),
+		},
 		ArrayBuffer,
 		Uint8Array,
 		...(globals || {}),
 	});
-	return { api: window.electronAPI, calls, window };
+	return { api: window.electronAPI, calls, window, logs };
 }
 
 function fakeTimers() {
@@ -462,4 +466,172 @@ test("a failed or empty bridge token read retries on the next request", async ()
 	await api.writeExportStreamChunk("s", 3, new Uint8Array([1]));
 	assert.equal(reads, 3, "a valid token is cached");
 	assert.ok(posts[3].endsWith("&token=tok-9"));
+});
+
+// ---------------------------------------------------------------------------
+// Pre-Play fix pass: export timeouts, fail-closed fallbacks, token redaction
+// ---------------------------------------------------------------------------
+
+test("export finalize and native export finish use the long timeout", async () => {
+	const timers = fakeTimers();
+	const { api } = createBridge({
+		handleNative: () => new Promise(() => {}),
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const finalize = api.finalizeExportedVideo({ tempPath: "/tmp/t.mp4", fileName: "movie.mp4" });
+	const nativeFinish = api.nativeVideoExportFinish({ sessionId: "s1" });
+	const staticLayout = api.nativeStaticLayoutExport({ sessionId: "s1" });
+	const gif = api.optimizeGif("gif-1", new ArrayBuffer(4));
+	assert.equal(timers.active.size, 4);
+	for (const timer of timers.active.values()) {
+		assert.equal(timer.ms, 10 * 60 * 1000);
+	}
+	for (const timer of timers.active.values()) timer.callback();
+	assert.match((await finalize).error, /native call timed out: finalizeExportedVideo/);
+	assert.match((await nativeFinish).error, /native call timed out: nativeVideoExportFinish/);
+	assert.match((await staticLayout).error, /native call timed out: nativeStaticLayoutExport/);
+	assert.match((await gif).error, /native call timed out: optimizeGif/);
+});
+
+test("path-only muxExportedVideoAudioFromPath crosses native with the long timeout", async () => {
+	const timers = fakeTimers();
+	const { api, calls } = createBridge({
+		handleNative: () => new Promise(() => {}),
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const call = api.muxExportedVideoAudioFromPath("/tmp/video.mp4", {
+		audioMode: "copy-source",
+		audioSourcePath: "/tmp/audio.m4a",
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].method, "muxExportedVideoAudioFromPath");
+	assert.equal(timers.active.size, 1);
+	const [timer] = [...timers.active.values()];
+	assert.equal(timer.ms, 10 * 60 * 1000);
+	timer.callback();
+	const result = await call;
+	assert.equal(result.success, false);
+	assert.match(result.error, /native call timed out: muxExportedVideoAudioFromPath/);
+});
+
+test("byte-carrying mux calls still never cross the JSON transport", async () => {
+	const { api, calls } = createBridge({
+		handleNative: () => ({ success: true }),
+	});
+	const fromPath = await api.muxExportedVideoAudioFromPath("/tmp/video.mp4", {
+		audioMode: "edited-track",
+		editedAudioData: new ArrayBuffer(8),
+	});
+	assert.equal(fromPath.success, false);
+	assert.match(fromPath.error, /binary transport unavailable: muxExportedVideoAudioFromPath/);
+	const fromBuffer = await api.muxExportedVideoAudio(new ArrayBuffer(8), { audioMode: "copy-source" });
+	assert.equal(fromBuffer.success, false);
+	assert.match(fromBuffer.error, /binary transport unavailable: muxExportedVideoAudio/);
+	assert.deepEqual(calls, []);
+});
+
+test("permission statuses fail closed on a real native error instead of reporting granted", async () => {
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method + " exploded"); },
+	});
+	const screen = await api.getScreenRecordingPermissionStatus();
+	assert.equal(screen.success, false);
+	assert.equal(screen.status, "denied");
+	assert.match(screen.error, /getScreenRecordingPermissionStatus exploded/);
+
+	const media = await api.getMediaPermissionStatus();
+	assert.equal(media.success, false);
+	assert.equal(media.microphone, "denied");
+	assert.equal(media.camera, "denied");
+
+	const accessibility = await api.getAccessibilityPermissionStatus();
+	assert.equal(accessibility.success, false);
+	assert.equal(accessibility.trusted, false);
+});
+
+test("permission statuses never report granted even for an unimplemented native method", async () => {
+	// Kotlin's unimplemented signal is an error whose message is the method
+	// name; a fabricated `granted` is not a neutral fallback for these.
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method); },
+	});
+	const screen = await api.getScreenRecordingPermissionStatus();
+	assert.equal(screen.success, false);
+	assert.notEqual(screen.status, "granted");
+});
+
+test("settings and navigation side effects surface native failures instead of dev success", async () => {
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method + " exploded"); },
+	});
+	const cases = [
+		["openAccessibilityPreferences", []],
+		["openScreenRecordingPreferences", []],
+		["openMediaPermissionPreferences", []],
+		["showRecordingPermissions", []],
+		["openProjectsDirectory", []],
+		["openRecordingsFolder", []],
+		["openLoadingRecordingEditor", []],
+		["showProjectDashboard", []],
+		["switchToEditor", []],
+	];
+	for (const [method, args] of cases) {
+		const result = await api[method](...args);
+		assert.equal(result.success, false, method);
+		assert.match(result.error, /native call failed: /, method);
+	}
+});
+
+test("boolean side effects return false (not a truthy object) on a real native error", async () => {
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method + " exploded"); },
+	});
+	assert.equal(await api.authStorageAvailable(), false);
+	assert.equal(await api.showOnboardingWindow({ preview: false }), false);
+	assert.equal(await api.closeOnboardingWindow(), false);
+});
+
+test("genuinely unimplemented native methods keep their documented dev fallback", async () => {
+	// Kotlin signals unimplemented with message === method name.
+	const { api } = createBridge({
+		handleNative: (method) => { throw new Error(method); },
+	});
+	assert.equal(await api.authStorageAvailable(), true);
+	assert.equal(await api.showOnboardingWindow({ preview: false }), true);
+	const announcements = await api.getAnnouncements();
+	assert.equal(announcements.success, true);
+	assert.deepEqual([...announcements.announcements], []);
+	const summary = await api.getUpdateStatusSummary();
+	assert.equal(summary.status, "idle");
+});
+
+test("result-bytes fetch failures redact loopback tokens from logs", async () => {
+	const secret = "s3cr3t-loopback-token";
+	const { api, logs } = createBridge({
+		token: secret,
+		handleNative: () => ({
+			success: true,
+			url: `http://127.0.0.1:41234/media/image.png?x=1&token=${secret}&t=${secret}`,
+		}),
+		fetch: async () => { throw new Error("network down"); },
+	});
+	const result = await api.readLocalFile("/private/image.png");
+	assert.equal(result.success, false);
+	const logged = logs.map((args) => args.map(String).join(" ")).join("\n");
+	assert.ok(!logged.includes(secret), "loopback token must not reach the log");
+	assert.match(logged, /\[redacted\]/);
+	assert.match(logged, /media\/image\.png/);
+});
+
+test("export chunk failures redact loopback tokens from the returned error", async () => {
+	const secret = "s3cr3t-loopback-token";
+	const { api } = createBridge({
+		token: secret,
+		handleNative: () => ({ success: true }),
+		fetch: async (url) => { throw new Error("POST failed: " + url); },
+	});
+	const result = await api.writeExportStreamChunk("s", 0, new Uint8Array([1]));
+	assert.equal(result.success, false);
+	assert.ok(!result.error.includes(secret), "loopback token must not reach the caller-visible error");
+	assert.match(result.error, /\[redacted\]/);
 });

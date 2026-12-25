@@ -1,0 +1,110 @@
+TapSwoop 0.1.0 — Third-party notices
+=====================================
+Effective December 26, 2026 · app.tapswoop.android · Developer: Shreyas Neerubhavi
+
+Hosted copy: https://tapswoop-android.web.app/licenses
+
+TapSwoop is a modified version of the open-source Recordly editor.
+
+1. Recordly / TapSwoop renderer — AGPL-3.0
+   GNU Affero General Public License v3.0.
+   Upstream Recordly: https://github.com/webadderallorg/Recordly
+   TapSwoop modified corresponding source:
+     https://github.com/Dittomao/recordly-android
+   See LICENSE.md in that repository for the full licence text.
+
+2. Sileo 0.1.6 (floating recorder setup) — MIT
+   https://github.com/hiaaryan/sileo (vendored commit b70fd826537dcdf0329e55f1e9ab208a66b61c79)
+   MIT License. Copyright (c) hiaaryan (Sileo contributors).
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+3. Liquid Glass UI — MIT
+   https://github.com/bilalgursen/liquid-glass
+   Copied-verbatim engine/layer/gather/sweep files (MIT as stated in-file).
+
+4. Glisse — MIT
+   https://github.com/0kzh/glisse (bezel-bend optics; MIT as stated in source).
+
+5. Glass-HQ liquid-glass 0.0.2 — MIT
+   https://github.com/Glass-HQ/liquid-glass (MIT as stated in source).
+
+6. Liquid Glass Studio — MIT
+   https://github.com/iyinchao/liquid-glass-studio (MIT as stated in source).
+
+7. Distortion Waves 0.1.0 — MIT
+   https://github.com/Jakubantalik/Libraries.dev (packages/distortion-waves)
+   MIT License. Copyright (c) 2026 Jakub Antalik.
+
+8. Bencho — MIT
+   https://bencho.dev/licence
+   Assignees, Liquid toggle, Toast stack, Image compare, Wake slider,
+   One-time code and related components (MIT as stated in component headers).
+
+9. @lumesec/effort-slider (LumeSec Elements) — MIT
+   https://elements.lumesec.ai/components/interaction/ultracode-slider
+   MIT License. Copyright (c) 2026 LumeSec Technologies GmbH.
+   License page: https://elements.lumesec.ai/docs/license
+
+10. Uiverse.io "smart-emu-83" — MIT
+    https://uiverse.io/vinodjangid07/smart-emu-83
+    MIT License. Copyright (c) vinodjangid07 (Vinod Jangid).
+
+11. whisper.cpp / whisper-android — MIT
+    https://github.com/ggerganov/whisper.cpp
+    Prebuilt binding dev.ffmpegkit-maintained:whisper-android 1.0.0
+    (package licence metadata: MIT,
+     https://github.com/ffmpegkit-maintained/whisper).
+    Caption model files are downloaded separately on-device when requested;
+    they are not bundled with the app.
+
+12. Upstream Recordly notices (summary; full texts in upstream
+    THIRD_PARTY_NOTICES.md)
+    - OpenScreen: MIT, Copyright (c) 2025 Siddharth Vaddem.
+    - Voom share worker: MIT, Copyright (c) 2026 Aritro Paul.
+    - Liquid Glass React displacement approach: MIT, Copyright 2025 MAX ROVENSKY.
+    - Glass Icon Reveal: MIT, Copyright (c) 2026 Zanwei Guo.
+    - Solar Icons (480 Design): CC BY 4.0.
+    - DM Sans: SIL Open Font License 1.1 (Copyright 2014 The DM Sans Project Authors).
+    - TikTok Sans: SIL Open Font License 1.1 (Copyright 2024 TikTok Inc.).
+    - Parakeet captions: NVIDIA Parakeet TDT 0.6B v3 model CC BY 4.0;
+      sherpa-onnx runtime Apache-2.0. (Android builds use whisper.cpp.)
+    - Community cursor themes: upstream GPL-2.0/GPL-3.0 per theme.
+    - FFmpeg/FFprobe (desktop): see https://ffmpeg.org/legal.html
+
+13. Firebase / Google Play services SDKs
+    Firebase Authentication, Google Analytics for Firebase, Firebase
+    Crashlytics, Cloud Firestore, Android Credential Manager / Google ID,
+    Play In-App Review — provided by Google under Google's terms and the
+    licences published for each SDK. See https://firebase.google.com/terms
+    No separate open-source licence is asserted for proprietary Google Play
+    services components.
+
+14. Logos and trademarks
+    Official provider/platform logos shown for identification are unmodified;
+    trademarks belong to their respective owners (Google/Microsoft sign-in
+    logos; X/Reddit testimonial logos; Visa/Mastercard, Apple Pay, Google Pay
+    and Link payment marks in the pricing UI; Google Play prism used
+    referentially). Inclusion does not imply endorsement.
+
+15. Other packaged dependencies
+    Other JavaScript/native packages retain their own licences. The inventory
+    is recorded in the source repository (package.json/lockfiles and upstream
+    THIRD_PARTY_NOTICES.md).
+
+Questions: Shreyas Neerubhavi (TapSwoop) — neerubhavidittomao@gmail.com
+Privacy: https://tapswoop-android.web.app/privacy
+Terms:   https://tapswoop-android.web.app/terms

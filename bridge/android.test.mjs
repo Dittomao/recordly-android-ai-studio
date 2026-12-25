@@ -55,12 +55,15 @@ function makeStorageClass() {
     };
 }
 
-function storageHarness({ snapshot = '{}', seed = {} } = {}) {
+function storageHarness({
+    snapshot = '{}', seed = {}, setWebStorageItem, readWebStorageSnapshot,
+} = {}) {
     const StorageClass = makeStorageClass();
     const local = new StorageClass();
     for (const [key, value] of Object.entries(seed)) local.map.set(key, value);
     const session = new StorageClass();
     const calls = { set: [], remove: [], clear: 0 };
+    const logs = [];
     const window = {
         navigator: {},
         localStorage: local,
@@ -69,14 +72,21 @@ function storageHarness({ snapshot = '{}', seed = {} } = {}) {
             getSync: () => JSON.stringify([]),
             invoke() {},
             subscribe() {},
-            readWebStorageSnapshot: () => snapshot,
-            setWebStorageItem: (key, value) => calls.set.push([key, value]),
+            readWebStorageSnapshot: readWebStorageSnapshot || (() => snapshot),
+            setWebStorageItem: setWebStorageItem || ((key, value) => calls.set.push([key, value])),
             removeWebStorageItem: (key) => calls.remove.push(key),
             clearWebStorage: () => { calls.clear += 1; },
         },
     };
-    vm.runInNewContext(source, { window, Storage: StorageClass });
-    return { window, local, session, calls };
+    vm.runInNewContext(source, {
+        window,
+        Storage: StorageClass,
+        console: {
+            warn: (...args) => logs.push(args),
+            error: (...args) => logs.push(args),
+        },
+    });
+    return { window, local, session, calls, logs };
 }
 
 test('web storage seeds missing native keys without overwriting local ones', () => {
@@ -118,6 +128,31 @@ test('a malformed web-storage snapshot does not break mirroring', () => {
     assert.deepEqual(calls.set, [['k', 'v']]);
 });
 
+test('a throwing native storage mirror is caught and logged without breaking localStorage', () => {
+    const { local, logs } = storageHarness({
+        setWebStorageItem: () => { throw new Error('JNI host dead'); },
+    });
+    assert.doesNotThrow(() => local.setItem('k', 'v'));
+    assert.equal(local.getItem('k'), 'v');
+    const logged = logs.map((args) => args.map(String).join(' ')).join('\n');
+    assert.match(logged, /web storage mirror failed \(setItem\)/);
+    assert.match(logged, /JNI host dead/);
+    // A repeated failure must not throw either (and logs only once).
+    assert.doesNotThrow(() => local.setItem('k2', 'v2'));
+    assert.equal(local.getItem('k2'), 'v2');
+    assert.equal(logs.length, 1);
+});
+
+test('a throwing native storage snapshot read is logged and mirroring still installs', () => {
+    const { local, calls, logs } = storageHarness({
+        readWebStorageSnapshot: () => { throw new Error('snapshot unavailable'); },
+    });
+    const logged = logs.map((args) => args.map(String).join(' ')).join('\n');
+    assert.match(logged, /web storage mirror failed \(snapshot\)/);
+    local.setItem('k', 'v');
+    assert.deepEqual(calls.set, [['k', 'v']]);
+});
+
 // ---------------------------------------------------------------------------
 // Tier 1.4 — Back during an active export, and session protection
 // ---------------------------------------------------------------------------
@@ -156,10 +191,11 @@ class FakeElement {
     }
 }
 
-const EXPORT_CANCEL_SELECTOR =
-    "[data-export-cancel], button[aria-label='Cancel export'], button[aria-label='Cancel']";
+const EXPORT_CANCEL_SELECTOR = "[data-export-cancel]";
 
-function backHarness({ exportNode = null, confirm = null, cancel = null, overlays = [] } = {}) {
+function backHarness({
+    exportNode = null, confirm = null, cancel = null, overlays = [], setExportActive,
+} = {}) {
     const bySelector = {
         "[data-tapswoop-onboarding]": [],
         ".cut-account-trigger[aria-expanded='true']": [],
@@ -183,7 +219,7 @@ function backHarness({ exportNode = null, confirm = null, cancel = null, overlay
             getSync: () => JSON.stringify([]),
             invoke() {},
             subscribe() {},
-            setExportActive: (active) => exportCalls.push(active),
+            setExportActive: setExportActive || ((active) => exportCalls.push(active)),
         },
     };
     const document = {
@@ -412,5 +448,92 @@ test('home-at-root observer skips layout reads while onboarding is open', () => 
     observers[0].callback([{ type: 'attributes' }]);
     assert.ok(rectReads > 0, 'closing onboarding resumes normal home-at-root checks');
     assert.deepEqual(rootCalls, [true]);
+});
+
+// ---------------------------------------------------------------------------
+// Pre-Play fix pass: settlePreview rejection, locale-safe Back, export errors
+// ---------------------------------------------------------------------------
+
+test('Back matching ignores English-only aria-labels and keeps the structural export cancel', () => {
+    const exportNode = new FakeElement('export');
+    const cancel = new FakeElement('cancel');
+    const { window } = backHarness({
+        exportNode,
+        // Only reachable through the old English aria-label selector.
+        cancel: null,
+    });
+    exportNode.queryMap = {
+        "[data-export-cancel], button[aria-label='Cancel export'], button[aria-label='Cancel']": [cancel],
+    };
+    exportNode.matchSelectors = new Set([
+        "[data-export-cancel], button[aria-label='Cancel export'], button[aria-label='Cancel']",
+    ]);
+    // No [data-export-cancel] control is mounted, so Back is swallowed
+    // (blocked) instead of clicking a button matched by its English label.
+    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(cancel.clicked, 0);
+});
+
+test('a rejected Back preview animation still settles and commits the dismiss', async () => {
+    const overlay = new FakeElement('overlay');
+    const { window } = backHarness({ overlays: [overlay] });
+    const animations = [];
+    overlay.animate = () => {
+        let rejectFinished;
+        const finished = new Promise((resolve, reject) => { rejectFinished = reject; });
+        const animation = {
+            currentTime: 0,
+            playbackRate: 1,
+            paused: true,
+            cancel() { this.cancelled = true; },
+            pause() { this.paused = true; },
+            play() { this.paused = false; },
+            finished,
+            rejectFinished,
+        };
+        animations.push(animation);
+        return animation;
+    };
+
+    window.__recordlyBackPreview.start(1);
+    assert.equal(animations.length, 2);
+    window.__recordlyBackPreview.progress(0.5);
+    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+
+    // The animation is interrupted: `finished` rejects with AbortError.
+    animations.forEach((a) => a.rejectFinished(new Error('AbortError')));
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(overlay.attrs['data-back-source'], undefined, 'preview state is cleared');
+    assert.ok(
+        overlay.events.some((event) => event.key === 'Escape'),
+        'the committed dismiss still runs',
+    );
+});
+
+test('setExportInProgress propagates a native failure instead of reporting success', () => {
+    const { window } = backHarness({
+        exportNode: new FakeElement('export'),
+        setExportActive: () => { throw new Error('export service unavailable'); },
+    });
+    const resolved = [];
+    const rejected = [];
+    window.__recordlyNativeResolve = (id, payload) => resolved.push([id, JSON.parse(payload)]);
+    window.__recordlyNativeReject = (id, message) => rejected.push([id, message]);
+    window.__recordlyNative.invoke('7', 'setExportInProgress', '[true]');
+    assert.deepEqual(resolved, []);
+    assert.deepEqual(rejected, [['7', 'export service unavailable']]);
+});
+
+test('setExportInProgress rejects malformed arguments without touching the export service', () => {
+    const { window, exportCalls } = backHarness({ exportNode: new FakeElement('export') });
+    const rejected = [];
+    window.__recordlyNativeResolve = () => { throw new Error('must not resolve'); };
+    window.__recordlyNativeReject = (id, message) => rejected.push([id, message]);
+    window.__recordlyNative.invoke('8', 'setExportInProgress', 'not json');
+    assert.deepEqual(exportCalls, []);
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0][0], '8');
 });
 

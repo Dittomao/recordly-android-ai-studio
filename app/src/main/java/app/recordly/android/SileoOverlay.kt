@@ -397,10 +397,23 @@ object SileoOverlay {
             }
         }
         val pause = hudPanelButton(app, if (hudPausedUi) "Resume" else "Pause") {
-            if (hudPausedUi) {
-                hudPauseExecutor.execute { CaptureSession.resume() }
-            } else {
-                hudPauseExecutor.execute { CaptureSession.pause() }
+            // Same coalescing lock as the page HUD buttons: taps while a
+            // pause/resume drain is in flight are dropped, not queued, so a
+            // double-tap cannot pause then immediately resume (or vice versa)
+            // from stale intent.
+            if (!hudToggleBusy.compareAndSet(false, true)) return@hudPanelButton
+            val resume = hudPausedUi
+            try {
+                hudPauseExecutor.execute {
+                    try {
+                        if (resume) CaptureSession.resume() else CaptureSession.pause()
+                    } finally {
+                        hudToggleBusy.set(false)
+                    }
+                }
+            } catch (error: RuntimeException) {
+                hudToggleBusy.set(false)
+                throw error
             }
             noteHudPanelActivity()
         }
@@ -834,6 +847,16 @@ object SileoOverlay {
     }
 
     fun openAccessibilitySettings(context: Context) {
+        // Route through the shared disclosure flow (which explains Tap focus
+        // before handing off to system settings) whenever an activity is
+        // available; callers sometimes pass the application context, so fall
+        // back to the attached activity, and only to a direct settings launch
+        // when no activity exists at all.
+        val activity = context as? Activity ?: activityRef?.get()
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            TapFocusDisclosure.open(activity)
+            return
+        }
         val intent = android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
@@ -895,7 +918,9 @@ object SileoOverlay {
             setOnLongClickListener { true }
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                    Log.d(TAG, "recorder console: ${message.message()}")
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "recorder console: ${message.message()}")
+                    }
                     return true
                 }
             }
@@ -903,7 +928,18 @@ object SileoOverlay {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
-                ): Boolean = !request.url.toString().startsWith(baseUrl)
+                ): Boolean {
+                    // Exact scheme/host/port match against the loopback origin,
+                    // mirroring MainActivity's navigationClient. A prefix
+                    // check would let `http://127.0.0.1:<port>.evil.com` or a
+                    // different loopback port load into a WebView that exposes
+                    // @JavascriptInterface bridges.
+                    val url = request.url
+                    val expectedPort = android.net.Uri.parse(baseUrl).port
+                    val local = url.scheme == "http" && url.host == "127.0.0.1" &&
+                        expectedPort > 0 && url.port == expectedPort
+                    return !local
+                }
 
                 override fun onRenderProcessGone(
                     view: WebView,
@@ -1165,7 +1201,10 @@ object SileoOverlay {
         @JavascriptInterface
         fun openTapFocusSettings() {
             main.post {
-                openAccessibilitySettings(entry.root.context.applicationContext)
+                // entry.root.context is the hosting activity (the WebView was
+                // created with it), so the disclosure flow can be shown;
+                // openAccessibilitySettings falls back safely without one.
+                openAccessibilitySettings(entry.root.context)
             }
         }
 
@@ -1611,6 +1650,7 @@ private fun WebSettings.configureForOverlay() {
     builtInZoomControls = false
     displayZoomControls = false
     mediaPlaybackRequiresUserGesture = true
+    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     cacheMode = WebSettings.LOAD_NO_CACHE
     userAgentString = "$userAgentString TapSwoopRecorder"
 }

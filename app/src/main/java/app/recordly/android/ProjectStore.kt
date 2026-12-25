@@ -360,6 +360,14 @@ class ProjectStore(
         return result
     }
 
+    /**
+     * Synchronized on this store's monitor (the same one [trash], [save] and
+     * [list] use) so a load can never interleave with a trash of the same
+     * project: without it, `load` could read a body, migrate its look, and
+     * re-mark it current after [trash] deleted it. Reentrant for the
+     * [loadCurrent] → `load` call.
+     */
+    @Synchronized
     fun load(path: String): JSONObject {
         val file = projectFile(path)
         if (file == null) {
@@ -392,6 +400,8 @@ class ProjectStore(
         }
     }
 
+    /** Synchronized with [load]/[trash]; see [load]. */
+    @Synchronized
     fun loadCurrent(): JSONObject {
         // Upstream's wording; the renderer surfaces `message` when there is no
         // active project to load.
@@ -553,7 +563,12 @@ class ProjectStore(
             .put("deleted", deleted).put("errors", errors))
     }
 
-    /** A library preview does not change the active project or capture session. */
+    /**
+     * A library preview does not change the active project or capture
+     * session. Synchronized with [load]/[trash] so a preview cannot expose
+     * media for a project being deleted underneath it.
+     */
+    @Synchronized
     fun preview(path: String): JSONObject {
         val file = projectFile(path)
             ?: return JSONObject().put("success", false).put("error", "Project is not in the library")

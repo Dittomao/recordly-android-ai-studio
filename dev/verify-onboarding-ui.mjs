@@ -702,9 +702,9 @@ try {
 				const ready = tour.locator(".cut-onboarding-permissions");
 				await ready.waitFor();
 				await ready.getByText("Tap focus", { exact: true }).waitFor();
-				await ready.getByText("Required for automatic zooms", { exact: false }).waitFor();
+				await ready.getByText("Optional. TapSwoop uses Android's Accessibility service", { exact: false }).waitFor();
 				await ready.getByText("Confirm", { exact: true }).waitFor();
-				assert.equal(await ready.getByText(/Optional/).count(), 0);
+				assert((await ready.getByText(/Optional\./).count()) > 0, "Tap focus copy must state it is optional");
 				assert.equal(await tour.getByRole("button", { name: "Skip", exact: true }).count(), 0,
 					"Onboarding must not offer Skip on Setup");
 				const start = tour.getByRole("button", { name: "Start recording", exact: true });

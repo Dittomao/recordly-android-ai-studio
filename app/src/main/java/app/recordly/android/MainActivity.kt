@@ -312,12 +312,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Crashlytics QA hooks: triggered only by explicit adb `am start` boolean
-        // extras, available in debug and release so the shipped R8 build's
-        // crash pipeline can be verified end to end.
-        if (intent?.getBooleanExtra("tapswoop.crashTest", false) == true) {
+        // extras, and gated on DEBUG builds only — the launch intent is
+        // exported, so release must never let another app crash the process
+        // or pollute Crashlytics with test reports.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("tapswoop.crashTest", false) == true) {
             throw RuntimeException("TapSwoop Crashlytics fatal test crash")
         }
-        if (intent?.getBooleanExtra("tapswoop.nonFatalTest", false) == true) {
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("tapswoop.nonFatalTest", false) == true) {
             AppAnalytics.recordNonFatal(
                 applicationContext,
                 "test",
@@ -1010,10 +1011,14 @@ class MainActivity : ComponentActivity() {
 
     private fun consoleClient(): WebChromeClient = object : WebChromeClient() {
         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-            Log.d(
-                WEB_TAG,
-                "${message.message()} @ ${message.sourceId()}:${message.lineNumber()}",
-            )
+            // Page console output can carry arbitrary renderer text; keep it
+            // out of logcat in release builds.
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    WEB_TAG,
+                    "${message.message()} @ ${message.sourceId()}:${message.lineNumber()}",
+                )
+            }
             return true
         }
 

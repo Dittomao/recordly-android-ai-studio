@@ -2765,8 +2765,9 @@ class TelemetryAccessibilityService : AccessibilityService() {
         val incomplete: Boolean,
     )
 
-    // Android 16 can bind twice when a pending process restart races a
-    // Settings toggle. Both bindings use the same framework client. The losing
+    // Android 16 (API 36) and later can bind twice when a pending process
+    // restart races a Settings toggle. Both bindings use the same framework
+    // client. The losing
     // binding's reset clears the winning connection *after* onServiceConnected,
     // without calling onUnbind. Android then drops events before our callback.
     //
@@ -2809,7 +2810,9 @@ class TelemetryAccessibilityService : AccessibilityService() {
 
     override fun getMainExecutor(): Executor {
         val main = super.getMainExecutor()
-        if (Build.VERSION.SDK_INT != 36) return main
+        // API 36+ (not just 36): the duplicate-bind reset this guards
+        // against also occurs on API 37 and later.
+        if (Build.VERSION.SDK_INT < 36) return main
         return Executor { task ->
             // Label every framework task: a duplicate bind can deliver its
             // initialization after another connection already finished.
@@ -3831,9 +3834,23 @@ class TelemetryAccessibilityService : AccessibilityService() {
     override fun onCreate() {
         super.onCreate()
         Thread({
+            // While the beat is stopped (no live binding) there is nothing
+            // to watch, so idle wakeups back off exponentially (2.5s → 30s)
+            // instead of waking the service 24x/minute for the whole time
+            // Tap focus sits disabled. The backoff resets the moment the
+            // beat runs again.
+            var idleBackoffMs = 2_500L
             while (!serviceDestroyed) {
+                val sleepMs: Long
+                if (beatRunning) {
+                    idleBackoffMs = 2_500L
+                    sleepMs = 1_000L
+                } else {
+                    sleepMs = idleBackoffMs
+                    idleBackoffMs = minOf(idleBackoffMs * 2L, 30_000L)
+                }
                 try {
-                    Thread.sleep(if (beatRunning) 1_000L else 2_500L)
+                    Thread.sleep(sleepMs)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
@@ -3848,7 +3865,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
                         TouchTelemetry.countSignal("mainStall")
                         val stack = handler.looper.thread.stackTrace
                             .joinToString("\n") { "  at $it" }
-                        Log.wtf(
+                        Log.w(
                             "TelemetryService",
                             "telemetry main thread stalled ${age}ms\n$stack",
                         )
@@ -4510,10 +4527,16 @@ class TelemetryAccessibilityService : AccessibilityService() {
      * recreate remapped it), then falling back to the active window when it
      * is Home. Every rejected root is recycled; ownership of the returned
      * root transfers to the caller.
+     *
+     * One pass over the windows: each root is fetched once and held in
+     * [collected] until the target is chosen, instead of walking the window
+     * list twice and fetching the target root a second time. The held roots
+     * are a handful of window-sized snapshots, all recycled or returned
+     * before this returns (including on the early-return path below).
      */
     @Suppress("DEPRECATION")
     private fun resolveHomeRoot(windowId: Int, homePkg: String): AccessibilityNodeInfo? {
-        val windowPkgs = ArrayList<Pair<Int, String?>>()
+        val collected = ArrayList<Triple<Int, String?, AccessibilityNodeInfo>>()
         try {
             for (window in windows) {
                 val root = try {
@@ -4523,39 +4546,28 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 } ?: continue
                 val pkg = try {
                     root.packageName?.toString()
-                } finally {
-                    @Suppress("DEPRECATION")
-                    root.recycle()
+                } catch (_: RuntimeException) {
+                    null
                 }
-                windowPkgs.add(window.id to pkg)
+                collected.add(Triple(window.id, pkg, root))
             }
         } catch (_: RuntimeException) {
             // Fall through with whatever was collected.
         }
-        val targetId = HomeLaunchPolicy.windowIdForPackage(windowPkgs, windowId, homePkg)
-        if (targetId != null) {
-            try {
-                for (window in windows) {
-                    if (window.id != targetId) continue
-                    val candidate = window.root ?: break
-                    var matched = false
-                    try {
-                        if (candidate.packageName?.toString() == homePkg) {
-                            matched = true
-                            return candidate
-                        }
-                    } finally {
-                        if (!matched) {
-                            @Suppress("DEPRECATION")
-                            candidate.recycle()
-                        }
-                    }
-                    break
-                }
-            } catch (_: RuntimeException) {
-                // Fall through to the active window below.
+        val targetId = HomeLaunchPolicy.windowIdForPackage(
+            collected.map { (id, pkg) -> id to pkg },
+            windowId,
+            homePkg,
+        )
+        var matchedRoot: AccessibilityNodeInfo? = null
+        for ((id, pkg, root) in collected) {
+            if (matchedRoot == null && id == targetId && pkg == homePkg) {
+                matchedRoot = root
+            } else {
+                root.recycle()
             }
         }
+        if (matchedRoot != null) return matchedRoot
         val active = try {
             rootInActiveWindow
         } catch (_: RuntimeException) {
@@ -4952,6 +4964,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
             node: AccessibilityNodeInfo,
             out: MutableList<String?>,
             depth: Int = 0,
+            includeSelf: Boolean = true,
         ) {
             if (SystemClock.uptimeMillis() >= walkDeadline ||
                 visited > MAX_HOME_ICON_NODES
@@ -4959,11 +4972,18 @@ class TelemetryAccessibilityService : AccessibilityService() {
                 incomplete = true
                 return
             }
-            out.add(node.text?.toString())
-            out.add(
-                node.contentDescription?.toString()
-                    ?.removePrefix(PIXEL_PREDICTED_PREFIX),
-            )
+            if (includeSelf) {
+                out.add(node.text?.toString())
+                out.add(
+                    node.contentDescription?.toString()
+                        ?.removePrefix(PIXEL_PREDICTED_PREFIX),
+                )
+                // First match wins (HomeLaunchPolicy.firstMatchingPackage
+                // scans in order), so once a candidate resolves there is
+                // nothing more to collect: stop walking this subtree
+                // instead of paying a getChild round trip per descendant.
+                if (HomeLaunchPolicy.firstMatchingPackage(out, labels) != null) return
+            }
             if (depth >= 2) return
             val childCount = node.childCount.coerceAtMost(6)
             for (i in 0 until childCount) {
@@ -4980,6 +5000,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
                     @Suppress("DEPRECATION")
                     child.recycle()
                 }
+                if (HomeLaunchPolicy.firstMatchingPackage(out, labels) != null) return
             }
         }
 
@@ -5006,9 +5027,16 @@ class TelemetryAccessibilityService : AccessibilityService() {
                             node.contentDescription?.toString()
                                 ?.removePrefix(PIXEL_PREDICTED_PREFIX),
                         )
-                        collectLabelCandidates(node, out)
                     }
+                    // Most icons resolve from their own text/description;
+                    // only walk the subtree (collectLabelCandidates, which
+                    // re-fetches every descendant with getChild) when they
+                    // don't, and then without re-adding this node's labels.
                     val pkg = HomeLaunchPolicy.firstMatchingPackage(candidates, labels)
+                        ?: run {
+                            collectLabelCandidates(node, candidates, includeSelf = false)
+                            HomeLaunchPolicy.firstMatchingPackage(candidates, labels)
+                        }
                     // Dock + workspace duplicates keep the first valid rect;
                     // the app is never banned for sitting in both places.
                     if (pkg != null) HomeLaunchPolicy.putFirstWins(matched, pkg, rect)
@@ -6076,8 +6104,9 @@ class TelemetryAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     companion object {
-        // AccessibilityEvent.CONTENT_CHANGE_TYPE_CHECKED, added in API 36.
-        // compileSdk 35 doesn't expose the name yet. Earlier releases never set it.
+        // AccessibilityEvent.CONTENT_CHANGE_TYPE_CHECKED, added in API 36
+        // (compileSdk 36 exposes the name; the numeric form is kept so the
+        // bitmask stays a plain constant on every runtime level).
         private const val CONTENT_CHANGE_TYPE_CHECKED = 0x2000
         private const val CONTROL_STATE_CHANGES =
             AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION or CONTENT_CHANGE_TYPE_CHECKED

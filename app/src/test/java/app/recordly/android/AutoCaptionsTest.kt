@@ -1,6 +1,7 @@
 package app.recordly.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -294,5 +295,30 @@ class AutoCaptionsTest {
         assertEquals(0.toShort(), outF[1])
         assertEquals(0.toShort(), outF[2])
         assertEquals((-32767).toShort(), outF[3])
+    }
+
+    @Test
+    fun pinnedModelNamesResolveOnlyForCatalogArtifacts() {
+        assertEquals(
+            AutoCaptions.WHISPER_BASE,
+            pinnedSpecForFileName("ggml-base-q5_1.bin"),
+        )
+        assertEquals(
+            AutoCaptions.WHISPER_SMALL,
+            pinnedSpecForFileName("ggml-small-q5_1.bin"),
+        )
+        // Unknown or look-alike .bin names are never loadable model files.
+        assertNull(pinnedSpecForFileName("ggml-tiny-q5_1.bin"))
+        assertNull(pinnedSpecForFileName("evil.bin"))
+        assertNull(pinnedSpecForFileName("ggml-base-q5_1.bin.part"))
+        assertNull(pinnedSpecForFileName("GGML-BASE-Q5_1.BIN"))
+        assertNull(pinnedSpecForFileName(" ggml-base-q5_1.bin"))
+        assertNull(pinnedSpecForFileName(""))
+        // Every catalog pin carries both an exact size and a SHA-256.
+        for (spec in AutoCaptions.MODEL_CATALOG) {
+            assertTrue(spec.expectedBytes > 0L)
+            assertEquals(64, spec.sha256.length)
+            assertEquals(spec, pinnedSpecForFileName(spec.fileName))
+        }
     }
 }

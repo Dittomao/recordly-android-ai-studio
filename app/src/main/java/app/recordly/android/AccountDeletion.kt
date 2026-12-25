@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import java.util.concurrent.TimeUnit
 
 /**
@@ -21,6 +22,25 @@ object AccountDeletion {
     private const val COLLECTION_FEEDBACK = "feedback"
     private const val TIMEOUT_SEC = 8L
 
+    /** Firestore's hard WriteBatch limit; batches never exceed it. */
+    internal const val MAX_BATCH_OPS = 500
+
+    /**
+     * Splits [total] document deletions into WriteBatch-sized chunks, in
+     * order (e.g. 1200 → [500, 500, 200]). Pure, for JVM tests.
+     */
+    internal fun batchSizes(total: Int, maxBatch: Int = MAX_BATCH_OPS): List<Int> {
+        if (total <= 0 || maxBatch <= 0) return emptyList()
+        val sizes = ArrayList<Int>((total + maxBatch - 1) / maxBatch)
+        var remaining = total
+        while (remaining > 0) {
+            val chunk = minOf(remaining, maxBatch)
+            sizes.add(chunk)
+            remaining -= chunk
+        }
+        return sizes
+    }
+
     internal data class FeedbackCleanup(
         val deleted: Int = 0,
         val failed: Int = 0,
@@ -33,7 +53,16 @@ object AccountDeletion {
     /**
      * Deletes the signed-in user's own Firestore feedback documents. Call from
      * a background dispatcher: Tasks.await blocks until the query/delete
-     * finishes (bounded by [TIMEOUT_SEC]).
+     * finishes (bounded by [TIMEOUT_SEC] per await).
+     *
+     * The query reads from the server ([Source.SERVER]): the default cache
+     * source can return an empty snapshot for documents the persistent cache
+     * has not synced, which would orphan the server copies while reporting a
+     * clean cleanup. Deletes run as WriteBatches of at most [MAX_BATCH_OPS]
+     * documents, one bounded await per batch, instead of a serial delete (and
+     * round trip) per document. A batch commit is atomic, so a failed batch
+     * counts its whole chunk as failed; later batches still run, matching the
+     * previous per-document best-effort semantics.
      */
     internal fun deleteOwnFeedback(context: Context, uid: String): FeedbackCleanup {
         if (uid.isBlank()) return FeedbackCleanup(errorCode = "notsignedin")
@@ -43,7 +72,7 @@ object AccountDeletion {
             Tasks.await(
                 firestore.collection(COLLECTION_FEEDBACK)
                     .whereEqualTo("userId", uid)
-                    .get(),
+                    .get(Source.SERVER),
                 TIMEOUT_SEC,
                 TimeUnit.SECONDS,
             )
@@ -64,13 +93,19 @@ object AccountDeletion {
         }
         var deleted = 0
         var failed = 0
-        for (doc in snapshot.documents) {
+        for (chunk in snapshot.documents.chunked(MAX_BATCH_OPS)) {
             try {
-                Tasks.await(doc.reference.delete(), TIMEOUT_SEC, TimeUnit.SECONDS)
-                deleted += 1
+                val batch = firestore.batch()
+                for (doc in chunk) batch.delete(doc.reference)
+                Tasks.await(batch.commit(), TIMEOUT_SEC, TimeUnit.SECONDS)
+                deleted += chunk.size
             } catch (error: Exception) {
-                failed += 1
-                Log.w(TAG, "feedback doc delete failed (${doc.id})", error)
+                failed += chunk.size
+                Log.w(
+                    TAG,
+                    "feedback batch delete failed (${chunk.size} doc(s), first=${chunk.firstOrNull()?.id})",
+                    error,
+                )
             }
         }
         return FeedbackCleanup(

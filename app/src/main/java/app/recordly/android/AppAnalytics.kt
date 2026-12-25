@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.IsoFields
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
@@ -24,9 +25,10 @@ import kotlin.math.roundToLong
  * Uses the existing Firebase project configured in [FirebaseHost] (the
  * google-services plugin now supplies the Firebase resource config and the
  * Crashlytics SDK handles fatal/ANR/non-fatal crash reporting with release
- * deobfuscation mappings). All user-visible strings and error messages are
- * sanitized and length-capped so no file paths, emails, URIs, or tokens ever
- * leave the device.
+ * deobfuscation mappings). All user-visible strings, error messages and
+ * free-text feedback notes are sanitized (see [sanitize]) and length-capped
+ * so no file paths (POSIX or Windows), emails, URIs, phone numbers, handles
+ * or tokens ever leave the device.
  *
  * The disk-backed [Thread.UncaughtExceptionHandler] is kept for the existing
  * `app_crash` Analytics event: it persists the crash synchronously with
@@ -68,15 +70,51 @@ object AppAnalytics {
     private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
     private val URI_REGEX = Regex("""\b(?:content|file|https?|rtsp)://\S+""", RegexOption.IGNORE_CASE)
     private val UNIX_PATH_REGEX = Regex("""(?<![A-Za-z0-9_])/(?:[A-Za-z0-9._@+\-]+/)+[A-Za-z0-9._@+\-]*""")
+    // Windows drive paths (`C:\Users\...`, `C:/Users/...`) and UNC shares.
+    private val WINDOWS_PATH_REGEX = Regex(
+        """(?:[A-Za-z]:[\\/]|\\\\)(?:[^\s\\/:-]+[\\/])*[^\s\\/:-]*""",
+    )
     private val CONTROL_REGEX = Regex("""[\u0000-\u001F\u007F]+""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
     private val TOKEN_REGEX = Regex("""[^a-z0-9_\-]+""")
+    // `key=value` / `key: value` secrets (api key, tokens, passwords, bearer).
+    private val LABELLED_SECRET_REGEX = Regex(
+        """\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|bearer|cookie)\b(\s*[:=]\s*)\S+""",
+        RegexOption.IGNORE_CASE,
+    )
+    // Firebase/Google API keys (`AIza...`), JWTs and long credential-like blobs.
+    private val API_KEY_REGEX = Regex("""\bAIza[0-9A-Za-z_\-]{10,}\b""")
+    private val JWT_REGEX = Regex("""\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}(?:\.[A-Za-z0-9_\-]{8,})?\b""")
+    // Mixed letter+digit lookaheads: a long run of one repeated character
+    // (padding, or an ordinary long word) is not a credential and survives
+    // to the length cap instead of becoming "[token]".
+    private val LONG_HEX_REGEX = Regex("""\b(?=[0-9a-fA-F]*\d)(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{32,}\b""")
+    private val LONG_TOKEN_REGEX = Regex("""\b(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{24,}\b""")
+    // Phone / card-like numbers: grouped international forms, then 10+ bare
+    // digits. Short counts and dimensions (60 fps, 1920x1080) are untouched.
+    private val PHONE_REGEX = Regex(
+        """(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3,4}[\s.-]\d{4}\b|\b\d{3}[.]\d{3}[.]\d{4}\b""",
+    )
+    private val LONG_DIGITS_REGEX = Regex("""\b\d{10,19}\b""")
+    // Standalone social/@ handles (emails are already replaced before this).
+    private val HANDLE_REGEX = Regex("""(?<![A-Za-z0-9_@])@[A-Za-z0-9_][A-Za-z0-9_.\-]{1,30}""")
 
     private val installed = AtomicBoolean(false)
     private val crashHandlerInstalled = AtomicBoolean(false)
 
     /** Guards read-modify-write updates to the persisted analytics counters. */
     private val stateLock = Any()
+
+    /**
+     * Single-threaded worker for app-open accounting: [recordAppOpened]
+     * reads prefs, scans the project library on disk and queries
+     * PackageManager, none of which may run on the main thread.
+     * [onActivityStarted] (called from `Activity.onStart`) only decides
+     * whether an open should be recorded, then hands the work here.
+     */
+    private val analyticsExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "recordly-analytics").apply { isDaemon = true }
+    }
 
     /** Guards the foreground debounce state below. */
     private val foregroundLock = Any()
@@ -162,9 +200,12 @@ object AppAnalytics {
     }
 
     /**
-     * Records a non-fatal crash with its category/stage custom keys. Pass the
-     * raw [error] when available so Crashlytics receives its stack trace;
-     * otherwise an [Exception] is synthesized from the sanitized fields.
+     * Records a non-fatal crash with its category/stage custom keys. The raw
+     * [error] is never handed to Crashlytics directly — its message (and any
+     * cause messages) can embed file paths, emails or tokens — so a
+     * sanitized copy carrying the original stack trace is recorded instead
+     * (see [sanitizedThrowable]). With no [error], a plain [Exception] is
+     * synthesized from the sanitized fields.
      */
     fun recordNonFatal(
         context: Context?,
@@ -182,7 +223,7 @@ object AppAnalytics {
             crashlytics.setCustomKey("last_failure_category", safeCategory)
             crashlytics.setCustomKey("last_failure_stage", safeStage)
             crashlytics.log(crashBreadcrumb("nonfatal $description"))
-            crashlytics.recordException(error ?: Exception(description))
+            crashlytics.recordException(sanitizedThrowable(error, description))
         }
     }
 
@@ -550,7 +591,9 @@ object AppAnalytics {
     /**
      * Activity foreground entry. Transient stops (system permission or media
      * projection dialogs) are absorbed by [onActivityStopped]'s debounce so a
-     * single user session is not counted as several app opens.
+     * single user session is not counted as several app opens. The debounce
+     * decision is made inline (it is just in-memory state); the actual
+     * app-open accounting is handed to [analyticsExecutor].
      */
     fun onActivityStarted(context: Context?) {
         val ctx = context?.applicationContext ?: appContext ?: return
@@ -567,7 +610,10 @@ object AppAnalytics {
             }
             if (shouldRecord) {
                 val launchType = if (openRecordedInProcess.compareAndSet(false, true)) "cold" else "warm"
-                recordAppOpened(ctx, launchType)
+                // Disk/prefs/PackageManager reads happen in recordAppOpened;
+                // keep them off the main thread that called onStart.
+                runCatching { analyticsExecutor.execute { recordAppOpened(ctx, launchType) } }
+                    .onFailure { error -> Log.w(TAG, "app-open accounting skipped", error) }
             }
         }
     }
@@ -1053,16 +1099,50 @@ object AppAnalytics {
     // Pure helpers (unit-tested on JVM)
     // ------------------------------------------------------------------ //
 
+    /**
+     * Privacy redaction for anything headed to Analytics/Crashlytics,
+     * including free-text user feedback (`note_short`, `message_short`):
+     * control chars, labelled secrets, API keys/JWTs/long token-like blobs,
+     * emails, URIs, POSIX and Windows paths, phone/card-like digit runs and
+     * standalone @handles never survive. Length-capped last so a redaction
+     * at the boundary cannot resurrect a partial secret.
+     */
     internal fun sanitize(raw: String?, maxLen: Int = MAX_EVENT_STRING): String {
         if (raw.isNullOrBlank()) return ""
         val cleaned = raw
             .replace(CONTROL_REGEX, " ")
+            .replace(LABELLED_SECRET_REGEX) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}[redacted]"
+            }
+            .replace(API_KEY_REGEX, "[token]")
+            .replace(JWT_REGEX, "[token]")
+            .replace(LONG_HEX_REGEX, "[token]")
+            .replace(LONG_TOKEN_REGEX, "[token]")
             .replace(EMAIL_REGEX, "[email]")
             .replace(URI_REGEX, "[uri]")
+            .replace(WINDOWS_PATH_REGEX, "[path]")
             .replace(UNIX_PATH_REGEX, "[path]")
+            .replace(PHONE_REGEX, "[phone]")
+            .replace(LONG_DIGITS_REGEX, "[phone]")
+            .replace(HANDLE_REGEX, "[handle]")
             .replace(WHITESPACE_REGEX, " ")
             .trim()
         return if (cleaned.length <= maxLen) cleaned else cleaned.take(maxLen)
+    }
+
+    /**
+     * A copy of [error] safe to hand to Crashlytics: the message has been run
+     * through [sanitize] (via the caller's already-sanitized [safeMessage])
+     * and no cause chain is carried over, since cause messages are just as
+     * likely to embed paths/tokens. The original stack trace frames are
+     * preserved so the non-fatal still groups and points at the real failure
+     * site. With no [error], a plain exception carrying [safeMessage].
+     */
+    internal fun sanitizedThrowable(error: Throwable?, safeMessage: String): Throwable {
+        if (error == null) return Exception(safeMessage)
+        val copy = Exception(safeMessage)
+        copy.stackTrace = error.stackTrace.clone()
+        return copy
     }
 
     /** Sanitized Crashlytics breadcrumb capped at 120 characters. */

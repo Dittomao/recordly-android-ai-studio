@@ -69,7 +69,7 @@ class ExportForegroundService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(TAG, "export foreground service timed out (startId=$startId, fgsType=$fgsType)")
         releaseWakeLock()
-        rollbackActive()
+        rollbackAfterTimeout()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
@@ -150,6 +150,20 @@ class ExportForegroundService : Service() {
         @Volatile
         private var active = false
 
+        /**
+         * Latched by [rollbackAfterTimeout] and cleared only once every
+         * source goes idle. While latched, periodic protection refreshes
+         * (stream writes re-assert `setStreamActive(true)` roughly every
+         * 60 s) must not call `startForegroundService` again: after an
+         * Android 15 dataSync timeout the app is backgrounded, a fresh
+         * background FGS start is refused, and repeatedly attempting it
+         * only logs failures while no protection exists. The renderer has
+         * already been told protection ended (`active` false).
+         * Guarded by the companion lock (`update`/`rollback*` are
+         * `@Synchronized` on it).
+         */
+        private var timedOut = false
+
         private val listeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
 
         fun isActive(): Boolean = active
@@ -184,11 +198,24 @@ class ExportForegroundService : Service() {
 
         @Synchronized
         private fun update(context: Context) {
-            val desired = bridgeActive.get() || streamActive.get()
+            val sourcesActive = bridgeActive.get() || streamActive.get()
+            if (!sourcesActive) {
+                // Every source idle: a still-running export has ended, so a
+                // latched timeout no longer applies to the next export.
+                timedOut = false
+            }
+            val desired = sourcesActive && !timedOut
             val previous = active
             active = desired
             var effective = desired
-            if (desired) {
+            if (sourcesActive && timedOut) {
+                // Post-timeout refresh: protection has ended coherently
+                // (see rollbackAfterTimeout). Do not retry a background
+                // startForegroundService and do not re-stop the service on
+                // every refresh; just stay inactive until sources idle.
+                effective = false
+                active = false
+            } else if (desired) {
                 val started = runCatching {
                     ContextCompat.startForegroundService(
                         context,
@@ -217,12 +244,34 @@ class ExportForegroundService : Service() {
         }
 
         /**
-         * Drops the advertised active state after a failed start or a system
-         * timeout so listeners release renderer priority / keep-screen-on.
-         * The source flags are left to the next state update, which retries.
+         * Drops the advertised active state after a failed foreground start
+         * so listeners release renderer priority / keep-screen-on. The
+         * source flags are deliberately left set: the next state update
+         * (stream write, bridge toggle) retries the start, because the
+         * export itself is still running and may be foreground again.
          */
         @Synchronized
         private fun rollbackActive() {
+            val previous = active
+            active = false
+            if (previous) notifyActive(false)
+        }
+
+        /**
+         * System-timeout rollback: protection has ended for good, so this
+         * clears *all* state coherently — both source flags, the advertised
+         * active flag (notifying listeners so the renderer releases
+         * priority/keep-screen-on) — and latches [timedOut] so later
+         * periodic refreshes cannot resurrect a background
+         * `startForegroundService` attempt (see [timedOut]). Sources that
+         * re-assert afterwards (stream writes) are absorbed by the latch
+         * until every source goes idle.
+         */
+        @Synchronized
+        private fun rollbackAfterTimeout() {
+            bridgeActive.set(false)
+            streamActive.set(false)
+            timedOut = true
             val previous = active
             active = false
             if (previous) notifyActive(false)

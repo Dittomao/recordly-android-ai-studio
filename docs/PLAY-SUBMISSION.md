@@ -1,13 +1,28 @@
-# TapSwoop — Google Play submission pack (2026-12-25)
+# TapSwoop — Google Play submission pack (updated 2026-12-26)
 
-Status: **ready to upload once the Google Play Console registration fee is
-paid.** No Play Console changes can be made before then. This file collects
-the answers, URLs, links, declarations, and remaining actions so the upload can
-be done quickly.
+Status: **pre-submission fix pass in progress; not yet submitted.** No Play
+Console changes can be made until the registration fee is paid. This file
+collects the answers, URLs, links, declarations, and remaining actions so the
+upload can be done quickly.
 
-## Public legal & support pages (live)
+2026-12-26 pre-Play fix pass shipped and deployed: legal/support pages in
+`hosting/` refreshed and **deployed to Firebase Hosting** (developer identity
+Shreyas Neerubhavi (TapSwoop), support email
+`neerubhavidittomao@gmail.com`, new `/licenses` live at HTTP 200, AGPL
+modified-source link in Terms, Crashlytics/Analytics/install-attribution
+disclosures in Privacy); third-party notices added
+(`recordly-upstream/THIRD_PARTY_NOTICES.md`,
+`app/src/main/assets/licenses/THIRD_PARTY_NOTICES.txt`); unreferenced renderer
+assets removed (see "Asset cleanup" below); release APK/AAB rebuilt and the
+release APK installed on the Nord 5. The manifest removes `AD_ID` and the
+AdServices permissions (privacy page now states no advertising ID is read).
+All 2026-12-25 hashes are superseded by the hashes below.
 
-Hosted on Firebase Hosting (`tapswoop-android.web.app`, deployed 2026-12-25):
+## Public legal & support pages
+
+Hosted on Firebase Hosting (`tapswoop-android.web.app`), deployed 2026-12-26
+with all routes verified HTTP 200 (including `/licenses`). Re-run the live
+check after any later hosting edit.
 
 - Home: https://tapswoop-android.web.app
 - Privacy Policy: https://tapswoop-android.web.app/privacy
@@ -15,12 +30,19 @@ Hosted on Firebase Hosting (`tapswoop-android.web.app`, deployed 2026-12-25):
 - Data deletion / account deletion: https://tapswoop-android.web.app/delete-account
 - Billing & refunds: https://tapswoop-android.web.app/billing
 - Contact: https://tapswoop-android.web.app/contact
+- Licenses (third-party notices): https://tapswoop-android.web.app/licenses
+  (deployed 2026-12-26, HTTP 200)
+- Support/developer email: `neerubhavidittomao@gmail.com` (Shreyas Neerubhavi
+  (TapSwoop)). This is the same address the app itself uses for support/
+  feedback (NativeBridge mailto/ExternalUrlPolicy and the feedback dialogs),
+  so the hosted pages match what the app actually opens.
 
-Source files live in `hosting/`; deploy with
+Source files live in `hosting/` (`cleanUrls: true` in `firebase.json` serves
+`licenses.html` at `/licenses`); deploy with
 `firebase deploy --only hosting --project tapswoop-android`. The in-app
-`LegalLinks` component (onboarding account page, sign-in dialog) now points at
+`LegalLinks` component (onboarding account page, sign-in dialog) points at
 `https://tapswoop-android.web.app`; verified on the signed release on the
-Nord 5 (opens Privacy Policy in Chrome).
+Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Firebase project cleanup (2026-12-25)
 
@@ -42,20 +64,21 @@ Nord 5 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **Upload this:** `app/build/outputs/bundle/release/app-release.aab`
-  (SHA-256 `6EE5171CC905FC8E04F2243CC0498C443A44AB42B798DFC3FC7CB5C41B3A528A`).
-- Local test APK: `app/build/outputs/apk/release/app-release.apk`
-  (SHA-256 `9BB36DCEB942A87E8DD4B1F414710C9192D68BDBE2C8C51B120C2D6B02A9628F`).
-  Rebuilt 2026-12-25 after the Android interaction motion and export
-  completion pass, and verified installed on a Nord 5. Both outputs contain
-  the tested `EditorWindow-lqCsgZNy.js`, `editor-CxoGn29j.css`, and bridge
-  files; the APK verifies with v2 signing under the upload certificate below.
-  The earlier `72DAE1C4…A171` / `652155EE…15F07` artifacts are superseded.
-  An earlier rebuild after adding the in-app Delete account flow (Settings →
-  Account), the updated Firestore owner read/delete rules, and the long
-  native-call timeout for the Google re-auth picker; earlier hashes
-  `64DCA515…D8BFA` (AAB) / `D743BAE8…95BF` (APK) and the intermediate
-  `80CC94D4…78DC7` / `2FD46788…7F3CF5` are superseded.
+- **2026-12-26 final artifacts (rebuilt after the pre-Play fix pass):**
+  - Upload target: `app/build/outputs/bundle/release/app-release.aab`
+    (`74,343,667` bytes, SHA-256
+    `F17165BB7BE6B12343733618E05B6416C081211DEF18267B6702804430C20F23`)
+  - Local test APK: `app/build/outputs/apk/release/app-release.apk`
+    (`79,133,559` bytes, SHA-256
+    `78A6ABFF68504C7A42349D5AE2746C3144E3934A2B2A0EE72EDD3D2307AC42C4`)
+  - Built with `.\gradlew.bat --offline :app:assembleDebug :app:assembleRelease :app:bundleRelease -x :app:uploadCrashlyticsMappingFileRelease`
+    (`BUILD SUCCESSFUL`); release APK signed with the upload certificate
+    (CN=TapSwoop), installed over the previous release on the Nord 5
+    (`b4ba93a8`), launched with no crash/fatal logcat entries. Merged release
+    manifest re-checked: `targetSdkVersion=36`, AD_ID/AdServices removed,
+    `dataExtractionRules` present, `READ_GSERVICES` and
+    `BIND_GET_INSTALL_REFERRER_SERVICE` retained; AAB/APK package the updated
+    renderer assets (`EditorWindow`, `editor`, `recorder`, `bridge-host`).
 - Signed with the TapSwoop upload key:
   - SHA-1 `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`
   - SHA-256 `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`
@@ -111,8 +134,10 @@ claim system-audio recording or trademark clearance.
 
 ### Ads
 
-No ads. Declare **No, my app does not contain ads**. (Firebase Analytics
-collects the advertising ID for measurement; see Data safety.)
+No ads. Declare **No, my app does not contain ads**. The 2026-12-26 build
+removes `AD_ID`/`ACCESS_ADSERVICES_*` from the merged manifest, so no
+advertising ID is read; Google Play Install Referrer attribution may still be
+present (see Data safety).
 
 ### Content rating
 
@@ -143,6 +168,17 @@ recordings never leave the phone.
 - **Data encryption:** all data transmitted to Firebase uses HTTPS; mark **Yes,
   encrypted in transit**. Provide deletion request URL:
   `https://tapswoop-android.web.app/delete-account`.
+- **Permissions actually requested (app manifest + merged SDK manifest,
+  checked 2026-12-26):** `INTERNET`, `RECORD_AUDIO` (optional mic),
+  `CAMERA` (optional front-camera bubble/track), `POST_NOTIFICATIONS`,
+  `FOREGROUND_SERVICE` + `MEDIA_PROJECTION`/`MICROPHONE`/`CAMERA`/`DATA_SYNC`
+  types, `SYSTEM_ALERT_WINDOW` (floating recorder/HUD/camera bubble),
+  `WAKE_LOCK`, `REORDER_TASKS`, `VIBRATE`, `ACCESS_NETWORK_STATE`, plus the
+  SDK-merged `READ_GSERVICES` and `BIND_GET_INSTALL_REFERRER_SERVICE`
+  (final release manifest checked 2026-12-26; `AD_ID`/AdServices removed).
+  No `READ_MEDIA_*`/`MANAGE_EXTERNAL_STORAGE` runtime permission
+  is needed for local project media; accessibility is the separate
+  declaration below.
 - **Data collected:**
   - *Personal info → Email address, Name, User IDs*: optional Google Sign-In
     only; purpose **App functionality / Account management**; mark **Optional**
@@ -150,7 +186,8 @@ recordings never leave the phone.
   - *Location → Approximate location*: derived from IP by Google Analytics;
     purpose **Analytics**; not shared; not used for ads.
   - *App activity → App interactions*: onboarding, recording/export/funnel
-    events, feature use; purpose **Analytics**; not shared; encrypted.
+    events (including `app_open`, `app_crash`, and the `first_export_rating`
+    user property), feature use; purpose **Analytics**; not shared; encrypted.
   - *App activity → Other user-generated content*: feedback note, rating, and
     attached bug-report diagnostics; purpose **App functionality** and
     **Analytics** (sanitized per-surface rating/note excerpt); **Optional**
@@ -163,9 +200,11 @@ recordings never leave the phone.
     bundle; purpose **App functionality / Analytics**; optional for feedback
     bundle; not shared.
   - *Device or other IDs → Device or other IDs*: Firebase app-instance ID,
-    installation ID, anonymous UID, Android advertising ID (AD_ID permission
-    merged from Firebase Analytics); purpose **Analytics** and **App
-    functionality**; not shared; not used for ads.
+    installation ID, anonymous UID, and Google Play Install Referrer
+    attribution (SDK-merged `BIND_GET_INSTALL_REFERRER_SERVICE`; the final
+    2026-12-26 release manifest removes `AD_ID` and the AdServices
+    permissions, so no advertising ID is read). Purpose **Analytics** and
+    **App functionality**; not shared with advertisers; not used for ads.
 - **Data not collected:** financial info, health/fitness, messages, photos or
   videos (recordings stay on-device and are not uploaded), audio files
   (microphone audio is written to the local recording only), contacts,
@@ -259,14 +298,65 @@ recordings never leave the phone.
   via owner-scoped rules. Local projects/recordings are untouched. The hosted
   page and `/delete-account` URL remain the web requirement/fallback.
 - URL: https://tapswoop-android.web.app/delete-account
-- Support email: neerubhavidittomao@gmail.com
+- Support email: neerubhavidittomao@gmail.com (Shreyas Neerubhavi (TapSwoop);
+  same address the app opens for support/feedback — see "Public legal &
+  support pages")
+
+## Asset cleanup (2026-12-26, local)
+
+Reference-audited the packaged renderer assets against built JS/CSS, both
+`index.html` files, `recordly-upstream/src`, `electron/`, Kotlin, and build
+configs. Deleted from BOTH `app/src/main/assets/renderer/` and
+`recordly-upstream/public/` (8 files, 3,699,029 bytes ≈ 3.53 MiB saved in the
+renderer asset tree, 80,240,901 → 76,541,872 bytes):
+
+- `auth/login-side.png` (1,874,358) and `auth/login-banner.png` (1,048,959) —
+  zero references anywhere.
+- `app-icons/recordly-1024.png`, `recordlymac-1024.png`,
+  `recordly-solid-blue-1024.png` (772,868 total) — zero references; Electron
+  resolves icon sizes dynamically as 32/128/512 only, renderer uses
+  `recordly-32.png`, `recordlymac-128/512.png`, `recordly-mark.svg`; desktop
+  packaging icons come from `icons/icons/…`, not `public/app-icons/`.
+- `auth/README.md`, `social/SOURCES.txt` — no runtime references; their
+  logo-provenance content is consolidated into the licenses notices
+  (hosted `/licenses`, `THIRD_PARTY_NOTICES.md`, offline app copy).
+- `vite.svg` — zero references (both `index.html` files use
+  `/app-icons/recordly-32.png` as favicon).
+
+**Kept (verified referenced):** `auth/recordly-demo.mp4/.jpg` (onboarding demo
++ pricing cover), `auth/microsoft-logo.svg` (Microsoft provider row) and
+`auth/google-logo.png`, `auth/recordly-banner-*.png`, `payments/*` (pricing
+payment marks), `social/*` logos (testimonials), `announcements/placeholder-*`
+(disabled announcement/sidebar configs reference them), curated wallpapers,
+onboarding compare media, `rec-button.png` (Electron tray). **Not touched:**
+large referenced assets (wallpapers, demo video 7.4 MB, `first-boot.m4a`
+2.9 MB) — re-encoding is not lossless, so they are reported in the handoff
+instead. **Product decision pending:** 20 non-curated wallpapers
+(26,016,261 bytes) are not in `BUILT_IN_WALLPAPERS` and never appear in the
+picker, but older saved projects may reference some of them
+(e.g. `wallpaper1.jpg`/`wallpaper2.jpg` appear in tests/fixtures, and
+`resolveAvailableWallpaperPath` falls back to the default when a file is
+missing); several filenames also evoke Apple/Microsoft/Google branding
+(`macos-hello-black`, `windows-11-bloom`, `golden-gate`, Tahoe/Sequoia/
+Sonoma/Ventura/iPad names). Decide before submission whether to drop the
+non-curated files and/or rename/replace branded wallpapers; do not delete
+curated (picker-referenced) wallpapers in this pass.
 
 ## Remaining before pressing Submit
 
+0. **Deploy hosting and verify live:** `firebase deploy --only hosting
+   --project tapswoop-android`, then open every URL above (including the new
+   `/licenses`) and confirm the support email
+   (`neerubhavidittomao@gmail.com`) and developer identity render.
 1. Pay the one-time Play Console registration fee; create the app.
 2. Upload the AAB to internal testing; add Play App Signing SHA-1/SHA-256 to
    Firebase and refresh `google-services.json`; re-test Google sign-in from a
-   Play-installed build.
+   Play-installed build. Before that upload: rebuild the final AAB after all
+   lanes land, record its SHA-256 in "Release artifact" above (placeholder
+   until then), re-check the **final merged manifest** against Data safety
+   (AD_ID/AdServices/Install-Referrer), and re-run the signed-release smoke
+   test on the new artifact. Decide the non-curated/branded wallpaper
+   question in "Asset cleanup" above.
 3. Record the Accessibility declaration demo video; create feature graphic and
    phone screenshots.
 4. In-app Delete account: **implemented and verified 2026-12-25** on Nord 5 —

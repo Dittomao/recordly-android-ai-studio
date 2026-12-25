@@ -1,5 +1,5 @@
 diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
-index 54fa796..7bcc7e7 100644
+index 54fa796..b860564 100644
 --- a/THIRD_PARTY_NOTICES.md
 +++ b/THIRD_PARTY_NOTICES.md
 @@ -69,6 +69,15 @@ The Voom software is provided under the following license:
@@ -18,6 +18,164 @@ index 54fa796..7bcc7e7 100644
  ## Solar Icons
  
  Solar Icon Set by 480 Design, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+@@ -187,3 +196,157 @@ dependency trees. See `licenses/manifest.json` and `licenses/npm` in the install
+ application. The inventory also identifies packages that provide metadata or a
+ README without a separate license file; it is not a substitute for reviewing
+ the actual bundled native libraries or satisfying corresponding-source obligations.
++
++## TapSwoop (Android) additions — 2026-12-26
++
++TapSwoop is a modified version of Recordly for Android. Its modified
++corresponding source is https://github.com/Dittomao/recordly-android ; the
++Recordly renderer remains under AGPL-3.0 (see `LICENSE.md`). The components
++below are included in the Android build in addition to the notices above. An
++offline plain-text copy ships in the app at `assets/licenses/THIRD_PARTY_NOTICES.txt`,
++and a hosted copy is published at https://tapswoop-android.web.app/licenses .
++
++### Sileo
++
++Vendored from [hiaaryan/sileo](https://github.com/hiaaryan/sileo) 0.1.6, commit
++`b70fd826537dcdf0329e55f1e9ab208a66b61c79` (`packages/sileo/src/`), for the
++floating recorder setup (see `src/components/launch/sileo/README.md` and its
++`LICENSE` file):
++
++> MIT License
++>
++> Copyright (c) hiaaryan (Sileo contributors)
++>
++> Permission is hereby granted, free of charge, to any person obtaining a copy
++> of this software and associated documentation files (the "Software"), to deal
++> in the Software without restriction, including without limitation the rights
++> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++> copies of the Software, and to permit persons to whom the Software is
++> furnished to do so, subject to the following conditions:
++>
++> The above copyright notice and this permission notice shall be included in all
++> copies or substantial portions of the Software.
++>
++> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++> SOFTWARE.
++
++### Liquid Glass UI, Glisse, Glass-HQ, and Liquid Glass Studio
++
++The liquid-glass components in `src/components/liquid-glass/` are copied
++verbatim from [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)
++(MIT, as stated in those files' headers). Within that engine:
++
++- **Glisse** — bezel-bend optics adapted from [0kzh/glisse](https://github.com/0kzh/glisse) (MIT, as stated in `engine.ts` / `glass-layer.tsx`).
++- **Glass-HQ liquid-glass 0.0.2** — pointer-light/GLOW, LIGHT, pull, and popup
++  opening values from [Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass) (MIT, as stated in `engine.ts`).
++- **Liquid Glass Studio** — smooth-union (COHESION) distance-field fusion from
++  [iyinchao/liquid-glass-studio](https://github.com/iyinchao/liquid-glass-studio) (MIT, as stated in `engine.ts`).
++
++No separate copyright-holder line for Glisse, Glass-HQ, or Liquid Glass Studio
++is carried in the vendored headers; the MIT attribution above is as stated there.
++
++### Distortion Waves
++
++`src/components/liquid-glass/glass-wave-model.ts` and
++`glass-wave-renderer.ts` are taken whole from Distortion Waves 0.1.0 by
++Jakub Antalik ([Jakubantalik/Libraries.dev](https://github.com/Jakubantalik/Libraries.dev),
++`packages/distortion-waves/src/`, as of 10 December 2026, commit `2ac798e`):
++
++> MIT License. Copyright (c) 2026 Jakub Antalik.
++>
++> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
++> associated documentation files (the "Software"), to deal in the Software without restriction,
++> including without limitation the rights to use, copy, modify, merge, publish, distribute,
++> sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
++> furnished to do so, subject to the following conditions: The above copyright notice and this
++> permission notice shall be included in all copies or substantial portions of the Software.
++>
++> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
++> NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
++> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
++> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++> SOFTWARE.
++
++(The full notice is also retained in those files' headers.)
++
++### Bencho
++
++Several components are adapted from Bencho (https://bencho.dev/licence), MIT
++licensed as stated in their headers: Assignees (`src/components/ui/Assignees.tsx`),
++Liquid toggle (`src/components/ui/LiquidToggle.tsx`), Toast stack
++(`src/components/video-editor/dashboard/ToastStack.tsx`), Image compare
++(`src/components/video-editor/onboarding/ImageCompare.tsx`), Wake slider
++(`src/components/video-editor/settings/WakeSlider.tsx`), and One-time code
++(`src/components/auth/OneTimeCode.tsx`). No copyright-holder line is carried in
++those headers; attribution is to Bencho via bencho.dev/licence.
++
++### @lumesec/effort-slider (LumeSec Elements)
++
++The effort-slider component from LumeSec Elements
++(https://elements.lumesec.ai/components/interaction/ultracode-slider) is
++MIT licensed. Copyright (c) 2026 LumeSec Technologies GmbH, per the project's
++license page (https://elements.lumesec.ai/docs/license, verified 2026-12-26).
++The LumeSec name and logo are not covered by that licence. (Note, 2026-12-26:
++no copy was found in this checkout — `package.json`/lockfile, `node_modules`,
++`src/`, and built assets were checked — so confirm vendoring when the renderer
++lane lands; this entry records the verified licence terms for that component.)
++
++### Uiverse.io
++
++The Home/recorder control is based on vinodjangid07's
++[uiverse.io/vinodjangid07/smart-emu-83](https://uiverse.io/vinodjangid07/smart-emu-83):
++
++> MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
++>
++> Permission is hereby granted, free of charge, to any person obtaining a copy
++> of this software and associated documentation files (the "Software"), to deal
++> in the Software without restriction, including without limitation the rights
++> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++> copies of the Software, and to permit persons to whom the Software is
++> furnished to do so, subject to the following conditions:
++>
++> The above copyright notice and this permission notice shall be included in all
++> copies or substantial portions of the Software.
++>
++> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++> SOFTWARE.
++
++### whisper.cpp / whisper-android (Android captions)
++
++On-device captions use the prebuilt `dev.ffmpegkit-maintained:whisper-android`
++binding (version 1.0.0 in `app/build.gradle.kts`), whose package licence
++metadata is MIT (https://github.com/ffmpegkit-maintained/whisper), wrapping
++[whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT). Caption model
++files are downloaded separately on-device at the user's request and are not
++bundled with the app.
++
++### Firebase and Google Play services SDKs (Android)
++
++Firebase Authentication, Google Analytics for Firebase, Firebase Crashlytics,
++Cloud Firestore, Android Credential Manager / Google ID, and Play In-App
++Review are provided by Google under Google's terms and the licences published
++for each SDK (see https://firebase.google.com/terms). No separate open-source
++licence is asserted for proprietary Google Play services components.
++
++### Official logos and trademarks
++
++Unmodified official provider/platform logos are retained for identification
++only, with original colours and aspect ratios; trademarks belong to their
++respective owners. Google logo and Microsoft logo/symbol (sign-in rows; sources
++formerly recorded in `public/auth/README.md`), X and Reddit logos (testimonial
++source identification; sources formerly recorded in `public/social/SOURCES.txt`),
++payment marks in the pricing UI (Visa/Mastercard, Apple Pay, Google Pay, Link),
++and the Google Play prism note above. The per-file provenance text removed from
++the runtime asset tree in the 2026-12-26 cleanup is consolidated in this
++section and on the hosted licenses page.
 diff --git a/electron/electron-env.d.ts b/electron/electron-env.d.ts
 index 0f4b05d..5ee43bb 100644
 --- a/electron/electron-env.d.ts
@@ -3389,20 +3547,48 @@ index 0000000..d7c31c5
 +		<script type="module" src="/src/components/launch/RecorderSetup.tsx"></script>
 +	</body>
 +</html>
+diff --git a/services/supabase/functions/_shared/exportErrorReport.ts b/services/supabase/functions/_shared/exportErrorReport.ts
+index 4215119..3760e89 100644
+--- a/services/supabase/functions/_shared/exportErrorReport.ts
++++ b/services/supabase/functions/_shared/exportErrorReport.ts
+@@ -76,7 +76,7 @@ export function isExportErrorReport(value: unknown): value is ExportErrorReport
+ 		!oneOf(value.cloudPlan, ["paid", "not_paid", "unknown"]) ||
+ 		!oneOf(value.format, ["mp4", "gif", "unknown"]) ||
+ 		!oneOf(value.stage, ["input_decoding", "saving", "export"]) ||
+-		!oneOf(value.platform, ["Windows", "macOS", "Linux", "unknown"]) ||
++		!oneOf(value.platform, ["Windows", "macOS", "Linux", "Android", "unknown"]) ||
+ 		!attempt(value.failure)
+ 	)
+ 		return false;
 diff --git a/src/App.tsx b/src/App.tsx
-index d24af90..3ba6235 100644
+index d24af90..fb066fe 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
-@@ -5,6 +5,8 @@ import { EditorLoadingSkeleton } from "./components/video-editor/layout/EditorLo
+@@ -5,6 +5,9 @@ import { EditorLoadingSkeleton } from "./components/video-editor/layout/EditorLo
  import { useI18n } from "./contexts/I18nContext";
  import { getStartupView } from "./lib/startupView";
  import { RecordlyMark } from "./components/ui/RecordlyMark";
++import { appDisplayName } from "./lib/appDisplayName";
 +import "./components/video-editor/layout/CutRoom.css";
 +import "./components/video-editor/layout/CutRoomControlsMotion.css";
  
  const HudWindow = lazy(() => import("./components/launch/HudWindow"));
  const SourceSelector = lazy(() =>
-@@ -116,7 +118,7 @@ export default function App() {
+@@ -77,10 +80,10 @@ export default function App() {
+ 	useEffect(() => {
+ 		document.title =
+ 			windowType === "onboarding"
+-				? t("onboarding.welcomeLabel", "Welcome to Recordly")
++				? t("onboarding.welcomeLabel", `Welcome to ${appDisplayName}`)
+ 				: windowType === "editor"
+-					? t("app.editorTitle", "Recordly Editor")
+-					: t("app.name", "Recordly");
++					? t("app.editorTitle", `${appDisplayName} Editor`)
++					: t("app.name", appDisplayName);
+ 	}, [windowType, t]);
+ 
+ 	let content;
+@@ -116,10 +119,10 @@ export default function App() {
  			content = (
  				<div className="flex h-full w-full items-center justify-center bg-editor-bg text-foreground">
  					<Card className="flex-row items-center gap-4 px-6 py-5">
@@ -3410,7 +3596,11 @@ index d24af90..3ba6235 100644
 +						<RecordlyMark className="size-12 text-foreground" />
  						<div>
  							<h1 className="text-xl font-semibold tracking-tight">
- 								{t("app.name", "Recordly")}
+-								{t("app.name", "Recordly")}
++								{t("app.name", appDisplayName)}
+ 							</h1>
+ 							<p className="text-sm text-foreground/65">
+ 								{t("app.subtitle", "Screen recording and editing")}
 diff --git a/src/components/auth/AccountDeletionSection.test.tsx b/src/components/auth/AccountDeletionSection.test.tsx
 new file mode 100644
 index 0000000..a81ab5e
@@ -3742,7 +3932,7 @@ index 0000000..49a4daf
 +	);
 +}
 diff --git a/src/components/auth/AccountSettings.test.tsx b/src/components/auth/AccountSettings.test.tsx
-index 5443c83..a068d3f 100644
+index 5443c83..fd7af4b 100644
 --- a/src/components/auth/AccountSettings.test.tsx
 +++ b/src/components/auth/AccountSettings.test.tsx
 @@ -8,6 +8,8 @@ const state = vi.hoisted(() => ({
@@ -3754,7 +3944,15 @@ index 5443c83..a068d3f 100644
  }));
  vi.mock("react", async (original) => ({
  	...(await original<typeof import("react")>()),
-@@ -81,6 +83,12 @@ vi.mock("@/lib/auth/signupConsent", () => ({
+@@ -70,6 +72,7 @@ vi.mock("@/components/ui/tabs", () => ({
+ }));
+ vi.mock("@/components/feedback/ErrorReportButton", () => ({ ErrorReportButton: "error-report" }));
+ vi.mock("./RecordlyPasswordForm", () => ({ RecordlyPasswordForm: "password-form" }));
++vi.mock("./AccountDeletionSection", () => ({ AccountDeletionSection: "account-deletion" }));
+ vi.mock("@/lib/auth/recordlyAuth", () => ({
+ 	requestAccountEmailChange: state.requestEmail,
+ 	signOutRecordly: vi.fn(),
+@@ -81,6 +84,12 @@ vi.mock("@/lib/auth/signupConsent", () => ({
  	MARKETING_CONSENT_LABEL: "Email updates",
  	marketingEmailsEnabled: () => false,
  }));
@@ -3767,7 +3965,7 @@ index 5443c83..a068d3f 100644
  
  function nodes(node: ReactNode): ReactElement<Record<string, unknown>>[] {
  	if (Array.isArray(node)) return node.flatMap(nodes);
-@@ -124,6 +132,44 @@ beforeEach(() => {
+@@ -124,6 +133,44 @@ beforeEach(() => {
  	state.index = 0;
  	state.effects = [];
  	state.requestEmail.mockReset();
@@ -3813,10 +4011,16 @@ index 5443c83..a068d3f 100644
  
  describe("email update result feedback", () => {
 diff --git a/src/components/auth/AccountSettings.tsx b/src/components/auth/AccountSettings.tsx
-index 62c6a8f..222bb79 100644
+index 62c6a8f..3f18933 100644
 --- a/src/components/auth/AccountSettings.tsx
 +++ b/src/components/auth/AccountSettings.tsx
-@@ -11,6 +11,7 @@ import { AccountAvatar, getAccountProfile } from "@/components/ui/account-avatar
+@@ -1,4 +1,5 @@
+ import { RecordlyPasswordForm } from "./RecordlyPasswordForm";
++import { AccountDeletionSection } from "./AccountDeletionSection";
+ import { ErrorReportButton } from "@/components/feedback/ErrorReportButton";
+ import { Checkbox, Input, Label, TextField } from "@heroui/react";
+ import type { User } from "@supabase/supabase-js";
+@@ -11,6 +12,7 @@ import { AccountAvatar, getAccountProfile } from "@/components/ui/account-avatar
  import { Button } from "@/components/ui/button";
  import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
  import { useI18n } from "@/contexts/I18nContext";
@@ -3824,7 +4028,7 @@ index 62c6a8f..222bb79 100644
  import {
  	requestAccountEmailChange,
  	signOutRecordly,
-@@ -19,6 +20,7 @@ import {
+@@ -19,6 +21,7 @@ import {
  	updateMarketingEmailPreference,
  } from "@/lib/auth/recordlyAuth";
  import { MARKETING_CONSENT_LABEL, marketingEmailsEnabled } from "@/lib/auth/signupConsent";
@@ -3832,7 +4036,7 @@ index 62c6a8f..222bb79 100644
  import "./AccountSettings.css";
  
  type AccountAction = "name" | "email" | "marketing" | "signout";
-@@ -39,10 +41,18 @@ function profileName(user: User | null): string {
+@@ -39,10 +42,18 @@ function profileName(user: User | null): string {
  export function AccountSettings({
  	user,
  	layout = "page",
@@ -3851,7 +4055,7 @@ index 62c6a8f..222bb79 100644
  	const [section, setSection] = useState("profile");
  	const { t } = useI18n();
  	const { status } = useBilling();
-@@ -133,9 +143,26 @@ export function AccountSettings({
+@@ -133,9 +144,26 @@ export function AccountSettings({
  
  	if (!user)
  		return (
@@ -3881,7 +4085,7 @@ index 62c6a8f..222bb79 100644
  		);
  	const profile = getAccountProfile(user);
  	const providers = [
-@@ -226,6 +253,14 @@ export function AccountSettings({
+@@ -226,6 +254,14 @@ export function AccountSettings({
  			{actionFeedback("email")}
  		</form>
  	);
@@ -3896,7 +4100,7 @@ index 62c6a8f..222bb79 100644
  	const passwordSection = (
  		<section className="account-settings-section account-settings-password">
  			<RecordlyPasswordForm
-@@ -278,7 +313,7 @@ export function AccountSettings({
+@@ -278,7 +314,7 @@ export function AccountSettings({
  			{actionFeedback("marketing")}
  		</section>
  	);
@@ -3905,7 +4109,7 @@ index 62c6a8f..222bb79 100644
  		<section
  			className="account-settings-section account-settings-cloud"
  			aria-label={t("billing.accountPlan", "Plan & billing")}
-@@ -323,10 +358,15 @@ export function AccountSettings({
+@@ -323,10 +359,15 @@ export function AccountSettings({
  		>
  			<h3>{t("settings.account.sessionsHeading", "Account sessions")}</h3>
  			<p className="text-xs leading-relaxed text-muted">
@@ -3920,12 +4124,12 @@ index 62c6a8f..222bb79 100644
 +						)
 +					: t(
 +							"settings.account.signOutDescription",
-+							"Sign out of Recordly on all devices. Local projects stay on this computer.",
++							"Sign out of TapSwoop on all devices. Local projects stay on this computer.",
 +						)}
  			</p>
  			<Button
  				variant="destructive-soft"
-@@ -371,9 +411,11 @@ export function AccountSettings({
+@@ -371,21 +412,25 @@ export function AccountSettings({
  						<TabsTrigger value="signin">
  							{t("settings.account.signInMethods", "Sign-in methods")}
  						</TabsTrigger>
@@ -3940,8 +4144,15 @@ index 62c6a8f..222bb79 100644
  					</TabsList>
  					<TabsContent value={section} className="account-settings-tab-panel">
  						<div
-@@ -384,8 +426,8 @@ export function AccountSettings({
- 							{preferencesSection}
+ 							hidden={section !== "profile"}
+ 							className="account-settings-tab-content"
+ 						>
+-							{profileSection}
+-							{preferencesSection}
++							{/* Android has no Supabase profile/preferences backend;
++							    the modal keeps deletion reachable instead. */}
++							{!touchHost && profileSection}
++							<AccountDeletionSection user={user} />
  						</div>
  						<div hidden={section !== "signin"} className="account-settings-tab-content">
 -							{emailSection}
@@ -3951,13 +4162,16 @@ index 62c6a8f..222bb79 100644
  							{providersSection}
  							{sessionsSection}
  						</div>
-@@ -397,11 +439,11 @@ export function AccountSettings({
+@@ -396,12 +441,13 @@ export function AccountSettings({
+ 				</Tabs>
  			) : (
  				<>
- 					{profileSection}
+-					{profileSection}
 -					{emailSection}
 -					{passwordSection}
 -					{preferencesSection}
++					{/* The Supabase-backed profile form cannot run on Android. */}
++					{!touchHost && profileSection}
 +					{hideSupabaseCredentialForms ? providerCredentialsNote : emailSection}
 +					{!hideSupabaseCredentialForms && passwordSection}
 +					{!touchHost && preferencesSection}
@@ -3968,7 +4182,7 @@ index 62c6a8f..222bb79 100644
  				</>
  			)}
 diff --git a/src/components/auth/Onboarding.css b/src/components/auth/Onboarding.css
-index 58a2145..1a612ff 100644
+index 58a2145..fd58ce8 100644
 --- a/src/components/auth/Onboarding.css
 +++ b/src/components/auth/Onboarding.css
 @@ -93,7 +93,7 @@
@@ -3980,6 +4194,24 @@ index 58a2145..1a612ff 100644
  	mask-size: contain;
  	mask-repeat: no-repeat;
  	mask-position: center;
+@@ -158,7 +158,7 @@
+ 	justify-content: center;
+ 	gap: 10px;
+ 	width: 100%;
+-	min-height: 44px;
++	min-height: 48px;
+ 	height: auto;
+ 	padding: 10px 16px;
+ 	font-size: 14px;
+@@ -298,7 +298,7 @@
+ 
+ 	.recordly-signin-content-popup [data-signin-form] input,
+ 	.recordly-signin-content-popup [data-signin-form] button[type="submit"] {
+-		height: 44px;
++		height: 48px;
+ 	}
+ }
+ 
 diff --git a/src/components/auth/OneTimeCode.css b/src/components/auth/OneTimeCode.css
 new file mode 100644
 index 0000000..773d5f9
@@ -4876,16 +5108,18 @@ index 0000000..19710a9
 +	});
 +});
 diff --git a/src/components/auth/RecordingPermissionsSettings.tsx b/src/components/auth/RecordingPermissionsSettings.tsx
-index a1620b0..2a5da24 100644
+index a1620b0..276a753 100644
 --- a/src/components/auth/RecordingPermissionsSettings.tsx
 +++ b/src/components/auth/RecordingPermissionsSettings.tsx
-@@ -3,18 +3,60 @@ import { CheckCircle, WarningCircle } from "@phosphor-icons/react";
+@@ -3,18 +3,62 @@ import { CheckCircle, WarningCircle } from "@phosphor-icons/react";
  import { useCallback, useEffect, useRef, useState } from "react";
  import { Button } from "@/components/ui/button";
  import { SettingsRow } from "@/components/video-editor/SettingsRow";
 +import { isTouchHost } from "@/components/video-editor/touchZoomPolicy";
  import { useI18n } from "@/contexts/I18nContext";
 +import { androidDisplayName } from "@/lib/appDisplayName";
++import { resolveLegalOrigin } from "@/components/billing/LegalLinks";
++import { CLOUD_SHARE_ENDPOINT } from "@/components/video-editor/cloud/endpoint";
  
  type Permission = "screen" | "accessibility" | "microphone" | "camera";
 -type PermissionStatus = "granted" | "denied" | "restricted" | "not-determined" | "unknown";
@@ -4942,7 +5176,7 @@ index a1620b0..2a5da24 100644
  	const mounted = useRef(false);
  	const pending = useRef(false);
  	const refreshQueued = useRef(false);
-@@ -36,13 +78,14 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -36,13 +80,14 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  				refreshQueued.current = false;
  				try {
  					const mac = (await window.electronAPI.getPlatform()) === "darwin";
@@ -4958,7 +5192,7 @@ index a1620b0..2a5da24 100644
  							? window.electronAPI.getAccessibilityPermissionStatus()
  							: Promise.resolve(null),
  						typeof window.electronAPI.getMediaPermissionStatus === "function"
-@@ -57,11 +100,17 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -57,11 +102,17 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  							values.screen = "unknown";
  							failed = true;
  						}
@@ -4980,7 +5214,7 @@ index a1620b0..2a5da24 100644
  							values.accessibility = "unknown";
  							failed = true;
  						}
-@@ -75,7 +124,7 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -75,7 +126,7 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  						failed = true;
  					}
  					if (!mounted.current) return;
@@ -4989,7 +5223,7 @@ index a1620b0..2a5da24 100644
  					setError(
  						failed
  							? t(
-@@ -134,10 +183,16 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -134,10 +185,16 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  			if (mounted.current)
  				setActionError({
  					permission,
@@ -5010,7 +5244,7 @@ index a1620b0..2a5da24 100644
  				});
  		} finally {
  			if (mounted.current) setOpening(undefined);
-@@ -211,6 +266,8 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -211,9 +268,14 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  		if (status === "not-determined")
  			return t("settings.permissions.notRequested", "Not requested");
  		if (status === "restricted") return t("settings.permissions.restricted", "Restricted");
@@ -5018,22 +5252,38 @@ index a1620b0..2a5da24 100644
 +			return t("settings.permissions.notResponding", "Not responding");
  		if (status === "denied")
  			return permission === "accessibility"
- 				? t("settings.permissions.required", "Required")
-@@ -241,7 +298,12 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+-				? t("settings.permissions.required", "Required")
++				? snapshot?.android
++					? // Tap focus is optional on Android: auto zooms only.
++						t("settings.permissions.accessibilityOptional", "Optional — off")
++					: t("settings.permissions.required", "Required")
+ 				: t("settings.permissions.denied", "Not allowed");
+ 		return t("settings.permissions.unknown", "Status unavailable");
+ 	};
+@@ -241,7 +303,21 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  						: t("settings.permissions.checkAgain", "Check again")}
  				</Button>
  			</header>
 -			{snapshot && !snapshot.mac && (
 +			{snapshot?.android && (
 +				<p className="text-xs leading-relaxed text-muted">
-+					Tap focus uses Android Accessibility only to notice tap locations. Keep it on for automatic zooms; it never stores screen text.
++					Tap focus is optional. TapSwoop uses Android's Accessibility service only to
++					notice tap locations for automatic zooms; it never reads or stores screen text.{" "}
++					<a
++						href={`${resolveLegalOrigin(CLOUD_SHARE_ENDPOINT)}/privacy`}
++						target="_blank"
++						rel="noopener noreferrer"
++						className="underline underline-offset-[3px]"
++					>
++						{t("settings.permissions.privacyPolicy", "Privacy Policy")}
++					</a>
 +				</p>
 +			)}
 +			{snapshot && !snapshot.mac && !snapshot.android && (
  				<p className="text-xs leading-relaxed text-muted">
  					{t(
  						"settings.permissions.systemManaged",
-@@ -253,33 +315,50 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -253,38 +329,55 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  				{permissionRows
  					.filter(
  						({ id }) =>
@@ -5054,7 +5304,7 @@ index a1620b0..2a5da24 100644
 -							(id === "screen" || id === "accessibility" || status === "denied");
 +						const androidDescription =
 +							id === "accessibility" && snapshot?.android
-+								? "Let TapSwoop notice tap locations for automatic zooms. No screen text is stored."
++								? "Optional. Uses Android's Accessibility service to notice tap locations for automatic zooms. It never reads or stores screen text."
 +								: description;
 +						const canOpen = canOpenPermissionSettings({
 +							mac: Boolean(snapshot?.mac),
@@ -5095,7 +5345,13 @@ index a1620b0..2a5da24 100644
  												<WarningCircle aria-hidden size={15} />
  											) : null}
  											{statusLabel(id, status)}
-@@ -310,14 +389,11 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+ 										</span>
+-										{snapshot?.mac &&
++										{(snapshot?.mac || snapshot?.android) &&
+ 											status === "not-determined" &&
+ 											(id === "microphone" || id === "camera") && (
+ 												<Button
+@@ -310,14 +403,11 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  												size="sm"
  												disabled={!!opening || busy}
  												onClick={() => void openPreferences(id)}
@@ -5112,7 +5368,7 @@ index a1620b0..2a5da24 100644
  											</Button>
  										)}
  									</div>
-@@ -347,7 +423,7 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
+@@ -347,7 +437,7 @@ export function RecordingPermissionsSettings({ onReview }: { onReview?: () => vo
  			)}
  			{onReview && (
  				<Button variant="secondary" size="sm" className="self-start" onClick={onReview}>
@@ -7075,10 +7331,10 @@ index 6332dc0..0256e59 100644
  					size="sm"
  					variant="ghost"
 diff --git a/src/components/billing/LegalLinks.test.tsx b/src/components/billing/LegalLinks.test.tsx
-index 477dcda..584469c 100644
+index 477dcda..db0a14c 100644
 --- a/src/components/billing/LegalLinks.test.tsx
 +++ b/src/components/billing/LegalLinks.test.tsx
-@@ -19,19 +19,25 @@ describe("legal links remain available independently of cloud configuration", ()
+@@ -19,19 +19,29 @@ describe("legal links remain available independently of cloud configuration", ()
  		"file:///private/policies",
  		"javascript:alert(1)",
  		"https://user:pass@cloud.test/api/upload",
@@ -7100,6 +7356,10 @@ index 477dcda..584469c 100644
 -		expect(footer).toContain('href="https://videos.recordly.dev/contact"');
 +		expect(footer).toContain('href="https://tapswoop-android.web.app/billing"');
 +		expect(footer).toContain('href="https://tapswoop-android.web.app/contact"');
++		// Licenses always point at the published notices page, not the
++		// (possibly self-hosted) policy origin.
++		expect(footer).toContain('href="https://tapswoop-android.web.app/licenses"');
++		expect(footer).toContain("Open-source licenses");
  	});
  	it.each([
  		"https://self-host.test/api/upload",
@@ -7111,17 +7371,25 @@ index 477dcda..584469c 100644
  		const origin = new URL(endpoint).origin;
  		expect(renderToStaticMarkup(<LegalLinks consent />)).toContain(`href="${origin}/terms"`);
 diff --git a/src/components/billing/LegalLinks.tsx b/src/components/billing/LegalLinks.tsx
-index b8160bf..27708dc 100644
+index b8160bf..1046543 100644
 --- a/src/components/billing/LegalLinks.tsx
 +++ b/src/components/billing/LegalLinks.tsx
-@@ -1,20 +1,34 @@
+@@ -1,20 +1,42 @@
  import { useScopedT } from "@/contexts/I18nContext";
  import { CLOUD_SHARE_ENDPOINT } from "@/components/video-editor/cloud/endpoint";
++import { androidDisplayName } from "@/lib/appDisplayName";
  
 -export function LegalLinks({ consent = false }: { consent?: boolean }) {
 -	const t = useScopedT("billing");
 -	let origin = "https://videos.recordly.dev";
 +const PUBLISHED_LEGAL_ORIGIN = "https://tapswoop-android.web.app";
++
++/**
++ * Single source for the support inbox used across the app (feedback sheet,
++ * mailto fallbacks and the hosted contact page copy). Keep in sync with
++ * hosting/contact.html.
++ */
++export const TAPSWOOP_SUPPORT_EMAIL = "neerubhavidittomao@gmail.com";
 +
 +/**
 + * Legal pages live on the published https Recordly origin. The DEV cloud
@@ -7159,6 +7427,72 @@ index b8160bf..27708dc 100644
  	if (consent) {
  		const parts = t(
  			"consent",
+@@ -29,6 +51,7 @@ export function LegalLinks({ consent = false }: { consent?: boolean }) {
+ 							href={`${origin}/terms`}
+ 							target="_blank"
+ 							rel="noopener noreferrer"
++							className="-my-4 inline-block px-0.5 -mx-0.5 py-4 align-middle"
+ 						>
+ 							{t("terms", "Terms")}
+ 						</a>
+@@ -38,6 +61,7 @@ export function LegalLinks({ consent = false }: { consent?: boolean }) {
+ 							href={`${origin}/privacy`}
+ 							target="_blank"
+ 							rel="noopener noreferrer"
++							className="-my-4 inline-block px-0.5 -mx-0.5 py-4 align-middle"
+ 						>
+ 							{t("privacyPolicy", "Privacy Policy")}
+ 						</a>
+@@ -48,27 +72,41 @@ export function LegalLinks({ consent = false }: { consent?: boolean }) {
+ 			</p>
+ 		);
+ 	}
++	// Billing is dormant on Android (no purchasable plans there), so the
++	// Billing & refunds page must not be offered as a live Android link.
++	const isAndroid = Boolean(androidDisplayName);
++	const links = [
++		["privacy", t("privacy", "Privacy")],
++		["terms", t("terms", "Terms")],
++		...(!isAndroid ? [["billing", t("billingRefunds", "Billing & refunds")] as const] : []),
++		["contact", t("contact", "Contact")],
++	];
+ 	return (
+ 		<nav
+ 			aria-label={t("legalSupport", "Legal and support")}
+-			className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-muted"
++			className="flex flex-wrap justify-center gap-x-4 text-xs text-muted"
+ 		>
+-			{[
+-				["privacy", t("privacy", "Privacy")],
+-				["terms", t("terms", "Terms")],
+-				["billing", t("billingRefunds", "Billing & refunds")],
+-				["contact", t("contact", "Contact")],
+-			].map(([path, label]) => (
++			{links.map(([path, label]) => (
+ 				<a
+ 					key={path}
+ 					href={`${origin}/${path}`}
+ 					target="_blank"
+ 					rel="noopener noreferrer"
+-					className="underline-offset-4 hover:underline"
++					// >=48dp hit area without moving the text: vertical padding is
++					// cancelled by equal negative margins.
++					className="-my-4 inline-flex min-h-12 items-center px-1 -mx-1 py-4 underline-offset-4 hover:underline"
+ 				>
+ 					{label}
+ 				</a>
+ 			))}
++			<a
++				href={`${PUBLISHED_LEGAL_ORIGIN}/licenses`}
++				target="_blank"
++				rel="noopener noreferrer"
++				className="-my-4 inline-flex min-h-12 items-center px-1 -mx-1 py-4 underline-offset-4 hover:underline"
++			>
++				{t("licenses", "Open-source licenses")}
++			</a>
+ 		</nav>
+ 	);
+ }
 diff --git a/src/components/feedback/AppErrorBoundary.tsx b/src/components/feedback/AppErrorBoundary.tsx
 index 99155dc..9a5d95f 100644
 --- a/src/components/feedback/AppErrorBoundary.tsx
@@ -7916,10 +8250,10 @@ index 6ccb736..0e5de5b 100644
  									type="button"
 diff --git a/src/components/launch/RecorderSetup.css b/src/components/launch/RecorderSetup.css
 new file mode 100644
-index 0000000..899bde4
+index 0000000..cd83401
 --- /dev/null
 +++ b/src/components/launch/RecorderSetup.css
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,298 @@
 +@font-face {
 +	font-family: "DM Sans";
 +	src: url("../../assets/fonts/dm-sans/DMSans-Variable.ttf") format("truetype");
@@ -8132,7 +8466,7 @@ index 0000000..899bde4
 +.recorder-option[data-tap-focus="active"] .recorder-option-state { color: #8fd4b4; }
 +.recorder-option[data-tap-focus="off"] .recorder-option-state,
 +.recorder-option[data-tap-focus="unresponsive"] .recorder-option-state { color: #ffb9be; }
-+.recorder-tap-action { flex: none; height: 36px; margin-right: 4px; padding: 0 12px; border: 1px solid #4a4e50; border-radius: 10px; background: #383b3d; color: #f4f4f4; font-size: 13px; font-weight: 600; }
++.recorder-tap-action { flex: none; min-height: 48px; margin-right: 4px; padding: 0 12px; border: 1px solid #4a4e50; border-radius: 10px; background: #383b3d; color: #f4f4f4; font-size: 13px; font-weight: 600; }
 +.recorder-tap-action:is(:active, :hover) { background: #44484a; }
 +.recorder-tap-warning { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: #3b2426; color: #ffd4d7 !important; }
 +/* The shared Liquid toggle defaults to a light track; on this always-dark
@@ -8151,7 +8485,10 @@ index 0000000..899bde4
 +	--liq-thumb: #f4f4f4;
 +}
 +.recorder-actions { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
-+.recorder-close { height: 44px; padding: 0 10px; border: 0; border-radius: 12px; background: transparent; color: #c3c9cb; font-size: 13px; transition: background-color 150ms ease; }
++.recorder-close { min-height: 48px; padding: 0 10px; border: 0; border-radius: 12px; background: transparent; color: #c3c9cb; font-size: 13px; transition: background-color 150ms ease; }
++.recorder-error-boundary { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; border-radius: 16px; background: #181818; color: #f4f4f4; font-size: 14px; text-align: center; }
++.recorder-error-boundary p { margin: 0; }
++.recorder-tap-warning a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 +.recorder-close:is(:active, :hover) { background: #2a2a2a; }
 +.recorder-halogen-dots { width: 100%; height: 100%; flex: none; display: block; }
 +.recorder-halogen-time {
@@ -8254,11 +8591,19 @@ index 0000000..773c4a5
 +});
 diff --git a/src/components/launch/RecorderSetup.tsx b/src/components/launch/RecorderSetup.tsx
 new file mode 100644
-index 0000000..18273f1
+index 0000000..30e6eb7
 --- /dev/null
 +++ b/src/components/launch/RecorderSetup.tsx
-@@ -0,0 +1,776 @@
-+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+@@ -0,0 +1,841 @@
++import {
++	Component,
++	type ReactNode,
++	useCallback,
++	useEffect,
++	useLayoutEffect,
++	useRef,
++	useState,
++} from "react";
 +import { createRoot } from "react-dom/client";
 +import { motion, useReducedMotion } from "motion/react";
 +import { CutRoomRecordButton } from "../ui/CutRoomRecordButton";
@@ -8568,7 +8913,10 @@ index 0000000..18273f1
 +	const [width, setWidth] = useState(() => Math.min(350, window.innerWidth - 24));
 +	const [error, setError] = useState("");
 +	const [activity, setActivity] = useState(0);
-+	const tapFocus = useTapFocusStatus(phase === "recording" ? null : 1000);
++	// Poll Tap focus only while the setup body is actually open: the compact
++	// pill is collapsed (and the page hidden during a take), so polling there
++	// only burns bridge calls. Expanding re-runs the hook's immediate check.
++	const tapFocus = useTapFocusStatus(phase === "recording" || !expanded ? null : 1000);
 +	const reducedMotion = useReducedMotion();
 +	const idleMs = useRef(queryMs("idleMs", DEFAULT_IDLE_MS)).current;
 +	const compactIdleMs = useRef(queryMs("compactIdleMs", DEFAULT_COMPACT_IDLE_MS)).current;
@@ -9009,7 +9357,18 @@ index 0000000..18273f1
 +										? "Tap focus status is unavailable. Tap Try again, or turn it on in Settings so automatic zooms work."
 +										: tapFocus.state === "unresponsive"
 +											? "Tap focus isn't responding. Open Settings, turn it off and on again so automatic zooms work."
-+											: "Tap focus is off. Turn it on so this recording gets automatic zooms."}
++											: "Tap focus is off. It's optional — turn it on so this recording gets automatic zooms."}{" "}
++									<span>
++										It uses Android's Accessibility service only to notice taps for
++										automatic zooms, never screen text.{" "}
++										<a
++											href="https://tapswoop-android.web.app/privacy"
++											target="_blank"
++											rel="noopener noreferrer"
++										>
++											Privacy Policy
++										</a>
++									</span>
 +								</p>
 +							)}
 +							<p className="recorder-note" role={error ? "alert" : undefined}>
@@ -9033,7 +9392,50 @@ index 0000000..18273f1
 +	);
 +}
 +
-+createRoot(document.getElementById("root")!).render(<RecorderSetup />);
++/**
++ * A render crash in the setup surface must never strand the native host on a
++ * blank overlay: show a minimal retry surface at the same top-centre stage
++ * and let the user (or the host's next arrival) remount the setup. Capture
++ * handoff itself is native-owned, so resetting here cannot start a take.
++ */
++class RecorderSetupErrorBoundary extends Component<
++	{ children: ReactNode },
++	{ failed: boolean }
++> {
++	state = { failed: false };
++
++	static getDerivedStateFromError() {
++		return { failed: true };
++	}
++
++	componentDidCatch(error: unknown) {
++		console.error("Recorder setup failed to render", error);
++	}
++
++	render() {
++		if (!this.state.failed) return this.props.children;
++		return (
++			<div className="recorder-stage" data-phase="setup" data-sileo-viewport>
++				<div className="recorder-error-boundary" role="alert">
++					<p>Recorder couldn't start.</p>
++					<button
++						type="button"
++						className="recorder-tap-action"
++						onClick={() => this.setState({ failed: false })}
++					>
++						Try again
++					</button>
++				</div>
++			</div>
++		);
++	}
++}
++
++createRoot(document.getElementById("root")!).render(
++	<RecorderSetupErrorBoundary>
++		<RecorderSetup />
++	</RecorderSetupErrorBoundary>,
++);
 diff --git a/src/components/launch/sileo/LICENSE b/src/components/launch/sileo/LICENSE
 new file mode 100644
 index 0000000..5d25ec3
@@ -11445,10 +11847,10 @@ index 0000000..68d03d6
 +}
 diff --git a/src/components/liquid-glass/engine.ts b/src/components/liquid-glass/engine.ts
 new file mode 100644
-index 0000000..c2ce33a
+index 0000000..520f342
 --- /dev/null
 +++ b/src/components/liquid-glass/engine.ts
-@@ -0,0 +1,3585 @@
+@@ -0,0 +1,3594 @@
 +// Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 +// page and copies each result into the surface's own 2D <canvas>, so a page full of
 +// glass never hits the browser's WebGL context limit.
@@ -14942,15 +15344,24 @@ index 0000000..c2ce33a
 +    true,
 +  )
 +  // Theme switches (class="dark", data-theme, color-scheme) re-read every colour.
-+  new MutationObserver(invalidateAll).observe(document.documentElement, {
++  const themeObserver = new MutationObserver(invalidateAll)
++  themeObserver.observe(document.documentElement, {
 +    attributes: true,
 +    attributeFilter: ['class', 'data-theme', 'style'],
 +  })
-+  new MutationObserver(invalidateAll).observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
-+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
++  const bodyThemeObserver = new MutationObserver(invalidateAll)
++  bodyThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
++  const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
++  colorScheme.addEventListener('change', invalidateAll)
 +  // A radial bend scales with the viewport.
 +  window.addEventListener('resize', invalidateAll, { passive: true })
 +  glCanvas.addEventListener('webglcontextlost', () => {
++    // The engine is gone: stop listening for theme/resize changes that would
++    // wake a dead engine (and pile up one more set per recreated engine).
++    themeObserver.disconnect()
++    bodyThemeObserver.disconnect()
++    colorScheme.removeEventListener('change', invalidateAll)
++    window.removeEventListener('resize', invalidateAll)
 +    dead = true
 +    for (const v of views) {
 +      v.lost()
@@ -17607,10 +18018,10 @@ index 0000000..649c118
 +export default GlassLayer
 diff --git a/src/components/liquid-glass/glass-sweep.ts b/src/components/liquid-glass/glass-sweep.ts
 new file mode 100644
-index 0000000..3e23abc
+index 0000000..35ff772
 --- /dev/null
 +++ b/src/components/liquid-glass/glass-sweep.ts
-@@ -0,0 +1,1768 @@
+@@ -0,0 +1,1776 @@
 +// glass-sweep — a page turns behind a wave of colour.
 +//
 +// For the one moment a page is asked for something and becomes another (a slide that opens the
@@ -18066,7 +18477,8 @@ index 0000000..3e23abc
 +    return null
 +  }
 +  gl.useProgram(program)
-+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
++  const buffer = gl.createBuffer()
++  gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
 +  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
 +  const attr = gl.getAttribLocation(program, 'a')
 +  gl.enableVertexAttribArray(attr)
@@ -18080,6 +18492,11 @@ index 0000000..3e23abc
 +  canvas.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none;margin:0'
 +  // A context the GPU took back is made again on the next sweep.
 +  canvas.addEventListener('webglcontextlost', () => {
++    // Release the band's GPU objects instead of leaking them with the canvas.
++    try { gl.deleteBuffer(buffer) } catch {}
++    try { gl.deleteProgram(program) } catch {}
++    try { gl.deleteShader(vs) } catch {}
++    try { gl.deleteShader(fs) } catch {}
 +    canvas.remove()
 +    band = undefined
 +  })
@@ -18196,6 +18613,8 @@ index 0000000..3e23abc
 +  const made: Wave = { canvas, renderer, pictures: [picture(), picture()], cut: null }
 +  // A context the GPU took back is made again on the next sweep.
 +  canvas.addEventListener('webglcontextlost', () => {
++    // Release the renderer's buffers/textures/programs with the canvas.
++    try { renderer.dispose() } catch {}
 +    canvas.remove()
 +    for (const p of made.pictures) p.remove()
 +    wave = undefined
@@ -20155,6 +20574,75 @@ index 0000000..c67260b
 +  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
 +  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
 +}
+diff --git a/src/components/liquid-glass/glass-wave-renderer.test.ts b/src/components/liquid-glass/glass-wave-renderer.test.ts
+new file mode 100644
+index 0000000..ad3c4f1
+--- /dev/null
++++ b/src/components/liquid-glass/glass-wave-renderer.test.ts
+@@ -0,0 +1,63 @@
++import { describe, expect, it, vi } from "vitest";
++import { WaveRenderer } from "./glass-wave-renderer";
++
++function fakeGl() {
++	const quad = { id: "quad" };
++	const dots = { id: "dots" };
++	const buffers = [quad, dots];
++	return {
++		VERTEX_SHADER: 35633,
++		FRAGMENT_SHADER: 35632,
++		ARRAY_BUFFER: 34962,
++		STATIC_DRAW: 35044,
++		DYNAMIC_DRAW: 35048,
++		COMPILE_STATUS: 35713,
++		LINK_STATUS: 35714,
++		createShader: vi.fn(() => ({})),
++		shaderSource: vi.fn(),
++		compileShader: vi.fn(),
++		getShaderParameter: vi.fn(() => true),
++		getShaderInfoLog: vi.fn(() => ""),
++		createProgram: vi.fn(() => ({})),
++		attachShader: vi.fn(),
++		bindAttribLocation: vi.fn(),
++		linkProgram: vi.fn(),
++		getProgramParameter: vi.fn(() => true),
++		getProgramInfoLog: vi.fn(() => ""),
++		getUniformLocation: vi.fn(() => null),
++		createBuffer: vi.fn(() => buffers.shift() ?? dots),
++		bindBuffer: vi.fn(),
++		bufferData: vi.fn(),
++		deleteBuffer: vi.fn(),
++		deleteProgram: vi.fn(),
++		deleteTexture: vi.fn(),
++		deleteFramebuffer: vi.fn(),
++		isContextLost: vi.fn(() => false),
++		quad,
++		dots,
++	};
++}
++
++describe("WaveRenderer dispose (glass-sweep context-loss path)", () => {
++	it("releases programs and both buffers on dispose", () => {
++		const gl = fakeGl();
++		const canvas = { getContext: vi.fn(() => gl), width: 0, height: 0 };
++		const renderer = new WaveRenderer(canvas as unknown as HTMLCanvasElement, { alpha: true });
++		expect(renderer.ok).toBe(true);
++		expect(renderer.lost).toBe(false);
++		renderer.dispose();
++		expect(gl.deleteProgram).toHaveBeenCalledTimes(4);
++		expect(gl.deleteBuffer).toHaveBeenCalledTimes(2);
++		expect(gl.deleteBuffer).toHaveBeenCalledWith(gl.quad);
++		expect(gl.deleteBuffer).toHaveBeenCalledWith(gl.dots);
++	});
++
++	it("reports lost once the underlying context is lost", () => {
++		const gl = fakeGl();
++		const canvas = { getContext: vi.fn(() => gl), width: 0, height: 0 };
++		const renderer = new WaveRenderer(canvas as unknown as HTMLCanvasElement);
++		expect(renderer.lost).toBe(false);
++		gl.isContextLost.mockReturnValue(true);
++		expect(renderer.lost).toBe(true);
++	});
++});
 diff --git a/src/components/liquid-glass/glass-wave-renderer.ts b/src/components/liquid-glass/glass-wave-renderer.ts
 new file mode 100644
 index 0000000..2630abe
@@ -21779,10 +22267,10 @@ index 0000000..75cf7a8
 +}
 diff --git a/src/components/ui/LiquidToggle.css b/src/components/ui/LiquidToggle.css
 new file mode 100644
-index 0000000..8870c81
+index 0000000..4fcd470
 --- /dev/null
 +++ b/src/components/ui/LiquidToggle.css
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,77 @@
 +/* -- Liquid toggle (Bencho, MIT) --------------------------
 +   Adapted from Bencho's Liquid toggle (bencho.dev/licence). The
 +   track is the pill and the thumb is the only moving part. The
@@ -21799,7 +22287,8 @@ index 0000000..8870c81
 +	align-items: center;
 +	justify-content: center;
 +	width: 52px;
-+	height: 44px;
++	/* 48px hit area; the visible track stays 30px (see .liq-track). */
++	height: 48px;
 +	padding: 0;
 +	border: 0;
 +	border-radius: 999px;
@@ -23361,10 +23850,10 @@ index 0000000..77a2dcb
 +}
 diff --git a/src/components/video-editor/dashboard/CutRoomLibrary.tsx b/src/components/video-editor/dashboard/CutRoomLibrary.tsx
 new file mode 100644
-index 0000000..7181ec2
+index 0000000..c537b21
 --- /dev/null
 +++ b/src/components/video-editor/dashboard/CutRoomLibrary.tsx
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,249 @@
 +import { useEffect, useId, useRef, useState } from "react";
 +import { CutRoomRecordButton } from "@/components/ui/CutRoomRecordButton";
 +import { Button } from "@/components/ui/button";
@@ -23444,7 +23933,19 @@ index 0000000..7181ec2
 +								? "Its status is unavailable right now. Try again, or open Settings and turn Tap focus on."
 +								: tapFocus.state === "unresponsive"
 +									? "Android dropped the connection. Open Settings, turn Tap focus off and on again."
-+									: "New recordings won't add automatic zooms until it is turned on."}
++									: "Tap focus is optional. New recordings won't add automatic zooms until it is turned on."}{" "}
++							<span>
++								It uses Android's Accessibility service only to notice taps for
++								automatic zooms, never screen text.{" "}
++								<a
++									href="https://tapswoop-android.web.app/privacy"
++									target="_blank"
++									rel="noopener noreferrer"
++									className="underline underline-offset-[3px]"
++								>
++									Privacy Policy
++								</a>
++							</span>
 +						</span>
 +					</div>
 +					<Button
@@ -27961,6 +28462,19 @@ index 702eace..fbdc70a 100644
  	it.each([
  		{ fileName: "Walkthrough.gif", tempFilePath: "/tmp/finished.gif" },
  		{ fileName: "Walkthrough.gif", arrayBuffer: new ArrayBuffer(3) },
+diff --git a/src/components/video-editor/export/runGifExport.ts b/src/components/video-editor/export/runGifExport.ts
+index b9f405f..d2ca4de 100644
+--- a/src/components/video-editor/export/runGifExport.ts
++++ b/src/components/video-editor/export/runGifExport.ts
+@@ -140,7 +140,7 @@ export async function runGifExport(context: ExportBranchContext): Promise<Export
+ 			setExportError(
+ 				translate(
+ 					"notifications.saveDialogCanceled",
+-					"Save dialog canceled. Click Save Again to save without re-rendering.",
++					"Save dialog canceled. Tap Save Again to save without re-rendering.",
+ 				),
+ 			);
+ 		} else if (saveResult.success && saveResult.path) {
 diff --git a/src/components/video-editor/export/runMp4Export.recovery.test.ts b/src/components/video-editor/export/runMp4Export.recovery.test.ts
 index 62ee963..071b6a5 100644
 --- a/src/components/video-editor/export/runMp4Export.recovery.test.ts
@@ -28070,7 +28584,7 @@ index 62ee963..071b6a5 100644
  });
  describe("local exports without a Cloud subscription", () => {
 diff --git a/src/components/video-editor/export/runMp4Export.ts b/src/components/video-editor/export/runMp4Export.ts
-index dfdb8ee..48306f3 100644
+index dfdb8ee..ed95c98 100644
 --- a/src/components/video-editor/export/runMp4Export.ts
 +++ b/src/components/video-editor/export/runMp4Export.ts
 @@ -10,6 +10,7 @@ import { getShareResolution } from "../cloud/shareResolution";
@@ -28126,6 +28640,15 @@ index dfdb8ee..48306f3 100644
  				diagnostics.progress(progress);
  				recordSmokeProgress(progress);
  				setExportProgress(progress);
+@@ -322,7 +338,7 @@ export async function runMp4Export(context: ExportBranchContext): Promise<Export
+ 			setExportError(
+ 				translate(
+ 					"notifications.saveDialogCanceled",
+-					"Save dialog canceled. Click Save Again to save without re-rendering.",
++					"Save dialog canceled. Tap Save Again to save without re-rendering.",
+ 				),
+ 			);
+ 			toast.info(
 @@ -333,6 +349,10 @@ export async function runMp4Export(context: ExportBranchContext): Promise<Export
  			);
  		} else if (saveResult.success && saveResult.path) {
@@ -28348,7 +28871,7 @@ index c7cdf1d..d5f52c8 100644
 +	expect(handleExport).toHaveBeenCalledTimes(1);
 +});
 diff --git a/src/components/video-editor/export/useExportDialogActions.ts b/src/components/video-editor/export/useExportDialogActions.ts
-index b1fea56..e1d3e40 100644
+index b1fea56..2ffafe0 100644
 --- a/src/components/video-editor/export/useExportDialogActions.ts
 +++ b/src/components/video-editor/export/useExportDialogActions.ts
 @@ -1,3 +1,4 @@
@@ -28451,6 +28974,15 @@ index b1fea56..e1d3e40 100644
  		const pendingSave = session.pendingExportSaveRef.current;
  		if (!pendingSave) return;
  		const exportIdentity = { ...session.exportIdentityRef?.current };
+@@ -180,7 +191,7 @@ export function useExportDialogActions({
+ 			session.setExportError(
+ 				translate(
+ 					"notifications.saveDialogCanceled",
+-					"Save dialog canceled. Click Save Again to save without re-rendering.",
++					"Save dialog canceled. Tap Save Again to save without re-rendering.",
+ 				),
+ 			);
+ 			toast.info(
 @@ -195,6 +206,10 @@ export function useExportDialogActions({
  			session.setExportError(null);
  			session.setExportedFilePath(saveResult.path);
@@ -29428,10 +29960,10 @@ index 1f72976..feb722b 100644
  									{(["native", "16:10", "10:16"] as const).map((next) =>
 diff --git a/src/components/video-editor/layout/CutRoom.css b/src/components/video-editor/layout/CutRoom.css
 new file mode 100644
-index 0000000..62582ee
+index 0000000..1608923
 --- /dev/null
 +++ b/src/components/video-editor/layout/CutRoom.css
-@@ -0,0 +1,2959 @@
+@@ -0,0 +1,3021 @@
 +/* Android workbench chrome. The preview canvas and project look are not themed here. */
 +.cut-room {
 +	--cut-ground: #e7eef0;
@@ -29612,9 +30144,9 @@ index 0000000..62582ee
 +	-webkit-tap-highlight-color: transparent;
 +}
 +.cut-room .cut-icon-button {
-+	width: 44px;
-+	min-width: 44px;
-+	height: 44px;
++	width: 48px;
++	min-width: 48px;
++	height: 48px;
 +	padding: 0;
 +	color: var(--cut-ink);
 +}
@@ -29679,7 +30211,7 @@ index 0000000..62582ee
 +.cut-tap-focus-alert { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-block-start: 12px; padding: 10px 12px; border: 1px solid #e1c28a; border-radius: 12px; background: #fff5e2; color: #5a3c0d; font-size: 12px; line-height: 1.35; }
 +.cut-tap-focus-alert strong { display: block; font-size: 13px; }
 +.cut-tap-focus-alert span { display: block; }
-+.cut-tap-focus-action { flex-shrink: 0; min-height: 40px; }
++.cut-tap-focus-action { flex-shrink: 0; min-height: 48px; }
 +.dark .cut-tap-focus-alert { border-color: #76551d; background: #38280f; color: #ffe0a6; }
 +
 +/*
@@ -29806,9 +30338,9 @@ index 0000000..62582ee
 +}
 +.cut-dashboard .cut-library-search-close {
 +	flex: none;
-+	width: 44px;
-+	min-width: 44px;
-+	height: 44px;
++	width: 48px;
++	min-width: 48px;
++	height: 48px;
 +	border: 1px solid var(--cut-rule);
 +	border-radius: 8px;
 +	background: var(--cut-sheet);
@@ -29823,9 +30355,9 @@ index 0000000..62582ee
 +	flex: none;
 +	display: grid;
 +	place-items: center;
-+	width: 40px;
-+	min-width: 40px;
-+	height: 40px;
++	width: 48px;
++	min-width: 48px;
++	height: 48px;
 +	border: 0;
 +	border-radius: 8px;
 +	background: transparent;
@@ -29834,7 +30366,7 @@ index 0000000..62582ee
 +.cut-dashboard .cut-search-clear:active { background: var(--cut-active); color: var(--cut-ink); }
 +.cut-library-search input::placeholder { color: var(--cut-muted); opacity: 1; }
 +.cut-library-filters > div { padding: 4px 0 0; gap: 4px; }
-+.cut-library-filters > div button { min-height: 44px; }
++.cut-library-filters > div button { min-height: 48px; }
 +.cut-dashboard .cut-library-sheet > main { padding-inline: 12px; padding-bottom: 12px; }
 +.cut-dashboard .cut-library-sheet > .dashboard-settings-page { padding: 0; }
 +.cut-library-list { display: grid; }
@@ -29858,11 +30390,11 @@ index 0000000..62582ee
 +.cut-project-details [data-project-caption] > div { min-height: auto; margin-top: 3px; }
 +.cut-project-details > button {
 +	position: static;
-+	flex: 0 0 44px;
-+	height: 44px;
-+	min-width: 44px;
++	flex: 0 0 48px;
++	height: 48px;
++	min-width: 48px;
 +}
-+.cut-project-details input { min-height: 44px; padding-inline-end: 4px; }
++.cut-project-details input { min-height: 48px; padding-inline-end: 4px; }
 +
 +/* ── Home library rows and the bottom bar ─────────────────────────────── */
 +
@@ -29895,7 +30427,7 @@ index 0000000..62582ee
 +	z-index: 1;
 +	overflow: hidden;
 +	width: 100%;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 6px;
 +	border-radius: 999px;
 +	background: transparent;
@@ -29968,14 +30500,14 @@ index 0000000..62582ee
 +	padding: 0 16px 10px;
 +}
 +.cut-drawer .cut-drawer-action {
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 12px;
 +	color: var(--cut-ink);
 +	font-size: 13px;
 +	font-weight: 650;
 +}
 +.cut-dashboard .cut-home-search { padding-top: 6px; }
-+.cut-dashboard .cut-home-search .cut-library-search { min-height: 44px; }
++.cut-dashboard .cut-home-search .cut-library-search { min-height: 48px; }
 +
 +.cut-dashboard .cut-home-library > main { padding-inline: 16px; padding-bottom: 2px; }
 +.cut-dashboard .cut-home-library .cut-library-list {
@@ -29998,7 +30530,7 @@ index 0000000..62582ee
 +.dark .cut-dashboard .cut-project-row { border-color: transparent; }
 +.dark .cut-dashboard .cut-project-row + .cut-project-row { border-top-color: transparent; }
 +.cut-dashboard .cut-project-row > button {
-+	width: 44px;
++	width: 48px;
 +	height: 56px;
 +	min-height: 56px;
 +	border-radius: 8px;
@@ -30096,7 +30628,7 @@ index 0000000..62582ee
 +	align-items: center;
 +	justify-content: center;
 +	gap: 5px;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 14px;
 +	border-radius: 999px;
 +	overflow: hidden;
@@ -30393,18 +30925,19 @@ index 0000000..62582ee
 +	padding-bottom: var(--cut-safe-bottom, 0px);
 +}
 +.cut-editor .editor-header {
-+	height: calc(44px + var(--cut-safe-top, 0px));
++	height: calc(48px + var(--cut-safe-top, 0px));
 +	padding-top: var(--cut-safe-top, 0px);
 +	padding-inline: 8px;
 +	column-gap: 8px;
 +}
-+.cut-editor .editor-header .cut-icon-button { width: 44px; min-width: 44px; }
++.cut-editor .editor-header .cut-icon-button { width: 48px; min-width: 48px; }
 +.cut-editor .editor-header :is(button, input):focus-visible { outline-offset: -2px; }
 +.cut-editor .editor-header-start { flex: 1 1 auto; }
 +.cut-editor .editor-header-start > span.mx-2 { display: none; }
 +.cut-editor .cut-editor-identity { flex: 1 1 auto; min-width: 0; }
 +.cut-editor .editor-header .cut-editor-identity > button {
 +	width: 100%;
++	min-height: 48px;
 +	height: 44px;
 +	max-height: none;
 +	padding-inline: 4px;
@@ -30422,7 +30955,7 @@ index 0000000..62582ee
 +	max-height: none !important;
 +}
 +.cut-room .cut-export-button {
-+	height: 44px;
++	height: 48px;
 +	min-width: 64px;
 +	padding: 0;
 +	background: transparent;
@@ -30451,7 +30984,7 @@ index 0000000..62582ee
 +	display: flex;
 +	flex-direction: row;
 +	justify-content: flex-start;
-+	min-height: 44px;
++	min-height: 48px;
 +	border-color: var(--cut-rule);
 +	background: var(--cut-selection);
 +	color: var(--cut-accent);
@@ -30466,7 +30999,7 @@ index 0000000..62582ee
 +	scrollbar-color: var(--cut-muted) transparent;
 +}
 +.cut-aspect-picker .aspect-ratio-picker__field input {
-+	height: 44px;
++	height: 48px;
 +	border: 1px solid var(--cut-rule);
 +	border-radius: 7px;
 +	background: var(--cut-inset);
@@ -30543,19 +31076,19 @@ index 0000000..62582ee
 +	display: none;
 +}
 +.cut-editor [data-inline-crop] { overflow-y: auto; }
-+.cut-editor [data-inline-crop] button { min-height: 44px; }
++.cut-editor [data-inline-crop] button { min-height: 48px; }
 +.cut-editor [data-inline-crop] [data-testid="crop-surface"] { min-height: 1px; }
 +@media (max-height: 500px) {
 +	.cut-editor { overflow-y: auto; overscroll-behavior-y: contain; }
 +	.cut-editor:not([data-cropping]) .cut-editor-workspace { min-height: 410px; }
 +}
 +.cut-editor .cut-format-tools {
-+	height: 44px;
++	height: 48px;
 +	justify-content: flex-start;
 +	gap: 6px;
 +	padding-inline: 4px;
 +}
-+.cut-editor .cut-format-tools button { min-height: 44px; }
++.cut-editor .cut-format-tools button { min-height: 48px; }
 +.cut-editor [data-testid="playhead-cap"] { width: 44px; height: 36px; }
 +.cut-editor [data-large-resize] [data-annotation-resize]::after {
 +	content: "";
@@ -30868,7 +31401,7 @@ index 0000000..62582ee
 +.cut-timeline-controls input {
 +	flex: 1;
 +	min-width: 0;
-+	height: 44px;
++	height: 48px;
 +	accent-color: var(--cut-ink);
 +	touch-action: none;
 +}
@@ -30884,7 +31417,7 @@ index 0000000..62582ee
 +	color: var(--cut-muted);
 +}
 +.cut-room .cut-tool-action {
-+	min-height: 44px;
++	min-height: 48px;
 +	max-width: 38%;
 +	padding-inline: 6px;
 +	color: var(--cut-accent);
@@ -30934,7 +31467,7 @@ index 0000000..62582ee
 +	flex: none;
 +	align-items: center;
 +	gap: 4px;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 12px 4px;
 +	border-bottom: 1px solid var(--cut-rule);
 +}
@@ -30951,7 +31484,7 @@ index 0000000..62582ee
 +.cut-inspector-tabs button,
 +.cut-inline-inspector .cut-inspector-suggest {
 +	flex: none;
-+	min-height: 44px;
++	min-height: 48px;
 +	font-size: 12px;
 +}
 +.cut-inspector-scroll {
@@ -31209,7 +31742,7 @@ index 0000000..62582ee
 +	background: var(--cut-sheet);
 +}
 +.cut-drawer .dashboard-sidebar-close { display: none; }
-+.cut-drawer .dashboard-sidebar :is(button, [role="button"]) { min-height: 44px; }
++.cut-drawer .dashboard-sidebar :is(button, [role="button"]) { min-height: 48px; }
 +.cut-panel-header {
 +	display: flex;
 +	flex: none;
@@ -31224,8 +31757,8 @@ index 0000000..62582ee
 +.cut-panel-header [data-slot="modal-heading"] { font-size: 1.125rem; font-weight: 750; }
 +.cut-panel-header .cut-panel-close {
 +	position: static;
-+	width: 44px;
-+	height: 44px;
++	width: 48px;
++	height: 48px;
 +	flex-shrink: 0;
 +	color: var(--cut-ink);
 +}
@@ -31253,8 +31786,8 @@ index 0000000..62582ee
 +}
 +.cut-room.cut-settings-sheet .cut-panel-header .cut-panel-close {
 +	display: grid;
-+	width: 44px;
-+	height: 44px;
++	width: 48px;
++	height: 48px;
 +	place-items: center;
 +	border-radius: 12px;
 +	background: transparent;
@@ -31426,7 +31959,7 @@ index 0000000..62582ee
 +	}
 +}
 +.cut-preview-volume { display: grid; gap: 8px; padding: 12px 16px; }
-+.cut-preview-volume input { min-height: 44px; accent-color: var(--cut-accent); }
++.cut-preview-volume input { min-height: 48px; accent-color: var(--cut-accent); }
 +/* Editor toasts portal to <body> outside .cut-room, so they carry the editor
 +   tokens themselves; semantic success/warning/danger tokens stay untouched. */
 +.dark .cut-room-toasts {
@@ -31541,7 +32074,7 @@ index 0000000..62582ee
 +	display: inline-flex;
 +	align-items: center;
 +	gap: 12px;
-+	height: 44px;
++	height: 48px;
 +	/* tighter on the left, because a face is a filled circle and
 +	   a word is not: 16 of air beside a word is the same amount
 +	   of air as 8 beside a picture */
@@ -31794,7 +32327,7 @@ index 0000000..62582ee
 +/* Menu rows sit denser than the picker's people rows: 44px targets
 +   with 14px medium labels instead of 48px/13px — the extra air in
 +   the picker is for faces and two-line rows; a menu is one line. */
-+.cut-account-card .pik-row { height: 44px; }
++.cut-account-card .pik-row { height: 48px; }
 +.cut-account-card .pik-name { font-size: 14px; font-weight: 500; }
 +
 +.cut-account-error {
@@ -31842,7 +32375,7 @@ index 0000000..62582ee
 +	padding: 12px 16px 4px;
 +}
 +.cut-drawer .cut-drawer-action {
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 10px;
 +	border: 1px solid var(--cut-rule);
 +	border-radius: 10px;
@@ -31863,10 +32396,10 @@ index 0000000..62582ee
 +}
 +.cut-drawer .folder-row[data-active="true"] { background: var(--cut-active); }
 +.cut-drawer .cut-new-folder-button {
-+	width: 44px;
-+	min-width: 44px;
-+	height: 44px;
-+	min-height: 44px;
++	width: 48px;
++	min-width: 48px;
++	height: 48px;
++	min-height: 48px;
 +}
 +.cut-drawer .cut-sidebar-footer {
 +	border-top: 1px solid var(--cut-rule);
@@ -31887,10 +32420,10 @@ index 0000000..62582ee
 +	font-size: 12.5px;
 +}
 +.cut-drawer .cut-folder-color-button {
-+	width: 44px;
-+	min-width: 44px;
-+	height: 44px;
-+	min-height: 44px;
++	width: 48px;
++	min-width: 48px;
++	height: 48px;
++	min-height: 48px;
 +}
 +.cut-drawer .dashboard-sidebar button[aria-current="page"] {
 +	box-shadow: inset 0 0 0 1px var(--cut-rule);
@@ -31925,7 +32458,7 @@ index 0000000..62582ee
 +.cut-dashboard .cut-period-segment {
 +	flex: 1 1 0;
 +	min-width: 0;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 6px;
 +	border: 0;
 +	border-radius: 10px;
@@ -31957,7 +32490,7 @@ index 0000000..62582ee
 +.cut-dashboard .cut-filters-actions-group { gap: 4px; flex: none; }
 +.cut-dashboard .cut-sort-trigger {
 +	height: 44px;
-+	min-height: 44px;
++	min-height: 48px;
 +	min-width: 0;
 +	padding-inline: 10px 6px;
 +	gap: 4px;
@@ -31974,10 +32507,10 @@ index 0000000..62582ee
 +.cut-dashboard .cut-sort-trigger:active,
 +.cut-dashboard .cut-sort-trigger[aria-expanded="true"] { background: var(--cut-active); }
 +.cut-dashboard .cut-sort-direction {
-+	width: 44px;
-+	min-width: 44px;
-+	height: 44px;
-+	min-height: 44px;
++	width: 48px;
++	min-width: 48px;
++	height: 48px;
++	min-height: 48px;
 +	border: 0;
 +	border-radius: 10px;
 +	background: transparent;
@@ -31986,7 +32519,7 @@ index 0000000..62582ee
 +.cut-dashboard .cut-sort-direction:active { background: var(--cut-active); color: var(--cut-ink); }
 +.cut-dashboard .cut-filter-action {
 +	height: 44px;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 10px;
 +	gap: 6px;
 +	border: 0;
@@ -32022,10 +32555,10 @@ index 0000000..62582ee
 +	padding: 10px 12px;
 +	margin-top: 8px;
 +}
-+.cut-dashboard .cut-selection-bar-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
++.cut-dashboard .cut-selection-bar-row { display: flex; align-items: center; gap: 8px; min-height: 48px; }
 +.cut-dashboard .cut-selection-bar-row + .cut-selection-bar-row { margin-top: 6px; }
 +.cut-dashboard .cut-selection-toggle {
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 10px;
 +	border-radius: 10px;
 +	color: var(--cut-ink);
@@ -32040,7 +32573,7 @@ index 0000000..62582ee
 +}
 +.cut-dashboard .cut-selection-cancel {
 +	margin-left: auto;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 12px;
 +	border-radius: 10px;
 +	color: var(--cut-muted);
@@ -32049,7 +32582,7 @@ index 0000000..62582ee
 +}
 +.cut-dashboard .cut-selection-delete {
 +	width: 100%;
-+	min-height: 44px;
++	min-height: 48px;
 +	border: 1px solid var(--cut-danger);
 +	border-radius: 10px;
 +	background: var(--cut-danger-bg);
@@ -32113,7 +32646,7 @@ index 0000000..62582ee
 +}
 +.cut-menu-popover [role="menuitem"],
 +.cut-menu-popover [role="option"] {
-+	min-height: 44px;
++	min-height: 48px;
 +	color: var(--cut-ink);
 +	border-radius: 9px;
 +}
@@ -32183,7 +32716,7 @@ index 0000000..62582ee
 +	display: flex;
 +	align-items: center;
 +	gap: 4px;
-+	min-height: 44px;
++	min-height: 48px;
 +}
 +.cut-dashboard .cut-rename-input {
 +	height: 38px;
@@ -32244,7 +32777,7 @@ index 0000000..62582ee
 +
 +/* Empty-state actions on Home. */
 +.cut-dashboard .cut-empty-action {
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 16px;
 +	border: 1px solid var(--cut-rule);
 +	border-radius: 10px;
@@ -32330,7 +32863,7 @@ index 0000000..62582ee
 +.cut-cleanup-dialog .cut-dialog-input,
 +.cut-confirm-dialog .cut-dialog-input {
 +	height: 44px;
-+	min-height: 44px;
++	min-height: 48px;
 +	border: 1px solid var(--cut-rule);
 +	border-radius: 10px;
 +	background: var(--cut-inset);
@@ -32361,7 +32894,7 @@ index 0000000..62582ee
 +	font-variant-numeric: tabular-nums;
 +}
 +.cut-room:is(.cut-cleanup-dialog, .cut-confirm-dialog) :is(.cut-dialog-primary, .cut-dialog-cancel) {
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 16px;
 +	font-size: 13px;
 +	font-weight: 650;
@@ -32373,7 +32906,7 @@ index 0000000..62582ee
 +	opacity: 1;
 +}
 +.cut-room:is(.cut-cleanup-dialog, .cut-confirm-dialog) .cut-dialog-danger {
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 16px;
 +	border: 1px solid var(--cut-danger) !important;
 +	background: var(--cut-danger-bg) !important;
@@ -32390,6 +32923,67 @@ index 0000000..62582ee
 +.modal__backdrop.cut-dialog-backdrop {
 +	background: rgb(10 21 25 / .48);
 +	backdrop-filter: none;
++}
++
++/* Filter rows keep the approved two-row compact layout (the Cut Room UI
++   verifier budgets the block at two 44px rows): visuals stay 44px tall, and
++   each button's hit area extends to 48px via a transparent pseudo-element
++   instead of growing the rows. */
++.cut-dashboard .cut-library-filters button {
++	position: relative;
++	min-height: 44px;
++}
++.cut-dashboard .cut-library-filters button::after {
++	content: "";
++	position: absolute;
++	inset: -2px 0;
++}
++
++/* The compact project menu keeps its approved 240px budget the same way:
++   44px visuals, 48px hit areas. */
++.cut-card-menu-compact [role="menuitem"] {
++	position: relative;
++	min-height: 44px;
++}
++.cut-card-menu-compact [role="menuitem"]::after {
++	content: "";
++	position: absolute;
++	inset: -2px 0;
++}
++
++/* The editor header is one approved 44px row: visuals stay 44px, hit areas
++   extend to 48px with pseudo-elements instead of growing the header. */
++.cut-editor .editor-header {
++	height: calc(44px + var(--cut-safe-top, 0px));
++}
++.cut-editor .editor-header .cut-icon-button {
++	width: 44px;
++	min-width: 44px;
++	height: 44px;
++	position: relative;
++}
++.cut-editor .editor-header .cut-icon-button::after {
++	content: "";
++	position: absolute;
++	inset: -2px;
++}
++.cut-editor .editor-header .cut-editor-identity > button {
++	min-height: 44px;
++	position: relative;
++}
++.cut-editor .editor-header .cut-editor-identity > button::after {
++	content: "";
++	position: absolute;
++	inset: -2px 0;
++}
++.cut-room .cut-export-button {
++	height: 44px;
++	position: relative;
++}
++.cut-room .cut-export-button::after {
++	content: "";
++	position: absolute;
++	inset: -2px 0;
 +}
 diff --git a/src/components/video-editor/layout/CutRoomControlsMotion.css b/src/components/video-editor/layout/CutRoomControlsMotion.css
 new file mode 100644
@@ -35509,10 +36103,10 @@ index 0000000..86a25b3
 +});
 diff --git a/src/components/video-editor/onboarding/TapSwoopOnboarding.css b/src/components/video-editor/onboarding/TapSwoopOnboarding.css
 new file mode 100644
-index 0000000..fad5f88
+index 0000000..6d38e77
 --- /dev/null
 +++ b/src/components/video-editor/onboarding/TapSwoopOnboarding.css
-@@ -0,0 +1,1853 @@
+@@ -0,0 +1,1862 @@
 +/*
 + * TapSwoop first-run tour.
 + *
@@ -36794,7 +37388,7 @@ index 0000000..fad5f88
 +}
 +
 +.cut-room .cut-onboarding-permission-action {
-+	min-height: 44px;
++	min-height: 48px;
 +	flex: 0 0 auto;
 +	padding-inline: 11px;
 +	font-size: 12px;
@@ -36802,12 +37396,19 @@ index 0000000..fad5f88
 +
 +.cut-onboarding-privacy {
 +	display: flex;
++	flex-wrap: wrap;
 +	align-items: flex-start;
 +	gap: 7px;
 +	margin: 12px 0 0;
 +	color: var(--cut-muted);
 +	font-size: 11px;
 +	line-height: 1.4;
++}
++
++.cut-onboarding-privacy-link {
++	color: inherit;
++	text-decoration: underline;
++	text-underline-offset: 3px;
 +}
 +
 +.cut-onboarding-privacy svg {
@@ -37175,7 +37776,7 @@ index 0000000..fad5f88
 + * permission Android refuses to grant). */
 +.cut-onboarding-skip-account {
 +	align-self: center;
-+	min-height: 44px;
++	min-height: 48px;
 +	padding-inline: 12px;
 +	font-size: 13px;
 +	font-weight: 700;
@@ -37197,7 +37798,7 @@ index 0000000..fad5f88
 +}
 +
 +.cut-room .cut-onboarding-finish-later {
-+	min-height: 44px;
++	min-height: 48px;
 +	flex: 0 0 auto;
 +	padding-inline: 10px;
 +	font-size: 12.5px;
@@ -37233,7 +37834,9 @@ index 0000000..fad5f88
 +	--font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 +	position: relative;
 +	overflow: hidden;
-+	touch-action: none;
++	/* Horizontal drags drive the compare; vertical swipes must still scroll
++	   the page (pan-y), so a finger starting on the compare can leave the card. */
++	touch-action: pan-y;
 +	cursor: pointer;
 +	outline: none;
 +	user-select: none;
@@ -37368,10 +37971,10 @@ index 0000000..fad5f88
 +
 diff --git a/src/components/video-editor/onboarding/TapSwoopOnboarding.tsx b/src/components/video-editor/onboarding/TapSwoopOnboarding.tsx
 new file mode 100644
-index 0000000..dce11e5
+index 0000000..5d88536
 --- /dev/null
 +++ b/src/components/video-editor/onboarding/TapSwoopOnboarding.tsx
-@@ -0,0 +1,1671 @@
+@@ -0,0 +1,1707 @@
 +import { Modal } from "@heroui/react";
 +import { UsersThree } from "@phosphor-icons/react";
 +import { motion, useReducedMotion } from "motion/react";
@@ -37399,7 +38002,8 @@ index 0000000..dce11e5
 +} from "@/components/ui/icons";
 +import { RecordlyMark } from "@/components/ui/RecordlyMark";
 +import type { User } from "@supabase/supabase-js";
-+import { LegalLinks } from "@/components/billing/LegalLinks";
++import { LegalLinks, resolveLegalOrigin } from "@/components/billing/LegalLinks";
++import { CLOUD_SHARE_ENDPOINT } from "@/components/video-editor/cloud/endpoint";
 +import { SIGN_IN_PROVIDER_CHECK_TIMEOUT_MS } from "@/components/auth/RecordlySignInFields";
 +import { TapSwoopGoogleSignIn } from "@/components/auth/TapSwoopGoogleSignIn";
 +import {
@@ -37682,6 +38286,20 @@ index 0000000..dce11e5
 +		autoplayBlocked,
 +	});
 +	const brand = androidDisplayName || "TapSwoop";
++	// Privacy copy must describe what actually runs: Firebase Analytics is
++	// gated by the native config's analyticsConfigured flag, not by whether
++	// Google sign-in (Auth) is configured.
++	const analyticsConfigured = (() => {
++		try {
++			const api = window.electronAPI as unknown as {
++				getFirebaseConfig?: () => { analyticsConfigured?: boolean } | undefined;
++			};
++			return api?.getFirebaseConfig?.()?.analyticsConfigured === true;
++		} catch {
++			return false;
++		}
++	})();
++	const privacyPolicyUrl = `${resolveLegalOrigin(CLOUD_SHARE_ENDPOINT)}/privacy`;
 +
 +	const show = useCallback((replayTour: boolean) => {
 +		shown.current = true;
@@ -37755,6 +38373,11 @@ index 0000000..dce11e5
 +		let active = true;
 +		const check = () => {
 +			if (!active) return;
++			// Poll only while the tour is actually on screen: a backgrounded
++			// WebView (Settings detour, notification shade) must not keep
++			// bridge polls running. Focus/visibility handlers re-check on return.
++			if (document.visibilityState !== "visible") return;
++			if (typeof document.hasFocus === "function" && !document.hasFocus()) return;
 +			window.electronAPI
 +				.getAccessibilityPermissionStatus()
 +				.then((result) => {
@@ -38361,7 +38984,7 @@ index 0000000..dce11e5
 +													</Button>
 +												)}
 +												{!user && (configured || providerUnavailable) && (
-+													<p className="cut-onboarding-account-note" aria-hidden="true">
++													<p className="cut-onboarding-account-note">
 +														{accountReady
 +															? t(
 +																	"ui.tapswoopOnboarding.accountFallback",
@@ -38386,8 +39009,16 @@ index 0000000..dce11e5
 +														<p>
 +															{t(
 +																"ui.tapswoopOnboarding.tapFocusBody",
-+																"Required for automatic zooms. Reads tap locations, never screen content.",
++																"Optional. TapSwoop uses Android's Accessibility service to notice tap locations for automatic zooms — it never reads or stores screen text.",
 +															)}
++															<a
++																href={privacyPolicyUrl}
++																target="_blank"
++																rel="noopener noreferrer"
++																className="cut-onboarding-privacy-link"
++															>
++																{t("ui.tapswoopOnboarding.privacyPolicy", "Privacy Policy")}
++															</a>
 +														</p>
 +														{accessibilityUnresponsive && !permissions.accessibility && (
 +															<p className="cut-onboarding-permission-error" role="alert">
@@ -38503,15 +39134,23 @@ index 0000000..dce11e5
 +														<rect x="1.5" y="7.5" width="13" height="9" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
 +														<path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
 +													</svg>
-+													{configured
++													{analyticsConfigured
 +														? t(
 +																"ui.tapswoopOnboarding.privacyAnalytics",
-+																"Recordings stay on this phone until you export or share them, and nothing uploads on its own. We count anonymous usage — app opens, onboarding and feature use — to improve TapSwoop, never your recordings.",
++																"Recordings stay on this phone until you export or share them, and nothing uploads on its own. We use Firebase Analytics (such as an app-instance ID and device details) to count anonymous usage - app opens, onboarding and feature use - and Firebase Crashlytics for crash diagnostics, to improve TapSwoop, never your recordings.",
 +															)
 +														: t(
 +																"ui.tapswoopOnboarding.privacy",
 +																"Recordings stay on this phone until you export or share them. Nothing uploads on its own.",
-+															)}
++															)}{" "}
++													<a
++														href={privacyPolicyUrl}
++														target="_blank"
++														rel="noopener noreferrer"
++														className="cut-onboarding-privacy-link"
++													>
++														{t("ui.tapswoopOnboarding.privacyPolicy", "Privacy Policy")}
++													</a>
 +												</p>
 +												{permissionError && (
 +													<p className="cut-onboarding-permission-error" role="alert">
@@ -39045,7 +39684,7 @@ index 0000000..dce11e5
 +}
 diff --git a/src/components/video-editor/onboarding/onboardingFlow.test.ts b/src/components/video-editor/onboarding/onboardingFlow.test.ts
 new file mode 100644
-index 0000000..1c1bde1
+index 0000000..4e070a8
 --- /dev/null
 +++ b/src/components/video-editor/onboarding/onboardingFlow.test.ts
 @@ -0,0 +1,284 @@
@@ -39261,8 +39900,8 @@ index 0000000..1c1bde1
 +
 +	it("requires every check, including the preserved screen confirmation", () => {
 +		expect(isSetupComplete(complete)).toBe(true);
-+		expect(isSetupComplete({ ...complete, accessibility: false })).toBe(false);
-+		expect(isSetupComplete({ ...complete, accessibility: null })).toBe(false);
++		expect(isSetupComplete({ ...complete, accessibility: false })).toBe(true);
++		expect(isSetupComplete({ ...complete, accessibility: null })).toBe(true);
 +		expect(isSetupComplete({ ...complete, microphone: false })).toBe(false);
 +		expect(isSetupComplete({ ...complete, screenConfirmed: false })).toBe(false);
 +		expect(isSetupComplete({ ...complete, accountReady: false })).toBe(false);
@@ -39335,7 +39974,7 @@ index 0000000..1c1bde1
 +});
 diff --git a/src/components/video-editor/onboarding/onboardingFlow.ts b/src/components/video-editor/onboarding/onboardingFlow.ts
 new file mode 100644
-index 0000000..04c100e
+index 0000000..f24ddf1
 --- /dev/null
 +++ b/src/components/video-editor/onboarding/onboardingFlow.ts
 @@ -0,0 +1,200 @@
@@ -39512,9 +40151,9 @@ index 0000000..04c100e
 +	screenConfirmed: boolean;
 +	accountReady: boolean;
 +}): boolean {
-+	return Boolean(
-+		input.accessibility && input.microphone && input.screenConfirmed && input.accountReady,
-+	);
++	// Tap focus is optional: microphone, screen-sharing confirmation and the
++	// optional account step gate setup; accessibility can be enabled later.
++	return Boolean(input.microphone && input.screenConfirmed && input.accountReady);
 +}
 +
 +export type HeroPlaybackIntent = "auto" | "playing" | "paused";
@@ -40861,7 +41500,7 @@ index 1227f1a..7b4db86 100644
  			: undefined;
  
 diff --git a/src/components/video-editor/settings/AppSettings.tsx b/src/components/video-editor/settings/AppSettings.tsx
-index 8fa126b..8b7bcf8 100644
+index 8fa126b..e0c5339 100644
 --- a/src/components/video-editor/settings/AppSettings.tsx
 +++ b/src/components/video-editor/settings/AppSettings.tsx
 @@ -4,9 +4,10 @@ import { ApplicationSettings } from "@/components/auth/ApplicationSettings";
@@ -40925,6 +41564,19 @@ index 8fa126b..8b7bcf8 100644
  			<SettingsCategory category="account">
  				<AccountSettings key={accountUser?.id ?? "signed-out"} user={accountUser} />
  			</SettingsCategory>
+@@ -136,10 +145,10 @@ export function AppSettings(props: Props) {
+ 						title={t("common.app.language", "Language")}
+ 						description={t(
+ 							"settings.appPreferences.languageDescription",
+-							"Choose the language used throughout Recordly.",
++							"Choose the language used throughout TapSwoop.",
+ 						)}
+ 					>
+-						<HeroSelect.Trigger className="settings-language-trigger h-9 w-full text-sm">
++						<HeroSelect.Trigger className="settings-language-trigger h-12 w-full text-sm">
+ 							<HeroSelect.Value>
+ 								<span className="flex min-w-0 items-center gap-2">
+ 									<LanguageFlag locale={locale} />
 @@ -165,7 +174,7 @@ export function AppSettings(props: Props) {
  						</ListBox>
  					</HeroSelect.Popover>
@@ -47525,11 +48177,152 @@ index 160062f..3efb3e2 100644
 +	}, [currentTime, currentTimeRef, clipPlaybackRef]);
  	return {};
  }
+diff --git a/src/components/video-editor/videoPlayback/usePlaybackRenderer.test.ts b/src/components/video-editor/videoPlayback/usePlaybackRenderer.test.ts
+index c84d803..ff6e099 100644
+--- a/src/components/video-editor/videoPlayback/usePlaybackRenderer.test.ts
++++ b/src/components/video-editor/videoPlayback/usePlaybackRenderer.test.ts
+@@ -12,44 +12,115 @@ vi.mock("react", () => ({
+ 		mocks.cleanup = effect();
+ 	},
+ }));
+-vi.mock("pixi.js", () => ({ Application: class {}, Container: class {} }));
++vi.mock("pixi.js", () => ({
++	Application: class {},
++	Container: class {
++		addChild = vi.fn();
++		filters: unknown = null;
++	},
++}));
+ vi.mock("./cursorRenderer", () => ({
+ 	preloadCursorAssets: mocks.preload,
+ 	DEFAULT_CURSOR_CONFIG: { dotRadius: 28 },
+-	PixiCursorOverlay: class {},
++	PixiCursorOverlay: class {
++		container = {};
++		setFilterResolution = vi.fn();
++		destroy = vi.fn();
++	},
+ }));
+ vi.mock("./initializePreviewRenderer", () => ({
+ 	initializePixiRenderer: mocks.initialize,
+ 	toRendererErrorMessage: String,
+ }));
+-vi.mock("@/lib/exporter/videoBlurFilters", () => ({ createVideoBlurFilters: vi.fn() }));
++vi.mock("@/lib/exporter/videoBlurFilters", () => ({
++	createVideoBlurFilters: vi.fn(() => ({
++		zoom: { destroy: vi.fn() },
++		motion: { destroy: vi.fn() },
++	})),
++}));
+ vi.mock("@/lib/pixiApplicationLifecycle", () => ({ destroyPixiApplication: vi.fn() }));
+ 
+-it("does not allocate a GPU context after a hover leaves during shared asset loading", async () => {
+-	let finishLoading = () => {};
+-	mocks.preload.mockReturnValue(
+-		new Promise<void>((resolve) => {
+-			finishLoading = resolve;
+-		}),
+-	);
++const baseInput = () => {
+ 	const ref = () => ({ current: null });
+-	usePlaybackRenderer({
+-		containerRef: { current: {} },
++	return {
++		containerRef: { current: { appendChild: vi.fn() } },
+ 		appRef: ref(),
+ 		cameraContainerRef: ref(),
+ 		videoEffectsContainerRef: ref(),
+ 		zoomBlurFilterRef: ref(),
+ 		motionBlurFilterRef: ref(),
++		syncPreviewMotionBlurQuality: vi.fn(),
+ 		videoContainerRef: ref(),
+ 		cursorContainerRef: ref(),
+ 		cursorOverlayRef: ref(),
+ 		videoSpriteRef: ref(),
+ 		setPixiReady: vi.fn(),
+ 		onError: vi.fn(),
+-	} as unknown as Parameters<typeof usePlaybackRenderer>[0]);
++	} as unknown as Parameters<typeof usePlaybackRenderer>[0];
++};
++
++it("does not allocate a GPU context after a hover leaves during shared asset loading", async () => {
++	let finishLoading = () => {};
++	mocks.preload.mockReturnValue(
++		new Promise<void>((resolve) => {
++			finishLoading = resolve;
++		}),
++	);
++	usePlaybackRenderer(baseInput());
+ 	mocks.cleanup?.();
+ 	finishLoading();
+ 	await Promise.resolve();
+ 	await Promise.resolve();
+ 	expect(mocks.initialize).not.toHaveBeenCalled();
+ });
++
++it("prevents default on WebGL context loss and removes handlers on cleanup", async () => {
++	mocks.preload.mockResolvedValue(undefined);
++	const listeners = new Map<string, Set<(event: Event) => void>>();
++	const canvas = {
++		addEventListener: vi.fn((type: string, handler: (event: Event) => void) => {
++			if (!listeners.has(type)) listeners.set(type, new Set());
++			listeners.get(type)?.add(handler);
++		}),
++		removeEventListener: vi.fn((type: string, handler: (event: Event) => void) => {
++			listeners.get(type)?.delete(handler);
++		}),
++		clientWidth: 100,
++		clientHeight: 100,
++	};
++	const fakeApp = { canvas, ticker: { maxFPS: 0 }, stage: { addChild: vi.fn() }, renderer: { resolution: 1 } };
++	mocks.initialize.mockResolvedValue(fakeApp);
++	const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
++	try {
++		usePlaybackRenderer(baseInput());
++		await new Promise((resolve) => setTimeout(resolve, 0));
++		await new Promise((resolve) => setTimeout(resolve, 0));
++		expect(canvas.addEventListener).toHaveBeenCalledWith("webglcontextlost", expect.any(Function));
++		expect(canvas.addEventListener).toHaveBeenCalledWith(
++			"webglcontextrestored",
++			expect.any(Function),
++		);
++
++		const preventDefault = vi.fn();
++		for (const handler of listeners.get("webglcontextlost") ?? [])
++			handler({ preventDefault } as unknown as Event);
++		expect(preventDefault).toHaveBeenCalledTimes(1);
++		expect(warn).toHaveBeenCalledWith(expect.stringContaining("context lost"));
++
++		for (const handler of listeners.get("webglcontextrestored") ?? [])
++			handler(new Event("webglcontextrestored"));
++		expect(warn).toHaveBeenCalledWith(expect.stringContaining("restored"));
++
++		mocks.cleanup?.();
++		expect(canvas.removeEventListener).toHaveBeenCalledWith(
++			"webglcontextlost",
++			expect.any(Function),
++		);
++		const preventDefaultAfterCleanup = vi.fn();
++		for (const handler of listeners.get("webglcontextlost") ?? [])
++			handler({ preventDefault: preventDefaultAfterCleanup } as unknown as Event);
++		expect(preventDefaultAfterCleanup).not.toHaveBeenCalled();
++	} finally {
++		warn.mockRestore();
++	}
++});
 diff --git a/src/components/video-editor/videoPlayback/usePlaybackRenderer.ts b/src/components/video-editor/videoPlayback/usePlaybackRenderer.ts
-index 2b2f700..070d18c 100644
+index 2b2f700..90bbda3 100644
 --- a/src/components/video-editor/videoPlayback/usePlaybackRenderer.ts
 +++ b/src/components/video-editor/videoPlayback/usePlaybackRenderer.ts
-@@ -96,6 +96,8 @@ export function usePlaybackRenderer(input: usePlaybackRendererInput) {
+@@ -78,6 +78,7 @@ export function usePlaybackRenderer(input: usePlaybackRendererInput) {
+ 
+ 		let mounted = true;
+ 		let app: Application | null = null;
++		let detachContextHandlers: (() => void) | undefined;
+ 
+ 		(async () => {
+ 			let cursorOverlayEnabled = true;
+@@ -96,6 +97,8 @@ export function usePlaybackRenderer(input: usePlaybackRendererInput) {
  			if (!mounted) return;
  			app = await initializePixiRenderer(container);
  
@@ -47538,6 +48331,40 @@ index 2b2f700..070d18c 100644
  			app.ticker.maxFPS = 60;
  
  			if (!mounted) {
+@@ -104,6 +107,24 @@ export function usePlaybackRenderer(input: usePlaybackRendererInput) {
+ 			}
+ 
+ 			appRef.current = app;
++			// WebGL context loss (GPU reset / resource pressure): preventDefault
++			// lets the browser restore the context instead of leaving the
++			// preview permanently blank; playback/export keep running on the
++			// <video> source either way. Handlers are removed on cleanup.
++			const canvas = app.canvas;
++			const onContextLost = (event: Event) => {
++				event.preventDefault();
++				console.warn("[VideoPlayback] WebGL context lost; waiting for restore.");
++			};
++			const onContextRestored = () => {
++				console.warn("[VideoPlayback] WebGL context restored.");
++			};
++			canvas.addEventListener("webglcontextlost", onContextLost);
++			canvas.addEventListener("webglcontextrestored", onContextRestored);
++			detachContextHandlers = () => {
++				canvas.removeEventListener("webglcontextlost", onContextLost);
++				canvas.removeEventListener("webglcontextrestored", onContextRestored);
++			};
+ 			container.appendChild(app.canvas);
+ 
+ 			// Camera container - this will be scaled/positioned for zoom
+@@ -175,6 +196,8 @@ export function usePlaybackRenderer(input: usePlaybackRendererInput) {
+ 
+ 		return () => {
+ 			mounted = false;
++			detachContextHandlers?.();
++			detachContextHandlers = undefined;
+ 			setPixiReady(false);
+ 			if (cursorOverlayRef.current) {
+ 				cursorOverlayRef.current.destroy();
 diff --git a/src/components/video-editor/videoPlayback/usePlaybackTicker.ts b/src/components/video-editor/videoPlayback/usePlaybackTicker.ts
 index d85cfcb..760ce0a 100644
 --- a/src/components/video-editor/videoPlayback/usePlaybackTicker.ts
@@ -51150,10 +51977,16 @@ index 8a96b95..ace41d9 100644
 +	]);
 +});
 diff --git a/src/hooks/useRecorderPreferences.ts b/src/hooks/useRecorderPreferences.ts
-index 95eec18..6ebb176 100644
+index 95eec18..41adf8e 100644
 --- a/src/hooks/useRecorderPreferences.ts
 +++ b/src/hooks/useRecorderPreferences.ts
-@@ -19,6 +19,9 @@ export function useRecorderPreferences() {
+@@ -1,4 +1,5 @@
+ import { useCallback, useEffect, useRef, useState } from "react";
++import { androidDisplayName } from "@/lib/appDisplayName";
+ import { hasRecordlySession } from "@/lib/auth/recordlyAuth";
+ import { hasRequiredRecordingPermissions } from "@/lib/recordingPermissions";
+ import {
+@@ -19,6 +20,9 @@ export function useRecorderPreferences() {
  
  	const [webcamDeviceId, setWebcamDeviceId] = useState<string | undefined>(undefined);
  
@@ -51163,7 +51996,7 @@ index 95eec18..6ebb176 100644
  	const [countdownDelay, setCountdownDelayState] = useState(3);
  
  	const countdownDelayLoaded = useRef(false);
-@@ -36,6 +39,7 @@ export function useRecorderPreferences() {
+@@ -36,11 +40,21 @@ export function useRecorderPreferences() {
  		systemAudioEnabled: false,
  		webcamEnabled: false,
  		webcamDeviceId: false,
@@ -51171,7 +52004,22 @@ index 95eec18..6ebb176 100644
  		countdownDelay: false,
  	});
  
-@@ -112,6 +116,12 @@ export function useRecorderPreferences() {
+ 	const preparePermissions = useCallback(async () => {
+-		if (!import.meta.env.DEV && !(await hasRecordlySession().catch(() => false))) {
++		// The cloud-session gate is a desktop/dev concept. Android builds are
++		// offline-capable with a native Firebase session, so gate on the
++		// explicit Android build flag instead of import.meta.env.DEV (which the
++		// Android config no longer forces on; see vite.android.config.mjs).
++		const isAndroidBuild = Boolean(androidDisplayName);
++		if (
++			!isAndroidBuild &&
++			!import.meta.env.DEV &&
++			!(await hasRecordlySession().catch(() => false))
++		) {
+ 			await window.electronAPI.showProjectDashboard();
+ 			return false;
+ 		}
+@@ -112,6 +126,12 @@ export function useRecorderPreferences() {
  				if (!edited.current.webcamDeviceId && result.webcamDeviceId) {
  					setWebcamDeviceId(result.webcamDeviceId);
  				}
@@ -51184,7 +52032,7 @@ index 95eec18..6ebb176 100644
  			}
  		})();
  	}, []);
-@@ -147,6 +157,21 @@ export function useRecorderPreferences() {
+@@ -147,6 +167,21 @@ export function useRecorderPreferences() {
  		void window.electronAPI.setRecordingPreferences({ webcamEnabled: enabled });
  	}, []);
  
@@ -51206,7 +52054,7 @@ index 95eec18..6ebb176 100644
  	const persistWebcamDeviceId = useCallback((deviceId: string | undefined) => {
  		edited.current.webcamDeviceId = true;
  		setWebcamDeviceId(deviceId);
-@@ -160,6 +185,9 @@ export function useRecorderPreferences() {
+@@ -160,6 +195,9 @@ export function useRecorderPreferences() {
  		systemAudioEnabled,
  		webcamEnabled,
  		webcamDeviceId,
@@ -51270,7 +52118,7 @@ index 0000000..9a228db
 +	expect(translateForLocale("en", "app.editorTitle")).toBe("Recordly Editor");
 +});
 diff --git a/src/i18n/locales/de/common.json b/src/i18n/locales/de/common.json
-index 02f3161..a5743fd 100644
+index 02f3161..0757f01 100644
 --- a/src/i18n/locales/de/common.json
 +++ b/src/i18n/locales/de/common.json
 @@ -46,7 +46,7 @@
@@ -51278,12 +52126,24 @@ index 02f3161..a5743fd 100644
  		"attachFiles": "Dateien anhängen",
  		"removeFile": "{{name}} entfernen",
 -		"diagnostics": "Beim Absenden werden Diagnoseprotokolle angehängt. Feedback wird an support@recordly.dev gesendet.",
-+		"diagnostics": "Ein Fehlerbericht mit den Protokollen dieser Sitzung (automatisch geschwärzt) wird angehängt. Feedback wird an neerubhavidittomao@gmail.com gesendet – Sie können den Anhang vor dem Senden in Ihrer Mail-App entfernen.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Wird gesendet…",
  		"errors": {
  			"unavailable": "Feedback ist erst verfügbar, wenn die Kontodienste eingerichtet sind.",
+diff --git a/src/i18n/locales/en/billing.json b/src/i18n/locales/en/billing.json
+index bfcfb76..85e5f72 100644
+--- a/src/i18n/locales/en/billing.json
++++ b/src/i18n/locales/en/billing.json
+@@ -53,6 +53,7 @@
+ 	"terms": "Terms",
+ 	"billingRefunds": "Billing & refunds",
+ 	"contact": "Contact",
++	"licenses": "Open-source licenses",
+ 	"consent": "By continuing, you agree to the {{terms}} and acknowledge the {{privacy}}.",
+ 	"termsService": "Terms of Service",
+ 	"privacyPolicy": "Privacy Policy",
 diff --git a/src/i18n/locales/en/common.json b/src/i18n/locales/en/common.json
-index 01af732..fc60113 100644
+index 01af732..beb863c 100644
 --- a/src/i18n/locales/en/common.json
 +++ b/src/i18n/locales/en/common.json
 @@ -51,8 +51,9 @@
@@ -51291,9 +52151,9 @@ index 01af732..fc60113 100644
  		"attachFiles": "Attach files",
  		"removeFile": "Remove {{name}}",
 -		"diagnostics": "Diagnostic logs will be attached. Feedback will be sent to support@recordly.dev.",
-+		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached. Feedback will be sent to neerubhavidittomao@gmail.com — you can remove the attachment in your mail app before sending.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Sending…",
-+		"handoff": "Finish sending in your mail app — your draft is kept here until you do.",
++		"handoff": "Sending your feedback… your draft is kept here until it is delivered.",
  		"errors": {
  			"unavailable": "Feedback is unavailable until account services are configured.",
  			"signIn": "Please sign in again to send feedback.",
@@ -51303,12 +52163,38 @@ index 01af732..fc60113 100644
  			"filesTooLarge": "Attachments must total 10 MB or less.",
 -			"sendFailed": "Could not send feedback. Please try again."
 +			"sendFailed": "Could not send feedback. Please try again.",
-+			"canceled": "Email was not sent. Your draft is still here."
++			"canceled": "Feedback was not sent. Your draft is still here."
  		}
  	},
  	"announcements": {
+diff --git a/src/i18n/locales/en/notifications.json b/src/i18n/locales/en/notifications.json
+index 1c96325..d236cdd 100644
+--- a/src/i18n/locales/en/notifications.json
++++ b/src/i18n/locales/en/notifications.json
+@@ -13,7 +13,7 @@
+ 	"exportCanceled": "Export canceled",
+ 	"saveCanceled": "Save canceled. You can try again.",
+ 	"saveAgain": "Save canceled. You can save again without re-exporting.",
+-	"saveDialogCanceled": "Save dialog canceled. Click Save Again to save without re-rendering.",
++	"saveDialogCanceled": "Save dialog canceled. Tap Save Again to save without re-rendering.",
+ 	"noPendingExport": "No pending export to save",
+ 	"saveVideoFailed": "Failed to save video",
+ 	"saveGifFailed": "Failed to save GIF",
+diff --git a/src/i18n/locales/en/settings.json b/src/i18n/locales/en/settings.json
+index dd27627..deed17b 100644
+--- a/src/i18n/locales/en/settings.json
++++ b/src/i18n/locales/en/settings.json
+@@ -564,6 +564,8 @@
+ 		"notRequested": "Not requested",
+ 		"restricted": "Restricted",
+ 		"required": "Required",
++		"accessibilityOptional": "Optional — off",
++		"privacyPolicy": "Privacy Policy",
+ 		"denied": "Not allowed",
+ 		"unknown": "Status unavailable",
+ 		"description": "Manage access to your screen, microphone and camera.",
 diff --git a/src/i18n/locales/es/common.json b/src/i18n/locales/es/common.json
-index d11baf4..dc89508 100644
+index d11baf4..4735ce1 100644
 --- a/src/i18n/locales/es/common.json
 +++ b/src/i18n/locales/es/common.json
 @@ -46,7 +46,7 @@
@@ -51316,12 +52202,12 @@ index d11baf4..dc89508 100644
  		"attachFiles": "Adjuntar archivos",
  		"removeFile": "Eliminar {{name}}",
 -		"diagnostics": "Se adjuntarán los registros de diagnóstico. Los comentarios se enviarán a support@recordly.dev.",
-+		"diagnostics": "Se adjuntará un informe de errores con los registros de esta sesión (anonimizados automáticamente). Los comentarios se enviarán a neerubhavidittomao@gmail.com; puede eliminar el adjunto en su app de correo antes de enviar.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Enviando…",
  		"errors": {
  			"unavailable": "Los comentarios no están disponibles hasta que se configuren los servicios de cuenta.",
 diff --git a/src/i18n/locales/fr/common.json b/src/i18n/locales/fr/common.json
-index a541735..fb0f6eb 100644
+index a541735..951f9d7 100644
 --- a/src/i18n/locales/fr/common.json
 +++ b/src/i18n/locales/fr/common.json
 @@ -46,7 +46,7 @@
@@ -51329,12 +52215,12 @@ index a541735..fb0f6eb 100644
  		"attachFiles": "Joindre des fichiers",
  		"removeFile": "Retirer {{name}}",
 -		"diagnostics": "Les journaux de diagnostic seront joints. Les commentaires seront envoyés à support@recordly.dev.",
-+		"diagnostics": "Un rapport de bogue contenant les journaux de cette session (anonymisés automatiquement) sera joint. Les commentaires seront envoyés à neerubhavidittomao@gmail.com ; vous pouvez supprimer la pièce jointe dans votre application de messagerie avant l'envoi.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Envoi…",
  		"errors": {
  			"unavailable": "Les commentaires seront disponibles une fois les services de compte configurés.",
 diff --git a/src/i18n/locales/it/common.json b/src/i18n/locales/it/common.json
-index 2c1a388..2068960 100644
+index 2c1a388..06cd605 100644
 --- a/src/i18n/locales/it/common.json
 +++ b/src/i18n/locales/it/common.json
 @@ -46,7 +46,7 @@
@@ -51342,12 +52228,12 @@ index 2c1a388..2068960 100644
  		"attachFiles": "Allega file",
  		"removeFile": "Rimuovi {{name}}",
 -		"diagnostics": "I registri diagnostici verranno allegati. Il feedback verrà inviato a support@recordly.dev.",
-+		"diagnostics": "Verrà allegato un rapporto sugli errori con i registri di questa sessione (oscurati automaticamente). Il feedback verrà inviato a neerubhavidittomao@gmail.com: puoi rimuovere l'allegato dall'app di posta prima dell'invio.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Invio…",
  		"errors": {
  			"unavailable": "I commenti saranno disponibili dopo la configurazione dei servizi dell’account.",
 diff --git a/src/i18n/locales/ja/common.json b/src/i18n/locales/ja/common.json
-index 5f15fa7..6455841 100644
+index 5f15fa7..2912760 100644
 --- a/src/i18n/locales/ja/common.json
 +++ b/src/i18n/locales/ja/common.json
 @@ -51,7 +51,7 @@
@@ -51355,12 +52241,12 @@ index 5f15fa7..6455841 100644
  		"attachFiles": "ファイルを添付",
  		"removeFile": "{{name}}を削除",
 -		"diagnostics": "診断ログが添付されます。フィードバックは support@recordly.dev に送信されます。",
-+		"diagnostics": "このセッションのログ（自動的に伏せ字処理済み）を含むバグレポートが添付されます。フィードバックは neerubhavidittomao@gmail.com に送信されます。送信前にメールアプリで添付ファイルを取り除くこともできます。",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "送信中…",
  		"errors": {
  			"unavailable": "アカウントサービスが設定されるまで、フィードバックは利用できません。",
 diff --git a/src/i18n/locales/ko/common.json b/src/i18n/locales/ko/common.json
-index 8e5d323..a331587 100644
+index 8e5d323..1c88b50 100644
 --- a/src/i18n/locales/ko/common.json
 +++ b/src/i18n/locales/ko/common.json
 @@ -46,7 +46,7 @@
@@ -51368,12 +52254,12 @@ index 8e5d323..a331587 100644
  		"attachFiles": "파일 첨부",
  		"removeFile": "{{name}} 제거",
 -		"diagnostics": "제출하면 진단 로그가 첨부되고 피드백이 support@recordly.dev로 전송됩니다.",
-+		"diagnostics": "이 세션의 로그(자동으로 마스킹됨)를 담은 버그 보고서가 첨부됩니다. 피드백은 neerubhavidittomao@gmail.com으로 전송됩니다. 보내기 전에 메일 앱에서 첨부를 제거할 수 있습니다.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "전송 중…",
  		"errors": {
  			"unavailable": "계정 서비스가 구성되어야 피드백을 보낼 수 있습니다.",
 diff --git a/src/i18n/locales/nl/common.json b/src/i18n/locales/nl/common.json
-index 129e8ab..152d461 100644
+index 129e8ab..cf7e93f 100644
 --- a/src/i18n/locales/nl/common.json
 +++ b/src/i18n/locales/nl/common.json
 @@ -46,7 +46,7 @@
@@ -51381,12 +52267,12 @@ index 129e8ab..152d461 100644
  		"attachFiles": "Bestanden bijvoegen",
  		"removeFile": "{{name}} verwijderen",
 -		"diagnostics": "Diagnostische logboeken zullen worden bijgevoegd. Feedback zal naar support@recordly.dev worden verzonden.",
-+		"diagnostics": "Er wordt een bugrapport met de logboeken van deze sessie (automatisch geredigeerd) bijgevoegd. Feedback zal naar neerubhavidittomao@gmail.com worden verzonden — u kunt de bijlage vóór verzending verwijderen in uw mail-app.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Verzenden…",
  		"errors": {
  			"unavailable": "Feedback is pas beschikbaar nadat de accountdiensten zijn ingesteld.",
 diff --git a/src/i18n/locales/pt-BR/common.json b/src/i18n/locales/pt-BR/common.json
-index 0568ec4..e892f51 100644
+index 0568ec4..627ff3d 100644
 --- a/src/i18n/locales/pt-BR/common.json
 +++ b/src/i18n/locales/pt-BR/common.json
 @@ -46,7 +46,7 @@
@@ -51394,12 +52280,25 @@ index 0568ec4..e892f51 100644
  		"attachFiles": "Anexar arquivos",
  		"removeFile": "Remover {{name}}",
 -		"diagnostics": "Os registros de diagnóstico serão anexados. Os comentários serão enviados para support@recordly.dev.",
-+		"diagnostics": "Um relatório de bugs com os registros desta sessão (anonimizados automaticamente) será anexado. Os comentários serão enviados para neerubhavidittomao@gmail.com — você pode remover o anexo no app de e-mail antes de enviar.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "Enviando…",
  		"errors": {
  			"unavailable": "O envio de comentários ficará disponível após a configuração dos serviços da conta.",
+diff --git a/src/i18n/locales/ru/common.json b/src/i18n/locales/ru/common.json
+index e4c3cdb..6d7bdfa 100644
+--- a/src/i18n/locales/ru/common.json
++++ b/src/i18n/locales/ru/common.json
+@@ -43,7 +43,7 @@
+ 		"descriptionPlaceholder": "Мы читаем все отзывы...",
+ 		"attachFiles": "Прикрепить файлы",
+ 		"removeFile": "Удалить {{name}}",
+-		"diagnostics": "Будут приложены соответствующие диагностические журналы.",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
+ 		"sending": "Отправка…",
+ 		"errors": {
+ 			"unavailable": "Обратная связь недоступна, пока не настроены сервисы аккаунта.",
 diff --git a/src/i18n/locales/zh-CN/common.json b/src/i18n/locales/zh-CN/common.json
-index 6f7ea15..3df49cb 100644
+index 6f7ea15..48a098a 100644
 --- a/src/i18n/locales/zh-CN/common.json
 +++ b/src/i18n/locales/zh-CN/common.json
 @@ -46,7 +46,7 @@
@@ -51407,12 +52306,12 @@ index 6f7ea15..3df49cb 100644
  		"attachFiles": "添加附件",
  		"removeFile": "移除 {{name}}",
 -		"diagnostics": "将附上诊断日志。反馈将发送至 support@recordly.dev。",
-+		"diagnostics": "每次发送都将自动附上包含本会话日志（已自动脱敏）的错误报告。反馈将发送至 neerubhavidittomao@gmail.com，您可以在发送前在邮件应用中删除该附件。",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "正在发送…",
  		"errors": {
  			"unavailable": "配置账户服务后才能使用反馈功能。",
 diff --git a/src/i18n/locales/zh-TW/common.json b/src/i18n/locales/zh-TW/common.json
-index 32b0590..8f6d5f3 100644
+index 32b0590..aad7507 100644
 --- a/src/i18n/locales/zh-TW/common.json
 +++ b/src/i18n/locales/zh-TW/common.json
 @@ -46,7 +46,7 @@
@@ -51420,12 +52319,12 @@ index 32b0590..8f6d5f3 100644
  		"attachFiles": "附加檔案",
  		"removeFile": "移除 {{name}}",
 -		"diagnostics": "將附上診斷記錄。意見回饋將傳送至 support@recordly.dev。",
-+		"diagnostics": "每次傳送都將自動附上包含本工作階段日誌（已自動遮罩）的錯誤報告。意見回饋將傳送至 neerubhavidittomao@gmail.com，您可以在傳送前在郵件應用程式中刪除附件。",
++		"diagnostics": "A bug report with this session's logs (automatically redacted) will be attached to your feedback.",
  		"sending": "正在傳送…",
  		"errors": {
  			"unavailable": "設定帳號服務後才能使用意見回饋功能。",
 diff --git a/src/i18n/messages.ts b/src/i18n/messages.ts
-index b647e9d..2ccfa49 100644
+index b647e9d..54b7f10 100644
 --- a/src/i18n/messages.ts
 +++ b/src/i18n/messages.ts
 @@ -1,3 +1,4 @@
@@ -51433,7 +52332,7 @@ index b647e9d..2ccfa49 100644
  import {
  	type AppLocale,
  	DEFAULT_LOCALE,
-@@ -9,6 +10,26 @@ import {
+@@ -9,6 +10,38 @@ import {
  type MessageObject = Record<string, unknown>;
  type LocaleBundle = Partial<Record<I18nNamespace, MessageObject>>;
  
@@ -51452,15 +52351,27 @@ index b647e9d..2ccfa49 100644
 +	"settings.dashboard.applicationDescription",
 +	"settings.appPreferences.languageDescription",
 +	"settings.effects.zoomEasingOptions.recordly",
++	"settings.account.signOutDescription",
 +	"editor.project.saveDescription",
 +	"editor.nativeCaptureUnavailable.description",
 +	"notifications.accessDeniedDescription",
++	// Android-visible leftovers (account trigger, sign-in dialog headings,
++	// error-report entry): rebrand only on Android builds, desktop catalog
++	// stays upstream-branded for merges.
++	"ui.recordlyAccount",
++	"ui.thanksTheTechnicalReportWasSentToRecordly",
++	"support.reportTitle",
++	"support.authUnconfigured",
++	"editor.cloud.signInHeading",
++	"editor.cloud.accountHeading",
++	"editor.cloud.signInRequired",
++	"onboarding.signInLabel",
 +]);
 +
  const catalogs = import.meta.glob<MessageObject>("./locales/*/*.json", {
  	eager: true,
  	import: "default",
-@@ -72,5 +93,10 @@ export function translateForLocale(
+@@ -72,5 +105,10 @@ export function translateForLocale(
  		}
  		return getMessageValue(source, path);
  	};
@@ -52669,6 +53580,69 @@ index 5889862..46a35ad 100644
  							context.config.sourceAudioTrackSettingsByClip,
  						),
  						"audio processing",
+diff --git a/src/lib/exporter/legacyVideoFinalization.ts b/src/lib/exporter/legacyVideoFinalization.ts
+index e13db60..bbd0a0f 100644
+--- a/src/lib/exporter/legacyVideoFinalization.ts
++++ b/src/lib/exporter/legacyVideoFinalization.ts
+@@ -128,7 +128,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 	if (typeof window === "undefined") {
+ 		return {
+ 			success: false,
+-			error: "FFmpeg audio fallback is unavailable in this environment.",
++			error: "Audio fallback is unavailable in this environment.",
+ 		};
+ 	}
+ 
+@@ -194,7 +194,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 		if (!window.electronAPI?.muxExportedVideoAudioFromPath) {
+ 			return {
+ 				success: false,
+-				error: "FFmpeg audio fallback via temp path is unavailable in this environment.",
++				error: "Audio fallback via temp path is unavailable in this environment.",
+ 			};
+ 		}
+ 		const result = await context.measureFinalizationStage("ffmpegAudioMuxMs", async () =>
+@@ -213,7 +213,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 		if (!result.success || !result.tempPath) {
+ 			return {
+ 				success: false,
+-				error: result.error || "Failed to mux exported audio with FFmpeg",
++				error: result.error || "Failed to finish exported audio",
+ 			};
+ 		}
+ 		return { success: true, tempFilePath: result.tempPath };
+@@ -222,7 +222,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 	if (!window.electronAPI?.muxExportedVideoAudio) {
+ 		return {
+ 			success: false,
+-			error: "FFmpeg audio fallback is unavailable in this environment.",
++			error: "Audio fallback is unavailable in this environment.",
+ 		};
+ 	}
+ 	const videoBuffer = await videoSource.blob.arrayBuffer();
+@@ -240,7 +240,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 	if (!result.success || !result.tempPath) {
+ 		return {
+ 			success: false,
+-			error: result.error || "Failed to mux exported audio with FFmpeg",
++			error: result.error || "Failed to finish exported audio",
+ 			metrics: context.buildExportMetrics(),
+ 		};
+ 	}
+diff --git a/src/lib/exporter/modernExportDiagnostics.ts b/src/lib/exporter/modernExportDiagnostics.ts
+index c2e122e..f9c3a8d 100644
+--- a/src/lib/exporter/modernExportDiagnostics.ts
++++ b/src/lib/exporter/modernExportDiagnostics.ts
+@@ -35,6 +35,9 @@ export function shouldRetryWithFallbackMediaSource(
+ }
+ 
+ export function getPlatformLabel(session: Session, hooks: Hooks): string {
++	if (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent)) {
++		return "Android";
++	}
+ 	const { runtime, hardware } = session.metrics.runtimeDiagnostics;
+ 	switch (runtime?.platform ?? hardware?.platform ?? hooks.getRuntimePlatform()) {
+ 		case "win32":
 diff --git a/src/lib/exporter/modernExportFinalize.ts b/src/lib/exporter/modernExportFinalize.ts
 index 50c003e..bc0a281 100644
 --- a/src/lib/exporter/modernExportFinalize.ts
@@ -53229,6 +54203,55 @@ index ee9bb9d..592f237 100644
  	width: number;
  	height: number;
  	preferredRenderBackend?: ExportRenderBackend;
+diff --git a/src/lib/exporter/modernNativeAudioMux.ts b/src/lib/exporter/modernNativeAudioMux.ts
+index f00136f..edda333 100644
+--- a/src/lib/exporter/modernNativeAudioMux.ts
++++ b/src/lib/exporter/modernNativeAudioMux.ts
+@@ -225,7 +225,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 	if (typeof window === "undefined") {
+ 		return {
+ 			success: false,
+-			error: "FFmpeg audio fallback is unavailable in this environment.",
++			error: "Audio fallback is unavailable in this environment.",
+ 		};
+ 	}
+ 
+@@ -280,7 +280,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 		if (!window.electronAPI?.muxExportedVideoAudioFromPath) {
+ 			return {
+ 				success: false,
+-				error: "FFmpeg audio fallback via temp path is unavailable in this environment.",
++				error: "Audio fallback via temp path is unavailable in this environment.",
+ 			};
+ 		}
+ 		const result = await session.progress.measureFinalizationStage(
+@@ -301,7 +301,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 		if (!result.success || !result.tempPath) {
+ 			return {
+ 				success: false,
+-				error: result.error || "Failed to mux exported audio with FFmpeg",
++				error: result.error || "Failed to finish exported audio",
+ 			};
+ 		}
+ 		return { success: true, tempFilePath: result.tempPath };
+@@ -310,7 +310,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 	if (!window.electronAPI?.muxExportedVideoAudio) {
+ 		return {
+ 			success: false,
+-			error: "FFmpeg audio fallback is unavailable in this environment.",
++			error: "Audio fallback is unavailable in this environment.",
+ 		};
+ 	}
+ 	const videoBuffer = await videoSource.blob.arrayBuffer();
+@@ -329,7 +329,7 @@ export async function finalizeExportWithFfmpegAudio(
+ 	if (!result.success || !result.tempPath) {
+ 		return {
+ 			success: false,
+-			error: result.error || "Failed to mux exported audio with FFmpeg",
++			error: result.error || "Failed to finish exported audio",
+ 		};
+ 	}
+ 
 diff --git a/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts b/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts
 index 5e30530..97f517a 100644
 --- a/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts
@@ -54600,11 +55623,65 @@ index de46e07..66f8c32 100644
  		await this.source.destroy();
  	}
  }
+diff --git a/src/lib/feedback/diagnosticRedaction.test.ts b/src/lib/feedback/diagnosticRedaction.test.ts
+index 18d55d6..91a000b 100644
+--- a/src/lib/feedback/diagnosticRedaction.test.ts
++++ b/src/lib/feedback/diagnosticRedaction.test.ts
+@@ -24,6 +24,33 @@ describe("diagnostic token and email privacy", () => {
+ 		expect(redactDiagnostic(`Cannot read "${filePath}"`)).toBe('Cannot read "[local path]"');
+ 	});
+ 
++	it.each([
++		"/data/user/0/app.tapswoop.android/files/take.mp4",
++		"/data/data/app.tapswoop.android/cache/thumb.jpg",
++		"/storage/emulated/0/Movies/TapSwoop/export.mp4",
++		"/sdcard/DCIM/private-recording.mp4",
++	])("redacts Android app/external paths in %s", (filePath) => {
++		expect(redactDiagnostic(`Cannot read "${filePath}"`)).toBe('Cannot read "[local path]"');
++	});
++
++	it("redacts Android content URIs", () => {
++		const result = redactDiagnostic(
++			'open content://media/external/file/1234 name="private-take.mp4"',
++		);
++		expect(result).not.toContain("content://");
++		expect(result).not.toContain("1234");
++		expect(result).toContain("[local path]");
++	});
++
++	it("redacts bare Google API keys", () => {
++		const key = `AIza${"Ab1_-".repeat(7)}`; // 4 + 35 chars, Google key shape
++		expect(key).toHaveLength(39);
++		const result = redactDiagnostic(`request failed with key ${key} status=403`);
++		expect(result).not.toContain(key);
++		expect(result).toContain("[api key]");
++		expect(result).toContain("status=403");
++	});
++
+ 	it.each([
+ 		["eyJpayload.signature.payload", "[token]"],
+ 		["prefix-eyJpayload.signature.payload---", "prefix-[token]---"],
+diff --git a/src/lib/feedback/diagnosticRedaction.ts b/src/lib/feedback/diagnosticRedaction.ts
+index 4b4ba0a..ed46a67 100644
+--- a/src/lib/feedback/diagnosticRedaction.ts
++++ b/src/lib/feedback/diagnosticRedaction.ts
+@@ -47,8 +47,10 @@ export function redactDiagnostic(value: string): string {
+ 			"$1[redacted]",
+ 		)
+ 		.replace(/(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
++		.replace(/\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g, "[api key]")
++		.replace(/content:\/\/[^\s"']+/gi, "[local path]")
+ 		.replace(
+-			/(?:file:\/\/[^\s"']*|(?:\/Users\/|\/home\/|\/Volumes\/|\/private\/|\/tmp\/|\/var\/|\/run\/media\/|\/media\/|\/mnt\/|[A-Z]:[\\/]|\\\\)[^\r\n"']+)/gi,
++			/(?:file:\/\/[^\s"']*|(?:\/Users\/|\/home\/|\/Volumes\/|\/private\/|\/tmp\/|\/var\/|\/run\/media\/|\/media\/|\/mnt\/|\/data\/user\/0\/|\/data\/data\/|\/storage\/emulated\/0\/|\/sdcard\/|[A-Z]:[\\/]|\\\\)[^\r\n"']+)/gi,
+ 			"[local path]",
+ 		)
+ 		.replace(/https?:\/\/[^\s"']+/g, "[url]")
 diff --git a/src/lib/feedback/diagnostics.test.ts b/src/lib/feedback/diagnostics.test.ts
-index 1bc3ed6..65dbafe 100644
+index 1bc3ed6..9c94aeb 100644
 --- a/src/lib/feedback/diagnostics.test.ts
 +++ b/src/lib/feedback/diagnostics.test.ts
-@@ -44,3 +44,61 @@ it("bounds final JSON bytes for Unicode, escapes, and oversized metadata", async
+@@ -44,3 +44,138 @@ it("bounds final JSON bytes for Unicode, escapes, and oversized metadata", async
  		vi.unstubAllGlobals();
  	}
  });
@@ -54631,6 +55708,83 @@ index 1bc3ed6..65dbafe 100644
 +		expect(report.sessionEntries).toBe(parsed.sessionLog.entries.length);
 +		for (const secret of ["someone@example.com", "alice", "secret.txt", "abc123"])
 +			expect(report.content).not.toContain(secret);
++	} finally {
++		vi.unstubAllGlobals();
++	}
++});
++
++it("releases the probe WebGL context via WEBGL_lose_context, once per report", async () => {
++	const { vi } = await import("vitest");
++	const loseContext = vi.fn();
++	const getExtension = vi.fn((name: string) => {
++		if (name === "WEBGL_debug_renderer_info")
++			return { UNMASKED_RENDERER_WEBGL: 37446, UNMASKED_VENDOR_WEBGL: 37445 };
++		if (name === "WEBGL_lose_context") return { loseContext };
++		return null;
++	});
++	const gl = {
++		RENDERER: 7937,
++		VENDOR: 7936,
++		VERSION: 7938,
++		getExtension,
++		getParameter: (param: number) => ({ 37446: "FakeGPU", 37445: "FakeVendor", 7938: "WebGL 2.0" })[param],
++	};
++	vi.stubGlobal("window", new EventTarget());
++	vi.stubGlobal("navigator", { platform: "Linux", userAgent: "test", language: "en" });
++	vi.stubGlobal("document", {
++		createElement: () => ({ getContext: () => gl }),
++		querySelectorAll: () => [],
++		visibilityState: "visible",
++	});
++	try {
++		const { recordFeedbackDiagnostic, collectBugReport } = await import("./diagnostics");
++		// Oversized history forces several trim passes; the GPU probe (and its
++		// context) must still happen exactly once.
++		for (let i = 0; i < 40; i++)
++			recordFeedbackDiagnostic(`gpumarker${i} ${"x".repeat(4000)}`);
++		const report = await collectBugReport();
++		const parsed = JSON.parse(report.content);
++		expect(parsed.gpu).toEqual({ renderer: "FakeGPU", vendor: "FakeVendor", version: "WebGL 2.0" });
++		expect(getExtension).toHaveBeenCalledWith("WEBGL_lose_context");
++		expect(loseContext).toHaveBeenCalledTimes(1);
++	} finally {
++		vi.unstubAllGlobals();
++	}
++});
++
++it("does not fold size-trimming into the global droppedOldest counter", async () => {
++	const { vi } = await import("vitest");
++	vi.stubGlobal("window", new EventTarget());
++	vi.stubGlobal("navigator", { platform: "Linux", userAgent: "test", language: "en" });
++	try {
++		const { recordFeedbackDiagnostic, collectBugReport } = await import("./diagnostics");
++		for (let i = 0; i < 320; i++) recordFeedbackDiagnostic(`trimmarker${i} ${"y".repeat(4000)}`);
++		const first = JSON.parse((await collectBugReport()).content);
++		const second = JSON.parse((await collectBugReport()).content);
++		expect(new TextEncoder().encode(JSON.stringify(first)).length).toBeLessThanOrEqual(290000);
++		expect(second.sessionLog.droppedOldest).toBe(first.sessionLog.droppedOldest);
++		expect(second.sessionLog.entries.at(-1)).toContain("trimmarker319");
++	} finally {
++		vi.unstubAllGlobals();
++	}
++});
++
++it("reports the exposed Android app version and Android platform", async () => {
++	const { vi } = await import("vitest");
++	vi.stubGlobal("window", {
++		__recordlyAppVersion: "0.1.0",
++		addEventListener: () => undefined,
++	});
++	vi.stubGlobal("navigator", {
++		platform: "Linux armv8l",
++		userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel) AppleWebKit/537.36",
++		language: "en",
++	});
++	try {
++		const { feedbackDiagnostics } = await import("./diagnostics");
++		const data = JSON.parse(feedbackDiagnostics());
++		expect(data.appVersion).toBe("0.1.0");
++		expect(data.platform).toBe("Android");
 +	} finally {
 +		vi.unstubAllGlobals();
 +	}
@@ -54667,17 +55821,73 @@ index 1bc3ed6..65dbafe 100644
 +	}
 +});
 diff --git a/src/lib/feedback/diagnostics.ts b/src/lib/feedback/diagnostics.ts
-index ebf37b8..cb9cc8e 100644
+index ebf37b8..3cae195 100644
 --- a/src/lib/feedback/diagnostics.ts
 +++ b/src/lib/feedback/diagnostics.ts
-@@ -1,10 +1,23 @@
+@@ -1,10 +1,79 @@
  import packageInfo from "../../../package.json";
++import { androidDisplayName } from "@/lib/appDisplayName";
  import { redactDiagnostic } from "./diagnosticRedaction";
  import { getExportDiagnosticLogs } from "./exportDiagnostics";
 +import { collectSessionSnapshots } from "./sessionSnapshot";
  export { redactDiagnostic } from "./diagnosticRedaction";
  
 -const entries: string[] = [];
++/** True in the Android WebView host (Android renderer build flag, injected host, or UA). */
++export function isAndroidDiagnosticHost(): boolean {
++	if (androidDisplayName) return true;
++	try {
++		if (typeof window !== "undefined" && "__recordlyHost" in window) return true;
++	} catch {
++		// Fall through to the user-agent check.
++	}
++	try {
++		return /Android/i.test(typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "");
++	} catch {
++		return false;
++	}
++}
++
++/**
++ * Version label for diagnostics. Prefer the host-exposed app version
++ * (`__recordlyAppVersion` / synchronous `electronAPI.getAppVersion()`, which
++ * the Android host backs with the package versionName); on Android fall back
++ * to the shipped Android version (0.1.0, app/build.gradle.kts versionName);
++ * desktop keeps the upstream package version.
++ */
++export function diagnosticAppVersion(): string {
++	try {
++		const win =
++			typeof window !== "undefined"
++				? (window as unknown as {
++						__recordlyAppVersion?: unknown;
++						electronAPI?: { getAppVersion?: unknown };
++					})
++				: undefined;
++		const exposed = win?.__recordlyAppVersion;
++		if (typeof exposed === "string" && exposed.trim() && exposed !== "0.0.0-dev") return exposed;
++		const apiVersion = win?.electronAPI?.getAppVersion;
++		if (typeof apiVersion === "function") {
++			const value = (apiVersion as () => unknown).call(win?.electronAPI);
++			if (typeof value === "string" && value.trim() && value !== "0.0.0-dev") return value;
++		}
++	} catch {
++		// Host version exposure is best-effort; fall through to the defaults.
++	}
++	if (isAndroidDiagnosticHost()) return "0.1.0";
++	return packageInfo.version;
++}
++
++/** Platform label for diagnostics: "Android" on Android instead of the raw "Linux …" platform string. */
++export function diagnosticPlatform(): string {
++	if (isAndroidDiagnosticHost()) return "Android";
++	try {
++		return typeof navigator !== "undefined" ? navigator.platform.slice(0, 2000) : "";
++	} catch {
++		return "";
++	}
++}
++
 +type SessionEntry = { text: string; level: string; message: string; count: number };
 +const entries: SessionEntry[] = [];
 +
@@ -54695,7 +55905,7 @@ index ebf37b8..cb9cc8e 100644
  
  /** Keep handled failures and operation milestones in the user-requested snapshot too. */
  export function recordFeedbackDiagnostic(message: string) {
-@@ -22,12 +35,39 @@ function record(level: string, args: unknown[]) {
+@@ -22,12 +91,39 @@ function record(level: string, args: unknown[]) {
  					: `[${typeof value}]`,
  		)
  		.join(" ");
@@ -54720,14 +55930,14 @@ index ebf37b8..cb9cc8e 100644
 +		entries.shift();
 +		droppedEntries++;
 +	}
- }
++}
 +function safePathname(): string {
 +	try {
 +		return typeof location !== "undefined" ? location.pathname.slice(0, 200) : "";
 +	} catch {
 +		return "";
 +	}
-+}
+ }
 +
  export function installFeedbackDiagnostics() {
  	if (installed) return;
@@ -54737,7 +55947,7 @@ index ebf37b8..cb9cc8e 100644
  	for (const level of ["warn", "error"] as const) {
  		const original = console[level].bind(console);
  		console[level] = (...args: unknown[]) => {
-@@ -37,6 +77,18 @@ export function installFeedbackDiagnostics() {
+@@ -37,23 +133,42 @@ export function installFeedbackDiagnostics() {
  	}
  	window.addEventListener("error", (event) => record("error", [event.message]));
  	window.addEventListener("unhandledrejection", (event) => record("rejection", [event.reason]));
@@ -54756,8 +55966,12 @@ index ebf37b8..cb9cc8e 100644
  }
  const MAX_DIAGNOSTIC_BYTES = 290_000;
  export function feedbackDiagnostics(exportLogs: string[] = []) {
-@@ -46,7 +98,7 @@ export function feedbackDiagnostics(exportLogs: string[] = []) {
- 		platform: navigator.platform.slice(0, 2000),
+ 	const metadata = {
+ 		capturedAt: new Date().toISOString(),
+-		appVersion: packageInfo.version,
+-		platform: navigator.platform.slice(0, 2000),
++		appVersion: diagnosticAppVersion(),
++		platform: diagnosticPlatform(),
  		userAgent: navigator.userAgent.slice(0, 2000),
  	};
 -	const logs = [...entries, ...exportLogs]
@@ -54765,7 +55979,23 @@ index ebf37b8..cb9cc8e 100644
  		.map(redactDiagnostic)
  		.sort((a, b) => a.slice(0, 24).localeCompare(b.slice(0, 24)));
  	const encoder = new TextEncoder();
-@@ -62,3 +114,261 @@ export function feedbackDiagnostics(exportLogs: string[] = []) {
+ 	let payload = JSON.stringify({ ...metadata, logs });
+-	while (encoder.encode(payload).byteLength > MAX_DIAGNOSTIC_BYTES && logs.length) {
+-		logs.shift();
++	let bytes = encoder.encode(payload).byteLength;
++	// Drop oldest entries in estimated batches instead of re-serializing the
++	// whole payload after every single shift (O(n²) on long sessions).
++	while (bytes > MAX_DIAGNOSTIC_BYTES && logs.length) {
++		const excess = bytes - MAX_DIAGNOSTIC_BYTES;
++		const perEntry = Math.max(1, Math.ceil(bytes / logs.length));
++		const drop = Math.min(logs.length, Math.max(1, Math.ceil(excess / perEntry)));
++		logs.splice(0, drop);
+ 		payload = JSON.stringify({ ...metadata, logs });
++		bytes = encoder.encode(payload).byteLength;
+ 	}
+ 	return payload;
+ }
+@@ -62,3 +177,296 @@ export function feedbackDiagnostics(exportLogs: string[] = []) {
  export async function collectFeedbackDiagnostics() {
  	return feedbackDiagnostics(await getExportDiagnosticLogs());
  }
@@ -54844,6 +56074,11 @@ index ebf37b8..cb9cc8e 100644
 +		const debugInfo = gl.getExtension("WEBGL_debug_renderer_info") as {
 +			UNMASKED_RENDERER_WEBGL: number;
 +			UNMASKED_VENDOR_WEBGL: number;
++		} | null;
++		// Release the probe context through WEBGL_lose_context (the debug-info
++		// extension has no loseContext): otherwise every bug report leaks one
++		// WebGL context until the browser refuses new ones.
++		const loseContextExt = gl.getExtension("WEBGL_lose_context") as {
 +			loseContext?: () => void;
 +		} | null;
 +		const renderer = debugInfo
@@ -54853,7 +56088,11 @@ index ebf37b8..cb9cc8e 100644
 +			? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL)
 +			: gl.getParameter(gl.VENDOR);
 +		const version = gl.getParameter(gl.VERSION);
-+		debugInfo?.loseContext?.();
++		try {
++			loseContextExt?.loseContext?.();
++		} catch {
++			// Best-effort release; the canvas itself is dropped either way.
++		}
 +		return {
 +			renderer:
 +				typeof renderer === "string" ? redactDiagnostic(renderer).slice(0, 200) : undefined,
@@ -54943,14 +56182,27 @@ index ebf37b8..cb9cc8e 100644
 +					devicePixelRatio: typeof devicePixelRatio !== "undefined" ? devicePixelRatio : undefined,
 +				}
 +			: undefined;
++	// Snapshot the expensive/volatile sections once: re-running the builder
++	// per trim iteration used to re-probe WebGL (leaking a context per pass),
++	// re-sanitize snapshots and re-read the DOM for every dropped entry.
++	// `droppedOldest` is the ring-eviction count at capture time; entries
++	// trimmed below only to fit the byte cap are local to this report and
++	// must not be folded back into the global counter (double-counting).
++	const droppedSnapshot = droppedEntries;
++	const appVersion = diagnosticAppVersion();
++	const view = liveViewSnapshot();
++	const gpu = webglInfo();
++	const jsHeap = jsHeapInfo();
++	const snapshots = sanitizeSnapshotValue(collectSessionSnapshots(), 0);
++	const lastCrash = lastCrashInfo();
 +	const report = () => ({
 +		report: "tapswoop-bug-report",
 +		reportVersion: 2,
 +		generatedAt,
 +		sessionStartedAt: startedAt,
 +		app: {
-+			version: packageInfo.version,
-+			platform: nav?.platform?.slice(0, 2000),
++			version: appVersion,
++			platform: diagnosticPlatform() || undefined,
 +			userAgent: nav?.userAgent ? redactDiagnostic(nav.userAgent) : undefined,
 +			language: nav?.language?.slice(0, 64),
 +			timezone,
@@ -54961,17 +56213,17 @@ index ebf37b8..cb9cc8e 100644
 +			maxTouchPoints: nav?.maxTouchPoints,
 +			online: nav?.onLine,
 +		},
-+		view: liveViewSnapshot(),
-+		gpu: webglInfo(),
-+		jsHeap: jsHeapInfo(),
-+		snapshots: sanitizeSnapshotValue(collectSessionSnapshots(), 0),
++		view,
++		gpu,
++		jsHeap,
++		snapshots,
 +		native: nativeSection,
-+		lastCrash: lastCrashInfo(),
++		lastCrash,
 +		sessionLog: {
 +			capturedSince: startedAt,
 +			entriesKept: sessionEntries.length,
 +			repeatedCollapsed,
-+			droppedOldest: droppedEntries,
++			droppedOldest: droppedSnapshot,
 +			entries: sessionEntries,
 +		},
 +		exportLog: {
@@ -54983,14 +56235,27 @@ index ebf37b8..cb9cc8e 100644
 +	});
 +	const encoder = new TextEncoder();
 +	let payload = JSON.stringify(report());
-+	while (encoder.encode(payload).byteLength > MAX_DIAGNOSTIC_BYTES && sessionEntries.length) {
-+		sessionEntries.shift();
-+		droppedEntries++;
++	let bytes = encoder.encode(payload).byteLength;
++	// Drop oldest entries in estimated batches instead of re-serializing the
++	// whole report after every single shift (O(n²) on long sessions).
++	while (bytes > MAX_DIAGNOSTIC_BYTES && sessionEntries.length) {
++		const excess = bytes - MAX_DIAGNOSTIC_BYTES;
++		const perEntry = Math.max(
++			1,
++			Math.ceil(bytes / Math.max(1, sessionEntries.length + exportEntries.length)),
++		);
++		const drop = Math.min(sessionEntries.length, Math.max(1, Math.ceil(excess / perEntry)));
++		sessionEntries.splice(0, drop);
 +		payload = JSON.stringify(report());
++		bytes = encoder.encode(payload).byteLength;
 +	}
-+	while (encoder.encode(payload).byteLength > MAX_DIAGNOSTIC_BYTES && exportEntries.length) {
-+		exportEntries.shift();
++	while (bytes > MAX_DIAGNOSTIC_BYTES && exportEntries.length) {
++		const excess = bytes - MAX_DIAGNOSTIC_BYTES;
++		const perEntry = Math.max(1, Math.ceil(bytes / exportEntries.length));
++		const drop = Math.min(exportEntries.length, Math.max(1, Math.ceil(excess / perEntry)));
++		exportEntries.splice(0, drop);
 +		payload = JSON.stringify(report());
++		bytes = encoder.encode(payload).byteLength;
 +	}
 +	return {
 +		fileName: `tapswoop-bug-report-${bugReportStamp(new Date())}.json`,
@@ -55078,6 +56343,39 @@ index 442d23b..b1abcec 100644
  export function subscribeFeedbackDraft(listener: () => void) {
  	listeners.add(listener);
  	return () => listeners.delete(listener);
+diff --git a/src/lib/feedback/errorReporting.ts b/src/lib/feedback/errorReporting.ts
+index 7cfbd61..6b0a282 100644
+--- a/src/lib/feedback/errorReporting.ts
++++ b/src/lib/feedback/errorReporting.ts
+@@ -1,5 +1,10 @@
+ import type { AppErrorReport } from "../../../services/supabase/functions/_shared/appErrorReport";
+-import { collectFeedbackDiagnostics, redactDiagnostic } from "./diagnostics";
++import {
++	collectFeedbackDiagnostics,
++	isAndroidDiagnosticHost,
++	recordFeedbackDiagnostic,
++	redactDiagnostic,
++} from "./diagnostics";
+ import { submitExportErrorReport } from "./exportErrorReporting";
+ 
+ export async function buildErrorReport(
+@@ -23,5 +28,15 @@ export async function reportError(
+ 	context = "application",
+ 	format: AppErrorReport["format"] = "unknown",
+ ) {
+-	await submitExportErrorReport(await buildErrorReport(error, context, format));
++	try {
++		await submitExportErrorReport(await buildErrorReport(error, context, format));
++	} catch (err) {
++		// Android without a configured support backend never POSTs (see
++		// submitExportErrorReport): keep a breadcrumb so the unavailable
++		// state is explainable from the next feedback bundle, then surface
++		// the clear unavailable error to the caller unchanged.
++		if (isAndroidDiagnosticHost())
++			recordFeedbackDiagnostic("[feedback] error reporting unavailable on Android; not sent");
++		throw err;
++	}
+ }
 diff --git a/src/lib/feedback/exportDiagnostics.ts b/src/lib/feedback/exportDiagnostics.ts
 index 3fba636..3659b65 100644
 --- a/src/lib/feedback/exportDiagnostics.ts
@@ -55090,6 +56388,118 @@ index 3fba636..3659b65 100644
  					muxerFinalizeMs: metrics.finalizationStageMs?.muxerFinalizeMs,
  					ffmpegAudioMuxMs: metrics.finalizationStageMs?.ffmpegAudioMuxMs,
  				});
+diff --git a/src/lib/feedback/exportErrorReporting.test.ts b/src/lib/feedback/exportErrorReporting.test.ts
+index 8b0d628..06ee153 100644
+--- a/src/lib/feedback/exportErrorReporting.test.ts
++++ b/src/lib/feedback/exportErrorReporting.test.ts
+@@ -131,3 +131,31 @@ it.each([
+ 		"Could not send the report. Please try again.",
+ 	);
+ });
++
++it("reports Android instead of Linux for Android hosts/UA", () => {
++	vi.stubGlobal("navigator", {
++		userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36",
++	});
++	vi.stubGlobal("window", { __recordlyHost: {} });
++	const report = buildExportErrorReport(
++		"Export failed\nPlatform: Linux\nFailure stage: Input video decoding",
++	);
++	expect(report.platform).toBe("Android");
++});
++
++it("does not POST on Android when support is unconfigured; copies the local report instead", async () => {
++	vi.stubEnv("VITE_SUPABASE_URL", "");
++	vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "");
++	const writeText = vi.fn().mockResolvedValue(undefined);
++	vi.stubGlobal("navigator", {
++		userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36",
++		clipboard: { writeText },
++	});
++	vi.stubGlobal("window", { __recordlyHost: {} });
++	const fetchMock = vi.fn();
++	vi.stubGlobal("fetch", fetchMock);
++	const report = buildExportErrorReport("Export failed");
++	await expect(submitExportErrorReport(report)).rejects.toThrow(/copied to your clipboard/);
++	expect(fetchMock).not.toHaveBeenCalled();
++	expect(writeText).toHaveBeenCalledWith(JSON.stringify(report));
++});
+diff --git a/src/lib/feedback/exportErrorReporting.ts b/src/lib/feedback/exportErrorReporting.ts
+index 453ddee..5d5c1c8 100644
+--- a/src/lib/feedback/exportErrorReporting.ts
++++ b/src/lib/feedback/exportErrorReporting.ts
+@@ -1,10 +1,9 @@
+ import type { SupportErrorReport } from "../../../services/supabase/functions/_shared/appErrorReport";
+-import packageInfo from "../../../package.json";
++import { diagnosticAppVersion, isAndroidDiagnosticHost } from "./diagnostics";
+ import type {
+ 	CloudPlan,
+ 	ExportErrorReport,
+ } from "../../../services/supabase/functions/_shared/exportErrorReport";
+-
+ const FAILURE_CODES = new Set([
+ 	"VIDEO_DECODE_ENCODING_ERROR",
+ 	"VIDEO_DECODER_RESOURCE_EXHAUSTED",
+@@ -42,17 +41,23 @@ export function buildExportErrorReport(
+ 	const version =
+ 		bounded.match(
+ 			/Recordly version: (\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?=\s|$)/,
+-		)?.[1] ?? packageInfo.version;
++		)?.[1] ?? diagnosticAppVersion();
+ 	const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
++	// Android UAs also contain "Linux", and desktop platform labels derived
++	// from navigator.platform report Android WebViews as Linux: check the
++	// Android host/UA first so Android is never misreported as Linux.
++	const messagePlatform = bounded.match(/Platform: (Windows|macOS|Android|Linux)\b/)?.[1];
+ 	const platform =
+-		bounded.match(/Platform: (Windows|macOS|Linux)\b/)?.[1] ??
+-		(/Windows/.test(userAgent)
+-			? "Windows"
+-			: /Macintosh|Mac OS/.test(userAgent)
+-				? "macOS"
+-				: /Linux/.test(userAgent)
+-					? "Linux"
+-					: "unknown");
++		isAndroidDiagnosticHost() || /Android/i.test(userAgent)
++			? "Android"
++			: (messagePlatform ??
++				(/Windows/.test(userAgent)
++					? "Windows"
++					: /Macintosh|Mac OS/.test(userAgent)
++						? "macOS"
++						: /Linux/.test(userAgent)
++							? "Linux"
++							: "unknown"));
+ 	const failure = decodeAttempt(bounded);
+ 	const inputDecoding = failure.code !== "UNKNOWN";
+ 	if (!inputDecoding) {
+@@ -89,6 +94,26 @@ export function buildExportErrorReport(
+ export async function submitExportErrorReport(report: SupportErrorReport): Promise<void> {
+ 	const url = import.meta.env.VITE_SUPABASE_URL?.trim();
+ 	const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
++	if (isAndroidDiagnosticHost() && (!url || !key)) {
++		// The Android build ships without the desktop Supabase project
++		// configured: never POST to an unconfigured endpoint. Copy the local
++		// (already redacted/allowlisted) report instead and surface a clear,
++		// retryable unavailable state; the user can paste it into Feedback.
++		let copied = false;
++		try {
++			if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
++				await navigator.clipboard.writeText(JSON.stringify(report));
++				copied = true;
++			}
++		} catch {
++			copied = false;
++		}
++		throw new Error(
++			copied
++				? "Error reporting is unavailable on Android. The report was copied to your clipboard instead — paste it into Feedback to send it."
++				: "Error reporting is unavailable on Android. Use Feedback to send your diagnostics instead.",
++		);
++	}
+ 	if (!url || !key)
+ 		throw new Error("Error reporting is unavailable until support services are configured.");
+ 	const response = await fetch(`${url.replace(/\/$/, "")}/functions/v1/submit-export-error`, {
 diff --git a/src/lib/feedback/sessionSnapshot.ts b/src/lib/feedback/sessionSnapshot.ts
 new file mode 100644
 index 0000000..789a7ac
@@ -55539,14 +56949,20 @@ index c3177a7..ade7b96 100644
 +}
 diff --git a/vite.android.config.mjs b/vite.android.config.mjs
 new file mode 100644
-index 0000000..f43444d
+index 0000000..998f0b8
 --- /dev/null
 +++ b/vite.android.config.mjs
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,85 @@
 +/**
 + * Android renderer build. Upstream's production recorder requires a cloud
-+ * session, which this sideloaded offline app cannot obtain. Keep upstream's
-+ * UI build and its development recorder gate until that check is made local.
++ * session, which this sideloaded offline app cannot obtain. That gate is now
++ * local and explicit instead: `useRecorderPreferences.preparePermissions`
++ * skips the cloud-session check when `androidDisplayName` is set (only this
++ * config defines VITE_ANDROID_DISPLAY_NAME). Do NOT force
++ * `import.meta.env.DEV`/`PROD` here: forcing DEV=true leaks dev-only UI and
++ * endpoints (localhost cloud fallback, "Simulate permissions", developer
++ * settings) into release builds. Vite's build defaults (DEV=false,
++ * PROD=true) are what shipped code must see.
 + */
 +import { fileURLToPath } from "node:url";
 +
@@ -55576,8 +56992,6 @@ index 0000000..f43444d
 +		},
 +		define: {
 +			...config.define,
-+			"import.meta.env.DEV": "true",
-+			"import.meta.env.PROD": "false",
 +			"import.meta.env.VITE_ANDROID_DISPLAY_NAME": JSON.stringify(appName),
 +		},
 +		plugins: [

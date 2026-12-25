@@ -16,20 +16,21 @@
       <a href="/terms">Terms</a>
       <a href="/delete-account">Data deletion</a>
       <a href="/contact">Contact</a>
+      <a href="/licenses">Licenses</a>
     </nav>
   </header>
 
   <h1>TapSwoop Privacy Policy</h1>
-  <p class="meta">Effective December 25, 2026 · Applies to the TapSwoop Android app (<code>app.tapswoop.android</code>)</p>
+  <p class="meta">Effective December 26, 2026 · Applies to the TapSwoop Android app (<code>app.tapswoop.android</code>)</p>
 
-  <p>TapSwoop is a screen recorder and video editor for Android. This policy explains what stays on your phone, what is sent to Google Firebase when you use the app, and the choices you have. In short: your recordings and edits stay on your device unless you export, share, or send them; anonymous usage analytics and crash reports help us improve TapSwoop; and feedback you choose to submit is stored in Cloud Firestore so we can read and act on it.</p>
+  <p>TapSwoop is a screen recorder and video editor for Android, developed by <strong>Shreyas Neerubhavi (TapSwoop)</strong>. This policy explains what stays on your phone, what is sent to Google Firebase when you use the app, and the choices you have. In short: your recordings and edits stay on your device unless you export, share, or send them; anonymous usage analytics and crash reports help us improve TapSwoop; and feedback you explicitly choose to submit is stored in Cloud Firestore so we can read and act on it.</p>
 
   <div class="card">
     <h2>The short version</h2>
     <ul>
       <li><strong>Recordings stay on your device.</strong> Screen, microphone, camera, imported clips, edits, and exported videos are stored locally. TapSwoop does not upload your recordings to a cloud service.</li>
       <li><strong>Tap focus is optional and runs on-device.</strong> If you enable Tap focus, Android's accessibility service lets TapSwoop notice where you tap so it can zoom your recording toward that point. Tap positions never leave your device except as anonymous counters inside a diagnostic report you choose to send.</li>
-      <li><strong>Analytics and crash reports are sent to Google Firebase.</strong> These are app usage events, device/app details, crash traces, and diagnostic state — not your recordings or files.</li>
+      <li><strong>Analytics and crash reports are sent to Google Firebase.</strong> These are app usage events (including <code>app_open</code> and a <code>first_export_rating</code> user property), device/app details, analytics identifiers, crash traces, and diagnostic state — not your recordings or files.</li>
       <li><strong>Feedback is sent only when you press Send.</strong> A note, optional rating, and the diagnostics bundle are stored in Firestore; a short sanitized note and rating also appear in Analytics.</li>
       <li><strong>No selling your data.</strong> We do not sell personal information.</li>
     </ul>
@@ -48,15 +49,15 @@
   <p>TapSwoop uses “Display over other apps” for the floating recorder setup, timer HUD, and optional camera bubble; notifications for recording/export controls and prompts; and vibration, wake-lock, and task-reorder permissions for recorder interaction. These do not collect additional personal information beyond what is described here.</p>
 
   <h2>2. Optional TapSwoop account (Google Sign-In)</h2>
-  <p>You can use TapSwoop without signing in. If you choose <strong>Continue with Google</strong>, TapSwoop uses Android Credential Manager with Google Play services and Firebase Authentication to sign you in. We receive your basic Google account profile: email address, display name, profile photo URL (if shared), and a Firebase user ID. This is used to keep you signed in, show your account in the app, and associate feedback you submit while signed in. Signing out clears the local session. You can delete your account and its linked feedback directly in the app under Settings &rarr; Account &rarr; Delete account, or request deletion as described in section 7.</p>
+  <p>You can use TapSwoop without signing in. If you choose <strong>Continue with Google</strong> (optional Google sign-in), TapSwoop uses Android Credential Manager with Google Play services and Firebase Authentication to sign you in. We receive your basic Google account profile: email address, display name, profile photo URL (if shared), and a Firebase user ID. This is used to keep you signed in, show your account in the app, and associate feedback you submit while signed in. Signing out clears the local session. You can delete your account and its linked feedback directly in the app under Settings &rarr; Account &rarr; Delete account, or request deletion as described in section 7.</p>
   <p>If you submit feedback without signing in, TapSwoop creates a Firebase anonymous account on demand so the feedback can be saved under a write-only security rule. That anonymous ID is not linked to your Google account unless you later sign in.</p>
 
   <h2>3. Analytics (Google Analytics for Firebase / GA4)</h2>
-  <p>TapSwoop uses Google Analytics for Firebase to understand which features are used and where recordings/exports fail. Events include app opens, onboarding steps, recording start/complete/fail, export start/render/complete/fail, project counts, feature use, and feedback ratings/notes (a sanitized note excerpt of up to 96 characters). User properties describe coarse usage buckets such as app version, build type, device brand/model, Android version/API, CPU ABI, total recordings/exports, project-count bucket, opens-per-week/month bucket, and average-recording-length bucket.</p>
-  <p>Google Analytics also collects standard SDK information such as an app-instance ID, the Android advertising ID (through the <code>com.google.android.gms.permission.AD_ID</code> permission), device/OS details, language, and approximate location derived from your IP address. We use this only for aggregate usage measurement and product improvement — there are no third-party ads in the app. Google processes this data as described in the <a href="https://policies.google.com/privacy" rel="noopener noreferrer" target="_blank">Google Privacy Policy</a> and <a href="https://firebase.google.com/support/privacy" rel="noopener noreferrer" target="_blank">Firebase Privacy and Security</a> pages.</p>
+  <p>TapSwoop uses Google Analytics for Firebase to understand which features are used and where recordings/exports fail. Events include app opens (<code>app_open</code>), onboarding steps, recording start/complete/fail, export start/render/complete/fail, project counts, feature use, and feedback ratings/notes (a sanitized note excerpt of up to 96 characters). A short crash summary is also logged as an <code>app_crash</code> analytics event on the next launch after a crash (see section 4). User properties describe coarse usage buckets such as app version, build type, device brand/model, Android version/API, CPU ABI, total recordings/exports, project-count bucket, opens-per-week/month bucket, average-recording-length bucket, and <code>first_export_rating</code> (the rating given in the first-export rating prompt).</p>
+  <p>Google Analytics also collects standard SDK information such as an app-instance ID, device/OS details, language, and approximate location derived from your IP address. Google Play install attribution (Install Referrer) available through Play services may also be included. TapSwoop does not request the Android advertising ID (<code>AD_ID</code> / AdServices) permission, so the app reads no advertising ID. We use these identifiers only for aggregate usage measurement and product improvement - there are no third-party ads in the app, and we do not sell this data. Google processes this data as described in the <a href="https://policies.google.com/privacy" rel="noopener noreferrer" target="_blank">Google Privacy Policy</a> and <a href="https://firebase.google.com/support/privacy" rel="noopener noreferrer" target="_blank">Firebase Privacy and Security</a> pages.</p>
 
   <h2>4. Crash reports and diagnostics (Firebase Crashlytics)</h2>
-  <p>TapSwoop uses Firebase Crashlytics to receive fatal crashes, ANRs (app not responding), and handled/non-fatal errors. Reports include the stack trace, app version/build, device model and manufacturer, Android version/API, CPU ABI, an installation identifier, breadcrumbs about recent actions (for example “export_completed”, “capture_started”, project counts, and failure category/stage), and technical state. We configured these reports not to include email addresses, file paths, project names, or recording content.</p>
+  <p>TapSwoop uses Firebase Crashlytics to receive fatal crashes, ANRs (app not responding), and handled/non-fatal errors (for example capture, export, caption, compatibility, and renderer failures recorded as non-fatal reports). Reports include the stack trace, app version/build, device model and manufacturer, Android version/API, CPU ABI, an installation identifier, breadcrumbs about recent actions (for example “export_completed”, “capture_started”, project counts, and failure category/stage), custom keys, and technical state. We configured these reports not to include email addresses, file paths, project names, or recording content.</p>
   <p>The app also keeps a short crash summary on the device so it can log an <code>app_crash</code> analytics event and show a notice on the next launch.</p>
 
   <h2>5. Feedback you choose to submit</h2>
@@ -74,7 +75,7 @@
   <p>We keep the data TapSwoop sends narrow and explain each category openly: it is the same kind of information most apps use to keep the service reliable and improve the experience.</p>
   <ul>
     <li><strong>Optional account data (Google profile, user ID):</strong> needed to keep you signed in, show your profile, and link feedback to your account. You can use TapSwoop without signing in.</li>
-    <li><strong>Usage analytics (app interactions, coarse device/app details, approximate location, app-instance and advertising IDs):</strong> shows which features people use, where onboarding or recording/export flows succeed or fail, and which improvements matter most. The advertising ID is used only for measurement and analytics in this free app; there are no ads and we do not sell data.</li>
+    <li><strong>Usage analytics (app interactions, coarse device/app details, approximate location, app-instance ID and install-attribution identifiers):</strong> shows which features people use, where onboarding or recording/export flows succeed or fail, and which improvements matter most. Install-attribution identifiers, where present, are used only for measurement and analytics in this free app; there are no ads and we do not sell data.</li>
     <li><strong>Crash logs and diagnostics:</strong> show us what failed and on which device/Android version so we can fix crashes and regressions quickly.</li>
     <li><strong>Feedback you choose to send:</strong> lets us read your rating/note and reproduce issues; the redacted diagnostics bundle is included only when you write a note, so we can diagnose without seeing your recordings or files.</li>
   </ul>
@@ -88,7 +89,7 @@
     <li><strong>Account/feedback deletion in the app:</strong> open <strong>Settings &rarr; Account &rarr; Delete account</strong> and confirm. This deletes your Firebase Authentication account and the feedback/diagnostics linked to it; local projects and recordings stay on the device. You may be asked to confirm your Google account first.</li>
     <li><strong>Account/feedback deletion by request:</strong> see <a href="/delete-account">Data deletion</a> or email <a href="mailto:neerubhavidittomao@gmail.com">neerubhavidittomao@gmail.com</a> with the subject “TapSwoop data deletion”. If you signed in with Google, send from that Google account; if you used the app without an account, include the device model and approximate date/note text so we can find your feedback.</li>
     <li><strong>Rights:</strong> depending on your location you may have rights to access, correct, delete, port, or object to processing of personal data, and to withdraw consent. Email us to exercise them. We aim to respond within 30 days and may need to verify your request. You can also complain to your local data protection authority.</li>
-    <li><strong>Advertising ID:</strong> reset or delete your Android advertising ID in Android Settings → Privacy → Ads, or contact us to delete your app data.</li>
+    <li><strong>App-instance and install identifiers:</strong> clear app data or uninstall the app to end future collection from that install, or contact us to delete your app data. Install attribution, where provided by Google Play services, is tied to the Play install record held by Google; uninstalling the app ends future collection from that install.</li>
   </ul>
 
   <h2>8. Security and international processing</h2>
@@ -101,13 +102,14 @@
   <p>We may update this policy as TapSwoop evolves. We will change the effective date above and, for material changes, provide notice in the app or on this page. Continuing to use TapSwoop after an update means you accept the updated policy.</p>
 
   <h2>11. Contact</h2>
-  <p>TapSwoop is developed by the TapSwoop team. Questions, privacy requests, and data deletion requests: <a href="mailto:neerubhavidittomao@gmail.com">neerubhavidittomao@gmail.com</a>.</p>
+  <p>TapSwoop is developed by <strong>Shreyas Neerubhavi (TapSwoop)</strong>. Questions, privacy requests, and data deletion requests: <a href="mailto:neerubhavidittomao@gmail.com">neerubhavidittomao@gmail.com</a>. See also <a href="/contact">Contact</a> and <a href="/licenses">Licenses</a>.</p>
 
   <footer>
     <a href="/privacy">Privacy Policy</a>
     <a href="/terms">Terms of Use</a>
     <a href="/delete-account">Data deletion</a>
     <a href="/contact">Contact</a>
+    <a href="/licenses">Licenses</a>
     <span class="sep">© 2026 TapSwoop</span>
   </footer>
 </main>

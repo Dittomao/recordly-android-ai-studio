@@ -1651,3 +1651,62 @@ the recent-login Google picker waits for the user.
   passed at `360 / 390 / 430`. Signed release APK/AAB were **not** rebuilt
   and the connected Nord 5 release install was left untouched; real-device
   WebView smoothness check remains pending approval/rebuild.
+
+## Pre-Play-Store fix pass (2026-12-26)
+
+- **Play policy & privacy:** `TapFocusDisclosure.kt` shows an in-app prominent
+  disclosure AlertDialog (observe-only AccessibilityService copy + Privacy
+  Policy link; "Not now" / "Agree & open Settings") before every Accessibility
+  Settings route (`requestAccessibilityPermission`,
+  `openAccessibilityPreferences`, Sileo overlay). Onboarding/settings copy
+  marks Tap focus optional and setup unlocks without it; privacy copy is gated
+  on `analyticsConfigured` and names Firebase Analytics/Crashlytics without
+  claiming advertising-ID collection. `MainActivity` release crash/nonFatal
+  intent hooks and console logging are debug-only; `SileoOverlay` exact
+  loopback URL matching + `MIXED_CONTENT_NEVER_ALLOW`; `RecordlyServer`
+  requires loopback `Host` and same-origin non-GET `Origin`, sends `nosniff`
+  and `no-referrer`; `ExportForegroundService` timeout rollback latches until
+  idle.
+- **Account, feedback, analytics:** account deletion re-authenticates before
+  deleting `/feedback` docs, queries `Source.SERVER` and deletes in
+  WriteBatches; feedback service bounds anonymous sign-in, records GA4 only
+  after the outcome is known, validates/redacts bug reports as JSON;
+  AppAnalytics sanitizes non-fatal throwables and free text separately and
+  moves app-open accounting off main; diagnostic redaction covers Android
+  paths, `content://` and bare `AIza` keys; bug reports use 0.1.0/Android.
+- **Concurrency/reliability:** `ScreenCaptureService` lock-free pause/stop
+  awaits, guarded finalizers, idempotent stop and a shared 8 MiB join buffer;
+  `ProjectStore` synchronized loads; `CameraBubble` volatile recorder handles;
+  bounded `RecordingTranscoder`/`AutoCaptions` waits and pinned caption model
+  hashes; `TouchTelemetry` API 36+ durable bind repair + idle backoff;
+  `WebStorageStore` incremental size; `HalogenTimerView` cached text;
+  removed unused `HalogenTimerExampleActivity`.
+- **Renderer:** optional Tap focus copy + privacy disclosures, Android
+  mic/camera Allow action, RecorderSetup ErrorBoundary + expanded-only polling,
+  AccountSettings Android modal deletion section, dormant billing link hidden,
+  licenses link, 48 dp touch targets, `pan-y` compare scroll, diagnostics
+  WebGL `loseContext` + batched trimming, liquid-glass/Playback context-loss
+  cleanup, bridge long export timeouts/fail-closed errors/token log redaction,
+  `Tap Save Again`/audio fallback copy. Recorder/EditorWindow/editor-DBLjrUBQ
+  bundles patched in place; upstream patch regenerated (LF, reverse-check OK).
+- **Packaging/legal:** manifest removes `AD_ID`/`ACCESS_ADSERVICES_*`, adds
+  `data_extraction_rules.xml`, packaging keeps LICENSE/NOTICE, `arm64-v8a`
+  filter, lint `abortOnError`; legal pages deployed with `/licenses` live
+  (all 7 routes HTTP 200), AGPL corresponding-source URL, real developer
+  identity and support email, updated privacy; notices added to
+  `THIRD_PARTY_NOTICES.md`, `assets/licenses/THIRD_PARTY_NOTICES.txt` and
+  `/licenses`; 8 unreferenced renderer assets removed (~3.7 MB APK reduction).
+- **Verified (2026-12-26):** bridge `53/53`, strict parity `137/208`, focused
+  Vitest `443/443` (36 files), `tsc --noEmit` clean, JVM `331/331`, lint
+  `0` errors / 56 warnings, debug + release APK + release AAB built; release
+  APK signed and installed on Nord 5 (`b4ba93a8`) with a clean launch logcat.
+  UI verifiers (`verify-cut-room-ui` + `--save-recovery` + `--library-deletion`,
+  `verify-onboarding-ui`, `verify-recorder-ui`) pass.
+  `verify-cut-room-visual` needs the emulator window; `verify-cut-room-chrome`
+  targets the debug package with WebView debugging on.
+- **Still open:** Play Console registration/upload + Play App Signing SHA in
+  Firebase; Play declarations (Accessibility/FGS) + demo video; feature
+  graphic/screenshots; wallpapers copyright review and 47 MB size optimization;
+  arm64-only APK no longer installs on x86_64 emulators; a CSP for
+  `RecordlyServer` needs a WebView harness; the rare single-encoder rotation
+  fallback still awaits under `captureLock`.

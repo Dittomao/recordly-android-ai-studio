@@ -643,6 +643,10 @@ try {
 		const hud = await open(browser, 390, 790);
 		try {
 			await arrive(hud.page);
+			// Tap focus is polled only while the setup body is expanded; open it
+			// once so the status check runs before recording collapses the pill.
+			await expand(hud.page);
+			await hud.page.waitForFunction(() => window.__rec.focusChecks > 0);
 			await hud.page.evaluate(() => window.dispatchEvent(new Event("tapswoop-recording-started")));
 			await hud.page.waitForFunction(
 				() => document.querySelector(".recording-hud") !== null,

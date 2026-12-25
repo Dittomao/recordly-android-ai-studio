@@ -824,3 +824,27 @@ OpenChamber notes, todos, and plans are stored by the app, not in this
 repository. The one open item recorded there is the Nord 5 SystemUI capture
 limitation described above; everything else lives in the docs listed at the
 top.
+
+## Pre-Play-Store fix pass (2026-12-26)
+
+- Full pre-Play audit fixes landed: prominent Accessibility disclosure
+  (`TapFocusDisclosure.kt`, all routes), debug-only release QA crash hooks,
+  SileoOverlay/RecordlyServer URL+Host+Origin hardening, account deletion
+  reauth-before-feedback with `Source.SERVER` + `WriteBatch`, FeedbackService
+  timeout/redaction/JSON validation, AppAnalytics/sanitize off-main changes,
+  Android diagnostics redaction, WebGL context-loss cleanup, renderer optional
+  Tap focus/permissions/AccountSettings/ErrorBoundary/48 dp targets/bridge
+  hardening/copy, data-extraction rules, AD_ID/AdServices removal, arm64-only
+  ABI, lint `abortOnError`, licenses/terms/privacy deployed at
+  `https://tapswoop-android.web.app` (`/licenses` live).
+- Verified: bridge `53/53`, strict parity `137/208` (`0` drift), focused Vitest
+  `443/443`, `tsc --noEmit` clean, JVM `331/331`, lint `0` errors/`56`
+  warnings, debug + signed release APK + signed AAB built, release APK installed
+  on Nord 5 (`b4ba93a8`) with clean launch logcat, UI verifiers
+  (`verify-cut-room-ui` + `--save-recovery` + `--library-deletion`,
+  `verify-onboarding-ui`, `verify-recorder-ui`) pass, patch LF + reverse-check
+  OK. Release AAB/APK hashes are recorded in `docs/PLAY-SUBMISSION.md`.
+- Play Store external steps still open: registration fee/app creation, upload
+  AAB, add Play App Signing SHA to Firebase, declarations/demo video, feature
+  graphic/screenshots, wallpaper copyright decision. See `docs/ANDROID.md`
+  "Pre-Play-Store fix pass (2026-12-26)" for details and remaining limits.

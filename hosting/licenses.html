@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TapSwoop — Open-source licenses and notices</title>
+  <meta name="description" content="Third-party open-source notices for TapSwoop, a modified version of Recordly, and links to TapSwoop's corresponding source code.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main>
+  <header class="site">
+    <a class="brand" href="/">TapSwoop</a>
+    <nav aria-label="Legal and support">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/delete-account">Data deletion</a>
+      <a href="/contact">Contact</a>
+      <a href="/licenses">Licenses</a>
+    </nav>
+  </header>
+
+  <h1>Licenses &amp; third-party notices</h1>
+  <p class="meta">Effective December 26, 2026 · TapSwoop 0.1.0 (<code>app.tapswoop.android</code>)</p>
+
+  <p>TapSwoop is a <strong>modified version</strong> of the open-source Recordly editor. This page lists the third-party components shipped in TapSwoop and their licences. Each component remains under its own licence; TapSwoop's use of a component does not change that component's licence. A copy of these notices also ships inside the app.</p>
+
+  <div class="card">
+    <h2>TapSwoop and Recordly (AGPL-3.0)</h2>
+    <ul>
+      <li><strong>Recordly editor/renderer</strong> — GNU Affero General Public License v3.0 (AGPL-3.0). Upstream: <a href="https://github.com/webadderallorg/Recordly" rel="noopener noreferrer" target="_blank">github.com/webadderallorg/Recordly</a>.</li>
+      <li><strong>TapSwoop modified corresponding source</strong> — <a href="https://github.com/Dittomao/recordly-android" rel="noopener noreferrer" target="_blank">github.com/Dittomao/recordly-android</a>. The Recordly renderer in TapSwoop is subject to AGPL-3.0; see the <code>LICENSE.md</code> file in that repository for the full licence text.</li>
+    </ul>
+  </div>
+
+  <h2>Recorder and interface components</h2>
+  <table>
+    <tr><th>Component</th><th>Licence / notice</th></tr>
+    <tr>
+      <td><strong>Sileo 0.1.6</strong> (floating recorder setup)<br><a href="https://github.com/hiaaryan/sileo/tree/b70fd826537dcdf0329e55f1e9ab208a66b61c79/packages/sileo" rel="noopener noreferrer" target="_blank">github.com/hiaaryan/sileo</a> (vendored commit <code>b70fd82…</code>)</td>
+      <td>MIT License. Copyright (c) hiaaryan (Sileo contributors).</td>
+    </tr>
+    <tr>
+      <td><strong>Liquid Glass UI</strong> (liquid-glass engine, glass layers, gather/sweep)<br><a href="https://github.com/bilalgursen/liquid-glass" rel="noopener noreferrer" target="_blank">github.com/bilalgursen/liquid-glass</a></td>
+      <td>MIT (as stated in the in-file notices of the copied-verbatim engine files in TapSwoop's source).</td>
+    </tr>
+    <tr>
+      <td><strong>Glisse</strong> (bezel-bend glass optics)<br><a href="https://github.com/0kzh/glisse" rel="noopener noreferrer" target="_blank">github.com/0kzh/glisse</a></td>
+      <td>MIT (as stated in the TapSwoop liquid-glass source headers).</td>
+    </tr>
+    <tr>
+      <td><strong>Glass-HQ liquid-glass 0.0.2</strong> (light and popup motion values)<br><a href="https://github.com/Glass-HQ/liquid-glass" rel="noopener noreferrer" target="_blank">github.com/Glass-HQ/liquid-glass</a></td>
+      <td>MIT (as stated in the TapSwoop liquid-glass engine source).</td>
+    </tr>
+    <tr>
+      <td><strong>Liquid Glass Studio</strong> (glass-fusion distance fields)<br><a href="https://github.com/iyinchao/liquid-glass-studio" rel="noopener noreferrer" target="_blank">github.com/iyinchao/liquid-glass-studio</a></td>
+      <td>MIT (as stated in the TapSwoop liquid-glass engine source).</td>
+    </tr>
+    <tr>
+      <td><strong>Distortion Waves 0.1.0</strong> (wave model and renderer, copied verbatim)<br><a href="https://github.com/Jakubantalik/Libraries.dev" rel="noopener noreferrer" target="_blank">github.com/Jakubantalik/Libraries.dev</a> (<code>packages/distortion-waves</code>)</td>
+      <td>MIT License. Copyright (c) 2026 Jakub Antalik.</td>
+    </tr>
+    <tr>
+      <td><strong>Bencho</strong> (Assignees, Liquid toggle, Toast stack, Image compare, Wake slider, One-time code and related components)<br><a href="https://bencho.dev/licence" rel="noopener noreferrer" target="_blank">bencho.dev/licence</a></td>
+      <td>MIT (as stated in the component headers)</td>
+    </tr>
+    <tr>
+      <td><strong>@lumesec/effort-slider</strong> (LumeSec Elements effort slider)<br><a href="https://elements.lumesec.ai/components/interaction/ultracode-slider" rel="noopener noreferrer" target="_blank">elements.lumesec.ai</a></td>
+      <td>MIT License. Copyright (c) 2026 LumeSec Technologies GmbH. See the project's <a href="https://elements.lumesec.ai/docs/license" rel="noopener noreferrer" target="_blank">license page</a>.</td>
+    </tr>
+    <tr>
+      <td><strong>Uiverse.io</strong> — “smart-emu-83” control by vinodjangid07<br><a href="https://uiverse.io/vinodjangid07/smart-emu-83" rel="noopener noreferrer" target="_blank">uiverse.io/vinodjangid07/smart-emu-83</a></td>
+      <td>MIT License. Copyright (c) vinodjangid07 (Vinod Jangid).</td>
+    </tr>
+  </table>
+
+  <h2>Media, captions, and fonts</h2>
+  <table>
+    <tr><th>Component</th><th>Licence / notice</th></tr>
+    <tr>
+      <td><strong>whisper.cpp / whisper-android</strong> (on-device captions; prebuilt binding <code>dev.ffmpegkit-maintained:whisper-android</code>)<br><a href="https://github.com/ggerganov/whisper.cpp" rel="noopener noreferrer" target="_blank">github.com/ggerganov/whisper.cpp</a></td>
+      <td>MIT License (binding package licence metadata: MIT). Caption model files are downloaded separately on your device only when you request automatic captions; they are not bundled with the app.</td>
+    </tr>
+    <tr>
+      <td><strong>Recordly upstream notices</strong> — OpenScreen (MIT, Copyright (c) 2025 Siddharth Vaddem); Voom share worker (MIT, Copyright (c) 2026 Aritro Paul); Liquid Glass React displacement approach (MIT, Copyright 2025 MAX ROVENSKY); Glass Icon Reveal (MIT, Copyright (c) 2026 Zanwei Guo)</td>
+      <td>As listed in Recordly's <code>THIRD_PARTY_NOTICES.md</code>. See TapSwoop's <a href="https://github.com/Dittomao/recordly-android" rel="noopener noreferrer" target="_blank">modified source repository</a> / upstream notices for the full texts.</td>
+    </tr>
+    <tr>
+      <td><strong>Solar Icons</strong> by 480 Design</td>
+      <td>CC BY 4.0. Source: <a href="https://github.com/480-Design/Solar-Icon-Set" rel="noopener noreferrer" target="_blank">github.com/480-Design/Solar-Icon-Set</a>. Icons are rendered using the MIT-licensed <code>@solar-icons/react</code> package.</td>
+    </tr>
+    <tr>
+      <td><strong>DM Sans</strong> font</td>
+      <td>SIL Open Font License 1.1. Copyright 2014 The DM Sans Project Authors.</td>
+    </tr>
+    <tr>
+      <td><strong>TikTok Sans</strong> font</td>
+      <td>SIL Open Font License 1.1. Copyright 2024 TikTok Inc.</td>
+    </tr>
+    <tr>
+      <td><strong>Parakeet captions</strong> (upstream Recordly notices) — NVIDIA Parakeet TDT 0.6B v3 via sherpa-onnx</td>
+      <td>Model: CC BY 4.0 (NVIDIA). Runtime sherpa-onnx: Apache-2.0. Android builds use whisper.cpp for on-device captions (see above).</td>
+    </tr>
+    <tr>
+      <td><strong>Community cursor themes</strong> (Bibata Bee; BreezeX; Catppuccin Pink; Pixel Glove / ComixCursors)</td>
+      <td>Upstream licences retained (GPL-3.0 / GPL-2.0 as applicable per theme); original licences and sources are preserved with the cursor assets in the source repository.</td>
+    </tr>
+    <tr>
+      <td><strong>FFmpeg / FFprobe</strong> (upstream desktop components)</td>
+      <td>Separate upstream licences apply; see <a href="https://ffmpeg.org/legal.html" rel="noopener noreferrer" target="_blank">ffmpeg.org/legal</a>.</td>
+    </tr>
+  </table>
+
+  <h2>Google / Firebase SDKs</h2>
+  <p>TapSwoop uses Google Firebase and Google Play services SDKs — Firebase Authentication, Google Analytics for Firebase, Firebase Crashlytics, Cloud Firestore, Android Credential Manager / Google ID sign-in, and Play In-App Review. These Google SDKs and services are provided by Google under Google's terms and the licences published for each SDK; see <a href="https://firebase.google.com/terms" rel="noopener noreferrer" target="_blank">Firebase Terms</a> and <a href="https://firebase.google.com/support/privacy" rel="noopener noreferrer" target="_blank">Firebase Privacy and Security</a>. No separate open-source licence is asserted for proprietary Google Play services components.</p>
+
+  <h2>Logos and trademarks</h2>
+  <p>Official provider and platform logos shown for identification are unmodified and retain their original colours and aspect ratios; trademarks belong to their respective owners. This includes the Google logo and Microsoft logo/symbol used in sign-in/provider rows (sources: Google Identity branding guidelines and Microsoft Entra branding guidance), X and Reddit logos used to identify testimonial sources (sources: X brand resources and Reddit brand resources), payment marks shown in the pricing/perception UI (Visa/Mastercard, Apple Pay, Google Pay, Link), and the Google Play prism (used referentially to name the store). Their inclusion does not imply endorsement of TapSwoop.</p>
+
+  <h2>Other packaged dependencies</h2>
+  <p>Other JavaScript and native packages bundled with the app (for example React, PixiJS, icon sets, and utility libraries) retain their own licences. The dependency inventory is recorded in the source repository (<code>package.json</code> / lockfiles and upstream <code>THIRD_PARTY_NOTICES.md</code>), which also collects package licence metadata for runtime dependencies.</p>
+
+  <p>Questions about these notices or TapSwoop's corresponding source: Shreyas Neerubhavi (TapSwoop), <a href="mailto:neerubhavidittomao@gmail.com">neerubhavidittomao@gmail.com</a>. See also <a href="/privacy">Privacy Policy</a> and <a href="/terms">Terms of Use</a>.</p>
+
+  <footer>
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Use</a>
+    <a href="/delete-account">Data deletion</a>
+    <a href="/contact">Contact</a>
+    <a href="/licenses">Licenses</a>
+    <span class="sep">© 2026 TapSwoop</span>
+  </footer>
+</main>
+</body>
+</html>

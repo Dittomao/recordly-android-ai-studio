@@ -165,6 +165,28 @@ class RecordlyServer(
         }
 
         try {
+            // DNS-rebinding defense: only requests addressed to this loopback
+            // origin (Host `127.0.0.1:<port>` / `localhost:<port>`) are
+            // served. A rebinding name resolves here but carries its own
+            // Host, and a missing/wrong-port Host is never our renderer.
+            if (!isLoopbackHostHeader(request.headers["host"])) {
+                writeStatus(output, 421)
+                return
+            }
+            // Cross-origin POST defense: a state-changing request that
+            // carries an Origin must be same-origin loopback. Browsers send
+            // Origin on POSTs; the renderer always posts from this origin,
+            // while an attacking site's Origin can never match (its simple
+            // requests also cannot add the export token header, but the
+            // token may travel in the query). Requests without Origin
+            // (non-browser clients) keep the existing token check.
+            if (request.method != "GET" && request.method != "HEAD" &&
+                request.headers.containsKey("origin") &&
+                !isSameOriginLoopback(request.headers["origin"])
+            ) {
+                writeStatus(output, 403)
+                return
+            }
             // Renderer assets are public on the loopback origin; user media and
             // the write channel are not.
             if (requiresAuth(path) && !isAuthorized(request)) {
@@ -198,6 +220,47 @@ class RecordlyServer(
     /** Only user data and the export channel need the token. */
     private fun requiresAuth(path: String): Boolean =
         path == EXPORT_STREAM_PATH || path.startsWith(MEDIA_PREFIX)
+
+    /**
+     * True only for a `Host` of exactly `127.0.0.1:<port>` or
+     * `localhost:<port>` (hostname case-insensitive) for this server's port.
+     * A Host without a port, with a different port, or naming any other host
+     * (including lookalikes such as `127.0.0.1:<port>.evil.com`) is rejected.
+     */
+    private fun isLoopbackHostHeader(hostHeader: String?): Boolean {
+        if (hostHeader.isNullOrBlank()) return false
+        val colon = hostHeader.lastIndexOf(':')
+        if (colon <= 0 || colon == hostHeader.lastIndex) return false
+        val host = hostHeader.substring(0, colon).trim().lowercase()
+        if (host != "127.0.0.1" && host != "localhost") return false
+        return hostHeader.substring(colon + 1).trim().toIntOrNull() == socket.localPort
+    }
+
+    /**
+     * True only for an `Origin` of exactly `http://127.0.0.1:<port>` or
+     * `http://localhost:<port>` (scheme/host case-insensitive) for this
+     * server's port, with no path, query, fragment or userinfo. The opaque
+     * origin (`null`), `https`, and any other host/port are cross-origin.
+     */
+    private fun isSameOriginLoopback(origin: String?): Boolean {
+        if (origin.isNullOrBlank()) return false
+        val value = origin.trim()
+        val schemeEnd = value.indexOf("://")
+        if (schemeEnd <= 0) return false
+        if (!value.substring(0, schemeEnd).equals("http", ignoreCase = true)) return false
+        // An Origin never carries a path; tolerate one trailing slash only.
+        val authority = value.substring(schemeEnd + 3).trimEnd('/')
+        if (authority.isEmpty() || '/' in authority || '?' in authority ||
+            '#' in authority || '@' in authority || authority.any { it.isWhitespace() }
+        ) {
+            return false
+        }
+        val colon = authority.lastIndexOf(':')
+        if (colon <= 0 || colon == authority.lastIndex) return false
+        val host = authority.substring(0, colon).lowercase()
+        if (host != "127.0.0.1" && host != "localhost") return false
+        return authority.substring(colon + 1).toIntOrNull() == socket.localPort
+    }
 
     private fun isAuthorized(request: Request): Boolean {
         if (token.isEmpty()) return true
@@ -305,6 +368,14 @@ class RecordlyServer(
      * so there is no injection here and no chance of serving a shell without
      * `window.electronAPI`. The marker check is a tripwire: if it ever fires,
      * the installed shell is wrong and the renderer *will* crash on boot.
+     *
+     * No Content-Security-Policy is sent: the shell inlines its bridge script
+     * and the renderer needs wasm/eval, blob workers, blob/data media and
+     * external HTTPS (Firebase) calls, so a policy strict enough to be
+     * meaningful cannot be validated without a dedicated WebView harness.
+     * Host/Origin validation above plus `nosniff`/`no-referrer` on every
+     * response are the shipped hardening; add CSP only with renderer-level
+     * verification.
      */
     private fun serveShell(output: OutputStream, request: Request, file: File) {
         val html = try {
@@ -582,6 +653,14 @@ class RecordlyServer(
         for ((key, value) in headers) {
             builder.append(key).append(": ").append(value).append("\r\n")
         }
+        // Every response carries the same referrer/sniffing hardening,
+        // including error statuses that build their headers ad hoc.
+        if (headers.keys.none { it.equals("Referrer-Policy", ignoreCase = true) }) {
+            builder.append("Referrer-Policy: no-referrer\r\n")
+        }
+        if (headers.keys.none { it.equals("X-Content-Type-Options", ignoreCase = true) }) {
+            builder.append("X-Content-Type-Options: nosniff\r\n")
+        }
         builder.append("\r\n")
         output.write(builder.toString().toByteArray(Charsets.ISO_8859_1))
     }
@@ -595,6 +674,7 @@ class RecordlyServer(
         405 -> "Method Not Allowed"
         409 -> "Conflict"
         416 -> "Range Not Satisfiable"
+        421 -> "Misdirected Request"
         431 -> "Request Header Fields Too Large"
         503 -> "Service Unavailable"
         else -> "Internal Server Error"
