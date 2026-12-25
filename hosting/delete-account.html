@@ -27,27 +27,28 @@
     <h2>Delete your account in the app</h2>
     <p>If you signed in to TapSwoop (or used guest feedback), open <strong>Settings &rarr; Account &rarr; Delete account</strong>, tap <strong>Delete account</strong>, then <strong>Delete permanently</strong>. You may be asked to confirm your Google account first.</p>
     <ul>
-      <li><strong>Deleted:</strong> your Firebase Authentication account (email, display name, profile photo URL if stored, and account identifier) and the feedback documents linked to that account in Cloud Firestore, including ratings, notes, diagnostic summaries, and any attached redacted bug-report bundle.</li>
+      <li><strong>Deleted with the account:</strong> your Firebase Authentication account (email, display name, profile photo URL if stored, and account identifier). You are signed out on this device.</li>
+      <li><strong>Kept for product improvement:</strong> feedback documents you already sent in Cloud Firestore (ratings, notes, diagnostic summaries, and any attached redacted bug-report bundle). They stay with TapSwoop and are no longer linked to a live sign-in account; ask by email if you want them removed too.</li>
       <li><strong>Stays on your phone:</strong> projects, recordings, camera tracks, thumbnails, and exported videos in your gallery. Delete those in TapSwoop or your gallery, or uninstall the app.</li>
     </ul>
   </div>
 
   <div class="card">
-    <h2>Request deletion by email instead</h2>
+    <h2>Request account or feedback deletion by email instead</h2>
     <p>Email <a href="mailto:neerubhavidittomao@gmail.com?subject=TapSwoop%20data%20deletion">neerubhavidittomao@gmail.com</a> with the subject <strong>“TapSwoop data deletion”</strong>.</p>
     <ul>
       <li>If you signed in with Google, send from that Google account and include the email address you used.</li>
       <li>If you used TapSwoop without an account, include your device manufacturer/model, the approximate date of your feedback, and any note text you remember so we can locate it.</li>
-      <li>You do not need to keep the app installed to request deletion.</li>
+      <li>You do not need to keep the app installed to request deletion; you can ask for account deletion, feedback deletion, or both.</li>
     </ul>
     <p>We will respond within 30 days. We may ask a clarifying question to make sure we delete the right records.</p>
   </div>
 
-  <h2>What gets deleted</h2>
+  <h2>What gets deleted or kept</h2>
   <ul>
     <li><strong>TapSwoop account:</strong> your Firebase Authentication account (email, display name, profile photo URL if stored, and account identifier) is deleted.</li>
-    <li><strong>Feedback and diagnostics:</strong> feedback documents linked to your account in Cloud Firestore are deleted, including ratings, notes, diagnostic summaries, and the redacted bug-report bundle attached to them.</li>
-    <li><strong>Usage and crash reports:</strong> Firebase Analytics and Crashlytics data is tied to app-instance/installation IDs and is retained according to Google's configured retention (for example, GA4 event data defaults to 14 months and Crashlytics crash reports 90 days). We will delete or reset identifiers where our tools allow; otherwise it ages out on that schedule and is not linked to your account. Uninstall/reset your Android advertising ID to stop future collection from that install.</li>
+    <li><strong>Feedback and diagnostics:</strong> feedback documents linked to your account in Cloud Firestore are kept after account deletion for product improvement, including ratings, notes, diagnostic summaries, and the redacted bug-report bundle attached to them. They are no longer linked to a live sign-in account; email us if you want specific feedback removed.</li>
+    <li><strong>Usage and crash reports:</strong> Firebase Analytics and Crashlytics data is tied to app-instance/installation IDs and is retained according to Google's configured retention (for example, GA4 event data defaults to 14 months and Crashlytics crash reports 90 days). We will delete or reset identifiers where our tools allow; otherwise it ages out on that schedule and is not linked to your account. Uninstall the app to stop future collection from that install.</li>
   </ul>
 
   <h2>What stays on your device</h2>
@@ -56,8 +57,8 @@
   <h2>Turn off features yourself now</h2>
   <ul>
     <li><strong>Tap focus:</strong> Android Settings → Accessibility → TapSwoop tap tracking → Off.</li>
-    <li><strong>Account:</strong> use <strong>Settings &rarr; Account &rarr; Delete account</strong> to delete your Firebase account and linked feedback. <strong>Log out</strong> in the account menu only signs you out; it does not delete the account.</li>
-    <li><strong>Advertising ID:</strong> Android Settings → Privacy → Ads → Reset/delete advertising ID.</li>
+    <li><strong>Account:</strong> use <strong>Settings &rarr; Account &rarr; Delete account</strong> to delete your Firebase account (feedback already sent stays for product improvement). <strong>Log out</strong> in the account menu only signs you out; it does not delete the account.</li>
+    <li><strong>Analytics identifiers:</strong> clear app data or uninstall the app to end future collection from that install.</li>
   </ul>
 
   <p>See our <a href="/privacy">Privacy Policy</a> for the full description of data practices.</p>

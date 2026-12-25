@@ -1655,10 +1655,15 @@ the recent-login Google picker waits for the user.
 ## Pre-Play-Store fix pass (2026-12-26)
 
 - **Play policy & privacy:** `TapFocusDisclosure.kt` shows an in-app prominent
-  disclosure AlertDialog (observe-only AccessibilityService copy + Privacy
-  Policy link; "Not now" / "Agree & open Settings") before every Accessibility
-  Settings route (`requestAccessibilityPermission`,
-  `openAccessibilityPreferences`, Sileo overlay). Onboarding/settings copy
+  disclosure card (observe-only AccessibilityService copy + clickable Privacy
+  Policy link; "Not now" / "Agree & open Settings") in the Cut Room palette
+  (light `#FFFFFF`/`#152429`/`#165D6B`, dark `#222F34`/`#EBF3F4`/`#9AD4DD`),
+  with explicit colours, a capped scrollable body and pinned buttons so 200%
+  font scaling stays readable; verified on the Nord 5 in dark, light and 200%
+  font scale (body scrolls; Agree opens Accessibility Settings; Not now/Back
+  dismiss). Shown before every Accessibility Settings route
+  (`requestAccessibilityPermission`, `openAccessibilityPreferences`, Sileo
+  overlay). Onboarding/settings copy
   marks Tap focus optional and setup unlocks without it; privacy copy is gated
   on `analyticsConfigured` and names Firebase Analytics/Crashlytics without
   claiming advertising-ID collection. `MainActivity` release crash/nonFatal
@@ -1668,8 +1673,11 @@ the recent-login Google picker waits for the user.
   and `no-referrer`; `ExportForegroundService` timeout rollback latches until
   idle.
 - **Account, feedback, analytics:** account deletion re-authenticates before
-  deleting `/feedback` docs, queries `Source.SERVER` and deletes in
-  WriteBatches; feedback service bounds anonymous sign-in, records GA4 only
+  deleting the account; already-submitted `/feedback` docs are intentionally
+  kept for product improvement (helper `AccountDeletion.deleteOwnFeedback`
+  still queries `Source.SERVER` and batches deletions for explicit feedback
+  removal requests); guest feedback works without sign-in through on-demand
+  anonymous auth; feedback service bounds anonymous sign-in, records GA4 only
   after the outcome is known, validates/redacts bug reports as JSON;
   AppAnalytics sanitizes non-fatal throwables and free text separately and
   moves app-open accounting off main; diagnostic redaction covers Android

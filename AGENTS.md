@@ -830,7 +830,9 @@ top.
 - Full pre-Play audit fixes landed: prominent Accessibility disclosure
   (`TapFocusDisclosure.kt`, all routes), debug-only release QA crash hooks,
   SileoOverlay/RecordlyServer URL+Host+Origin hardening, account deletion
-  reauth-before-feedback with `Source.SERVER` + `WriteBatch`, FeedbackService
+  reauth then account delete (feedback retained in `/feedback`; `Source.SERVER`
+  + `WriteBatch` helper kept for requested feedback removal),
+  `TapFocusDisclosure` custom Cut Room-themed dialog, FeedbackService
   timeout/redaction/JSON validation, AppAnalytics/sanitize off-main changes,
   Android diagnostics redaction, WebGL context-loss cleanup, renderer optional
   Tap focus/permissions/AccountSettings/ErrorBoundary/48 dp targets/bridge

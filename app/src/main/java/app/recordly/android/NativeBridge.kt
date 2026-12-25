@@ -611,13 +611,14 @@ class NativeBridge(
      *
      * Order matters: non-anonymous accounts are re-authenticated to a recent
      * login *before* anything is deleted (the Google account picker must be
-     * the same account; anonymous accounts need no re-auth). Only then are
-     * the user's Firestore feedback documents removed and the Firebase
-     * Authentication user deleted — so cancelling or failing re-auth leaves
-     * both the account and its feedback untouched, instead of wiping the
-     * feedback and then stranding a still-active account. Error codes:
-     * unconfigured, notsignedin, busy, noactivity, cancelled, nocredential,
-     * wrongaccount, network, feedback-failed, reauth-failed, failed.
+     * the same account; anonymous accounts need no re-auth). Only then is the
+     * Firebase Authentication user deleted - so cancelling or failing re-auth
+     * leaves the account untouched. Feedback documents in `/feedback` are
+     * intentionally kept after account deletion: they are voluntary product
+     * feedback with no personal contact data beyond the (now historical)
+     * Firebase UID, and remain available to the maintainer for product
+     * improvement. Error codes: unconfigured, notsignedin, busy, noactivity,
+     * cancelled, nocredential, wrongaccount, network, reauth-failed, failed.
      */
     private fun deleteAccountAsync(): CompletableFuture<Any?> {
         val future = CompletableFuture<Any?>()
@@ -692,17 +693,6 @@ class NativeBridge(
                         return@launch
                     }
                 }
-                val cleanup = withContext(Dispatchers.IO) {
-                    AccountDeletion.deleteOwnFeedback(appContext, user.uid)
-                }
-                if (!cleanup.ok) {
-                    Log.w(
-                        TAG,
-                        "account deletion aborted: feedback cleanup failed (${cleanup.errorCode})",
-                    )
-                    future.complete(failure(cleanup.errorCode ?: "feedback-failed"))
-                    return@launch
-                }
                 try {
                     user.delete().awaitTask()
                 } catch (error: CancellationException) {
@@ -717,15 +707,17 @@ class NativeBridge(
                     future.complete(failure(AccountDeletion.failureCodeFor(error)))
                     return@launch
                 }
+                // Feedback stays in `/feedback` after the account is deleted.
                 AppAnalytics.recordAccountDeleted(
                     context = appContext,
-                    feedbackDeleted = cleanup.deleted,
+                    feedbackDeleted = 0,
                     anonymous = anonymous,
                 )
                 future.complete(
                     JSONObject()
                         .put("success", true)
-                        .put("feedbackDeleted", cleanup.deleted)
+                        .put("feedbackDeleted", 0)
+                        .put("feedbackRetained", true)
                         .put("anonymous", anonymous),
                 )
             } catch (error: CancellationException) {

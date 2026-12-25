@@ -18,6 +18,16 @@ release APK installed on the Nord 5. The manifest removes `AD_ID` and the
 AdServices permissions (privacy page now states no advertising ID is read).
 All 2026-12-25 hashes are superseded by the hashes below.
 
+Follow-up polish (2026-12-26): the Tap focus prominent-disclosure dialog was
+rebuilt as a custom Cut Room-themed card (light/dark palettes, readable body
+with bullets, capped scroll area, pinned buttons, 200% font-scale safe;
+verified on the Nord 5 in dark, light and 200% scale). Account deletion now
+keeps already-submitted feedback documents in `/feedback` for product
+improvement; guest feedback without sign-in was verified live (anonymous auth
++ Firestore save). Terms now state TapSwoop's Android code is proprietary while
+the bundled Recordly-derived renderer remains AGPL-3.0 with its corresponding
+source link; hosting was redeployed and all 7 routes re-verified HTTP 200.
+
 ## Public legal & support pages
 
 Hosted on Firebase Hosting (`tapswoop-android.web.app`), deployed 2026-12-26
@@ -66,11 +76,11 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 - **2026-12-26 final artifacts (rebuilt after the pre-Play fix pass):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`74,343,667` bytes, SHA-256
-    `F17165BB7BE6B12343733618E05B6416C081211DEF18267B6702804430C20F23`)
+    (`74,285,448` bytes, SHA-256
+    `BEB28ED2F799C699C1D1AEE0601C4E7695634E6F353C4FDF9FEE702F160438C6`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`79,133,559` bytes, SHA-256
-    `78A6ABFF68504C7A42349D5AE2746C3144E3934A2B2A0EE72EDD3D2307AC42C4`)
+    (`79,100,723` bytes, SHA-256
+    `B9E295D9B8C9C8A5D4D0F67C1FC924AD7F4D06B69B9F3DD1F6A229EC5BEEB7BF`)
   - Built with `.\gradlew.bat --offline :app:assembleDebug :app:assembleRelease :app:bundleRelease -x :app:uploadCrashlyticsMappingFileRelease`
     (`BUILD SUCCESSFUL`); release APK signed with the upload certificate
     (CN=TapSwoop), installed over the previous release on the Nord 5
@@ -217,12 +227,15 @@ recordings never leave the phone.
   Google for the purposes above (no advertising/marketing).
 - **Data deletion:** **in-app path implemented** — Settings → Account → Delete
   account deletes the signed-in Firebase Authentication user (Google or guest
-  anonymous) and that user's `/feedback` Firestore documents (rules restrict
-  read/delete to the owner), including attached bug-report diagnostics. Local
-  projects/recordings stay on the device and are deleted separately. The
-  hosted deletion URL and support email remain for signed-out/email requests.
-  Google may require a fresh sign-in; the app re-authenticates through the
-  system Google picker and deletes on the same account.
+  anonymous); feedback documents already sent stay in `/feedback` in Cloud
+  Firestore for product improvement (no longer linked to a live sign-in
+  account). Local projects/recordings stay on the device and are deleted
+  separately. The hosted deletion URL and support email remain for
+  signed-out/email requests and for removing specific feedback records. Google
+  may require a fresh sign-in; the app re-authenticates through the system
+  Google picker and deletes on the same account. Guest feedback without an
+  account works through on-demand Firebase anonymous auth; Firestore rules
+  still require a signed-in UID matching `userId`.
 
 ### Foreground service declaration (App content → Foreground service permissions)
 

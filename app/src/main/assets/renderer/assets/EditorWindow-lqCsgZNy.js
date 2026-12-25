@@ -4606,7 +4606,7 @@ function tsAccountDeletionSection(){
     setConfirming(false);
     if(outcome&&outcome.success===true){
       try{window.dispatchEvent(new Event("recordly:firebase-auth-changed"));}catch(_){}
-      setFeedback({message:"Your TapSwoop account and saved data were deleted."});
+      setFeedback({message:"Your TapSwoop account was deleted. Feedback you already sent stays with TapSwoop to help improve the app."});
     }else{
       setFeedback({error:tsDeleteAccountMessage(outcome?.error||"failed")});
     }
@@ -4620,8 +4620,8 @@ function tsAccountDeletionSection(){
       ? n.jsxs(n.Fragment,{children:[
           n.jsx("p",{className:"ts-delete-account",children:isAnonymous?"Guest session (not linked to a Google account)":"Signed in as "+accountEmail}),
           n.jsx("p",{className:"text-xs leading-relaxed text-muted",children:isAnonymous
-            ?"You are using a guest session for feedback. Deleting it removes that guest account and the feedback/diagnostics saved to TapSwoop. Projects and recordings on this device stay."
-            :"Permanently deletes your TapSwoop account, its email/name, and the feedback and diagnostics saved to TapSwoop. Projects and recordings on this device stay."}),
+            ?"You are using a guest session for feedback. Deleting it removes that guest account. Feedback you already sent stays with TapSwoop to help improve the app. Projects and recordings on this device stay."
+            :"Permanently deletes your TapSwoop account and its email/name. Feedback you already sent stays with TapSwoop to help improve the app. Projects and recordings on this device stay."}),
           !confirming
             ? n.jsx("button",{type:"button",className:"ts-delete-btn is-soft",disabled:busy,onClick:()=>setConfirming(true),children:"Delete account"})
             : n.jsxs("div",{className:"ts-delete-confirm",children:[

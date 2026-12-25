@@ -3724,7 +3724,7 @@ index 0000000..a81ab5e
 +});
 diff --git a/src/components/auth/AccountDeletionSection.tsx b/src/components/auth/AccountDeletionSection.tsx
 new file mode 100644
-index 0000000..49a4daf
+index 0000000..8e0cf21
 --- /dev/null
 +++ b/src/components/auth/AccountDeletionSection.tsx
 @@ -0,0 +1,203 @@
@@ -3793,10 +3793,10 @@ index 0000000..49a4daf
 +}
 +
 +/**
-+ * Android Settings → Account: delete the signed-in TapSwoop/Firebase account
-+ * and the feedback/diagnostics linked to it. On-device projects and recordings
-+ * are untouched. The web data-deletion page stays linked for guests and email
-+ * requests.
++ * Android Settings → Account: delete the signed-in TapSwoop/Firebase account.
++ * Feedback already sent stays in Firestore for product improvement; on-device
++ * projects and recordings are untouched. The web data-deletion page stays
++ * linked for guests and email requests.
 + */
 +export function AccountDeletionSection({ user }: { user: User | null }) {
 +	const { t } = useI18n();
@@ -3826,7 +3826,7 @@ index 0000000..49a4daf
 +		setFeedback({
 +			message: t(
 +				"settings.account.deleteSuccess",
-+				"Your TapSwoop account and saved data were deleted.",
++				"Your TapSwoop account was deleted. Feedback you already sent stays with TapSwoop to help improve the app.",
 +			),
 +		});
 +	};
@@ -3847,11 +3847,11 @@ index 0000000..49a4daf
 +						{isAnonymous
 +							? t(
 +									"settings.account.deleteAnonymousDescription",
-+									"You are using a guest session for feedback. Deleting it removes that guest account and the feedback/diagnostics saved to TapSwoop. Projects and recordings on this device stay.",
++									"You are using a guest session for feedback. Deleting it removes that guest account. Feedback you already sent stays with TapSwoop to help improve the app. Projects and recordings on this device stay.",
 +								)
 +							: t(
 +									"settings.account.deleteDescription",
-+									"Permanently deletes your TapSwoop account, its email/name, and the feedback and diagnostics saved to TapSwoop. Projects and recordings on this device stay.",
++									"Permanently deletes your TapSwoop account and its email/name. Feedback you already sent stays with TapSwoop to help improve the app. Projects and recordings on this device stay.",
 +								)}
 +					</p>
 +					{!confirming ? (
@@ -52466,10 +52466,10 @@ index e4dd246..110e870 100644
  	| "azure"
 diff --git a/src/lib/auth/firebaseAndroid.ts b/src/lib/auth/firebaseAndroid.ts
 new file mode 100644
-index 0000000..ba0c217
+index 0000000..af6cac8
 --- /dev/null
 +++ b/src/lib/auth/firebaseAndroid.ts
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,190 @@
 +import type { User } from "@supabase/supabase-js";
 +import { trackEvent } from "@/lib/analytics";
 +
@@ -52601,7 +52601,8 @@ index 0000000..ba0c217
 +	| { success: false; error: string };
 +
 +/**
-+ * Deletes the signed-in Firebase account and its own Firestore feedback via
++ * Deletes the signed-in Firebase account (previously submitted Firestore
++ * feedback stays in `/feedback` for product improvement) via
 + * the native bridge. The native side re-authenticates with the system Google
 + * picker when Firebase requires a recent login, and no-ops for accounts other
 + * than the signed-in user. Callers should surface the stable error code so the

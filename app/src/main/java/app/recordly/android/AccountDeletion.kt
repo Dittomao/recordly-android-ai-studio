@@ -12,10 +12,11 @@ import java.util.concurrent.TimeUnit
  * In-app account deletion helpers.
  *
  * Google Play's account-deletion policy asks apps with accounts to delete the
- * account and the data linked to it from inside the app. TapSwoop's Firebase
- * account owns its feedback documents in `/feedback` (matched by `userId`),
- * so deletion removes those documents while the user is still authenticated
- * and then deletes the Firebase Authentication user itself.
+ * account from inside the app. TapSwoop deletes the Firebase Authentication
+ * user and intentionally keeps already-submitted `/feedback` documents for
+ * product improvement (they hold no contact data beyond the historical UID).
+ * [deleteOwnFeedback] remains available for explicit user-requested feedback
+ * removal via support.
  */
 object AccountDeletion {
     private const val TAG = "AccountDeletion"
