@@ -26,7 +26,9 @@ async function screenshot(label) {
 
 async function verifyBars(theme) {
 	const { path, width, height } = await screenshot(`home-${theme}`);
-	const expected = theme === "light" ? [231, 238, 240] : [24, 35, 39];
+	// .cut-dashboard ground: #f0f0f0 (light) / #1c1c1c (dark), mirrored by
+	// res/values/themes.xml cut_room_light_ground / cut_room_dark_ground.
+	const expected = theme === "light" ? [240, 240, 240] : [28, 28, 28];
 	const pixels = execFileSync("ffmpeg", [
 		"-v", "error", "-i", path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
 	], { maxBuffer: width * height * 3 + 4_096 });

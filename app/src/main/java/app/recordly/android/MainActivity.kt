@@ -311,6 +311,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Crashlytics QA hooks: triggered only by explicit adb `am start` boolean
+        // extras, available in debug and release so the shipped R8 build's
+        // crash pipeline can be verified end to end.
+        if (intent?.getBooleanExtra("tapswoop.crashTest", false) == true) {
+            throw RuntimeException("TapSwoop Crashlytics fatal test crash")
+        }
+        if (intent?.getBooleanExtra("tapswoop.nonFatalTest", false) == true) {
+            AppAnalytics.recordNonFatal(
+                applicationContext,
+                "test",
+                "intent",
+                "TapSwoop Crashlytics non-fatal test",
+                IllegalStateException("TapSwoop Crashlytics non-fatal test"),
+            )
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.attributes = window.attributes.apply {
@@ -571,6 +586,11 @@ class MainActivity : ComponentActivity() {
         webView.onResume()
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppAnalytics.onActivityStarted(this)
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
@@ -608,6 +628,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AppAnalytics.onActivityStopped(this, isChangingConfigurations)
         // The setup is a pre-recording surface, not a persistent widget: it
         // appears only from Home's New recording and must not follow the user
         // out of TapSwoop or greet them on the next launch. A live capture is

@@ -177,10 +177,16 @@ async function acceptProjection(timeoutMs = 30_000) {
 		const permission = find('While using the app', 'Allow');
 		const entire = find('Share entire screen', 'Entire screen');
 		const oneApp = find('Share one app', 'A single app');
-		const confirm = find('Next', 'Share screen', 'Start now', 'Share', 'Start recording');
+		// Android 16 calls the confirm button "Cast" and already preselects
+		// "Entire screen" in a dropdown; prefer the confirm button when it is
+		// present so tapping the dropdown doesn't open its picker instead.
+		const confirm = find('Cast', 'Next', 'Share screen', 'Start now', 'Share', 'Start recording');
 		let acted = false;
 		if (permission) {
 			await tapNode(permission);
+			acted = true;
+		} else if (confirm) {
+			await tapNode(confirm);
 			acted = true;
 		} else if (!sourceSelected && entire) {
 			// Android 14+: choose the whole screen once, then confirm below.
@@ -191,9 +197,6 @@ async function acceptProjection(timeoutMs = 30_000) {
 			// OnePlus/ColorOS may offer only an app/screen chooser.
 			await tapNode(oneApp);
 			sourceSelected = true;
-			acted = true;
-		} else if (confirm) {
-			await tapNode(confirm);
 			acted = true;
 		} else if (sourceSelected) {
 			missingConfirm += 1;
@@ -245,22 +248,26 @@ async function recordingStarted(page) {
 
 async function stopViaBridge(editor) {
 	// The main WebView can navigate (recorder -> editor) while this runs; a
-	// destroyed execution context is a retry, not a failed stop.
-	for (let attempt = 0; attempt < 3; attempt += 1) {
+	// destroyed execution context is a retry, not a failed stop. Retry when
+	// the bridge reports an early failure (for example before capture phase
+	// became RECORDING), and only report success when the stop really landed.
+	for (let attempt = 0; attempt < 6; attempt += 1) {
 		try {
-			return await editor.evaluate(async () => {
+			const result = await editor.evaluate(async () => {
 				try {
-					await window.electronAPI.stopNativeScreenRecording();
-					return true;
-				} catch {
-					return false;
+					return await window.electronAPI.stopNativeScreenRecording();
+				} catch (error) {
+					return { success: false, error: String(error) };
 				}
 			});
-		} catch {
-			await delay(500);
+			if (result?.success === true) return result;
+			console.warn('stopNativeScreenRecording not accepted yet:', JSON.stringify(result));
+		} catch (error) {
+			console.warn('stopNativeScreenRecording evaluate retry:', String(error));
 		}
+		await delay(500);
 	}
-	return false;
+	return null;
 }
 
 const pid = await appProcessId(packageName);
@@ -585,9 +592,19 @@ try {
 	if (process.env.CAMERA_PAUSE === '1') {
 		// Two camera parts must join into one track, keeping the display
 		// matrix and the screen-relative offset.
-		await editor.evaluate(() => window.electronAPI.pauseNativeScreenRecording());
+		const paused = await editor.evaluate(async () => ({
+			url: location.href,
+			result: await window.electronAPI.pauseNativeScreenRecording(),
+		}));
+		console.log('pauseNativeScreenRecording', JSON.stringify(paused));
+		assert.equal(paused.result?.success, true, `Pause failed: ${JSON.stringify(paused)}`);
 		await delay(1_500);
-		await editor.evaluate(() => window.electronAPI.resumeNativeScreenRecording());
+		const resumed = await editor.evaluate(async () => ({
+			url: location.href,
+			result: await window.electronAPI.resumeNativeScreenRecording(),
+		}));
+		console.log('resumeNativeScreenRecording', JSON.stringify(resumed));
+		assert.equal(resumed.result?.success, true, `Resume failed: ${JSON.stringify(resumed)}`);
 		await delay(2_000);
 	}
 	await screenshot('camera-recording.png');

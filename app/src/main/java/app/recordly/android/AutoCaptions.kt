@@ -257,6 +257,7 @@ class AutoCaptions(
         val spec = modelSpecFor(modelId)
         val modelFile = resolveValidModelFile(spec, requestedModelPath)
             ?: return failure("Caption model is not downloaded yet.")
+        AppAnalytics.recordCaptionsStarted(appContext, spec.id, language ?: "", webcamFile != null)
 
         scratchDir.mkdirs()
         val stamp = System.nanoTime()

@@ -1022,7 +1022,7 @@ object SileoOverlay {
         // mid-take — the capture service stops it during finalize.
         if (
             CameraPreviewWhileRecordingPolicy.shouldStopBubbleOnOverlayHide(
-                isRecording = CaptureSession.isRecording(),
+                isRecording = CaptureSession.isRecordingOrFinalizing(),
                 previewWhileRecording = CameraBubble.isPreviewWhileRecording(),
             )
         ) {

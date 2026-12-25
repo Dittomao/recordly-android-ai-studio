@@ -156,11 +156,12 @@ object CameraPreviewWhileRecordingPolicy {
 
     /**
      * Whether an overlay hide (the Sileo setup going away at capture start,
-     * detach, dismissal) may stop the bubble. Mid-take it never may: in
-     * Mode B the bubble *is* take content, and in track mode the capture
-     * service owns the device until finalize. Idle (not recording) it
-     * always may — including when a stale Mode B flag survived a take —
-     * so dismissing the setup between takes can never leak a live camera.
+     * detach, dismissal) may stop the bubble. Mid-take and while the take is
+     * finalizing (CaptureSession.FINALIZING) it never may: in Mode B the bubble
+     * *is* take content, and in track mode the capture service owns the device
+     * until it stops the camera segment itself. Idle (not recording or
+     * finalizing) it always may, so dismissing the setup between takes can
+     * never leak a live camera.
      */
     fun shouldStopBubbleOnOverlayHide(
         isRecording: Boolean,

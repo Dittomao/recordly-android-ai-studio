@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TapSwoop Privacy Policy</title>
+  <meta name="description" content="TapSwoop privacy policy: what stays on your device, what leaves it, and how to delete it.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main>
+  <header class="site">
+    <a class="brand" href="/">TapSwoop</a>
+    <nav aria-label="Legal and support">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/delete-account">Data deletion</a>
+      <a href="/contact">Contact</a>
+    </nav>
+  </header>
+
+  <h1>TapSwoop Privacy Policy</h1>
+  <p class="meta">Effective December 25, 2026 · Applies to the TapSwoop Android app (<code>app.tapswoop.android</code>)</p>
+
+  <p>TapSwoop is a screen recorder and video editor for Android. This policy explains what stays on your phone, what is sent to Google Firebase when you use the app, and the choices you have. In short: your recordings and edits stay on your device unless you export, share, or send them; anonymous usage analytics and crash reports help us improve TapSwoop; and feedback you choose to submit is stored in Cloud Firestore so we can read and act on it.</p>
+
+  <div class="card">
+    <h2>The short version</h2>
+    <ul>
+      <li><strong>Recordings stay on your device.</strong> Screen, microphone, camera, imported clips, edits, and exported videos are stored locally. TapSwoop does not upload your recordings to a cloud service.</li>
+      <li><strong>Tap focus is optional and runs on-device.</strong> If you enable Tap focus, Android's accessibility service lets TapSwoop notice where you tap so it can zoom your recording toward that point. Tap positions never leave your device except as anonymous counters inside a diagnostic report you choose to send.</li>
+      <li><strong>Analytics and crash reports are sent to Google Firebase.</strong> These are app usage events, device/app details, crash traces, and diagnostic state — not your recordings or files.</li>
+      <li><strong>Feedback is sent only when you press Send.</strong> A note, optional rating, and the diagnostics bundle are stored in Firestore; a short sanitized note and rating also appear in Analytics.</li>
+      <li><strong>No selling your data.</strong> We do not sell personal information.</li>
+    </ul>
+  </div>
+
+  <h2>1. Information processed on your device</h2>
+  <h3>Screen, microphone, and camera</h3>
+  <p>When you start a recording, Android asks for your confirmation to capture the screen (MediaProjection) for that take. If you turn on the microphone, TapSwoop captures audio from it. If you turn on the front-camera bubble, TapSwoop uses the camera for that recording. Capture permissions are optional except as needed for the features you choose, and recording stops when you press Stop or the system ends sharing.</p>
+  <p>Recorded video, separate camera tracks, cursor/tap sidecars, project files, thumbnails, and exports are stored in app-private storage or in your device gallery under <code>Movies/TapSwoop</code> when you export. They are deleted when you delete them in the app, uninstall the app, or remove exported files from your gallery.</p>
+
+  <h3>Tap focus (AccessibilityService)</h3>
+  <p>Tap focus is an optional feature that makes automatic zooms follow the place you tapped while recording other apps. When you turn it on in Android Settings, TapSwoop's accessibility service observes accessibility events — tap/click events, window changes, and on-screen view bounds — to determine the tapped location and target. It is an <strong>observe-only</strong> service: it does not perform actions in other apps, does not read passwords for us, and does not capture screen pixels; screen pixels come only from your per-take screen-recording consent.</p>
+  <p>Tap locations and focus targets are used locally to place zoom regions in your recording. They are not sent to us. If you submit a feedback note or bug report, the redacted diagnostics bundle may include aggregate counters and status information (for example, how many taps were seen, whether the service was connected, and the last take's outcome) but not the coordinates of your taps. You can turn Tap focus off at any time in Android Settings → Accessibility → TapSwoop tap tracking; automatic zooms then stop until you enable it again.</p>
+
+  <h3>Overlay and other permissions</h3>
+  <p>TapSwoop uses “Display over other apps” for the floating recorder setup, timer HUD, and optional camera bubble; notifications for recording/export controls and prompts; and vibration, wake-lock, and task-reorder permissions for recorder interaction. These do not collect additional personal information beyond what is described here.</p>
+
+  <h2>2. Optional TapSwoop account (Google Sign-In)</h2>
+  <p>You can use TapSwoop without signing in. If you choose <strong>Continue with Google</strong>, TapSwoop uses Android Credential Manager with Google Play services and Firebase Authentication to sign you in. We receive your basic Google account profile: email address, display name, profile photo URL (if shared), and a Firebase user ID. This is used to keep you signed in, show your account in the app, and associate feedback you submit while signed in. Signing out clears the local session. You can delete your account and its linked feedback directly in the app under Settings &rarr; Account &rarr; Delete account, or request deletion as described in section 7.</p>
+  <p>If you submit feedback without signing in, TapSwoop creates a Firebase anonymous account on demand so the feedback can be saved under a write-only security rule. That anonymous ID is not linked to your Google account unless you later sign in.</p>
+
+  <h2>3. Analytics (Google Analytics for Firebase / GA4)</h2>
+  <p>TapSwoop uses Google Analytics for Firebase to understand which features are used and where recordings/exports fail. Events include app opens, onboarding steps, recording start/complete/fail, export start/render/complete/fail, project counts, feature use, and feedback ratings/notes (a sanitized note excerpt of up to 96 characters). User properties describe coarse usage buckets such as app version, build type, device brand/model, Android version/API, CPU ABI, total recordings/exports, project-count bucket, opens-per-week/month bucket, and average-recording-length bucket.</p>
+  <p>Google Analytics also collects standard SDK information such as an app-instance ID, the Android advertising ID (through the <code>com.google.android.gms.permission.AD_ID</code> permission), device/OS details, language, and approximate location derived from your IP address. We use this only for aggregate usage measurement and product improvement — there are no third-party ads in the app. Google processes this data as described in the <a href="https://policies.google.com/privacy" rel="noopener noreferrer" target="_blank">Google Privacy Policy</a> and <a href="https://firebase.google.com/support/privacy" rel="noopener noreferrer" target="_blank">Firebase Privacy and Security</a> pages.</p>
+
+  <h2>4. Crash reports and diagnostics (Firebase Crashlytics)</h2>
+  <p>TapSwoop uses Firebase Crashlytics to receive fatal crashes, ANRs (app not responding), and handled/non-fatal errors. Reports include the stack trace, app version/build, device model and manufacturer, Android version/API, CPU ABI, an installation identifier, breadcrumbs about recent actions (for example “export_completed”, “capture_started”, project counts, and failure category/stage), and technical state. We configured these reports not to include email addresses, file paths, project names, or recording content.</p>
+  <p>The app also keeps a short crash summary on the device so it can log an <code>app_crash</code> analytics event and show a notice on the next launch.</p>
+
+  <h2>5. Feedback you choose to submit</h2>
+  <p>The account menu's Feedback sheet and the first-export rating popup let you send a rating (slider) and/or a written note. Submitting sends:</p>
+  <ul>
+    <li>your rating score and label, the note (up to 2,000 characters), and which surface you used (account menu or first-export popup);</li>
+    <li>app version, build type, Android API level, device brand and model;</li>
+    <li>if you include a written note: a short diagnostics summary and a redacted JSON diagnostic bundle (session logs, export diagnostics, and app/device/capture state) intended to help us reproduce and fix problems. This bundle is processed on-device by TapSwoop's diagnostic redactor before sending and is stored in Cloud Firestore beside your feedback; it can be up to roughly 280,000 characters.</li>
+  </ul>
+  <p>Feedback is written to <code>/feedback</code> in Cloud Firestore under your signed-in or anonymous Firebase user ID, and a sanitized up-to-96-character note excerpt plus your rating are logged to Analytics as <code>user_feedback_submitted</code>. We use feedback to respond to issues and improve the app. Please do not include sensitive personal information in a feedback note; if you do, we will delete it on request.</p>
+
+  <h2>6. How we use information, sharing, and retention</h2>
+  <p>We use the information above to provide the app, maintain your local library and optional account, measure usage, diagnose crashes and errors, read and act on feedback, prevent abuse, and comply with law. Where required (for example in the EEA/UK), our legal bases are consent for optional features and analytics/diagnostics where required, performance of our agreement with you, our legitimate interest in improving and securing TapSwoop, and legal obligation.</p>
+  <h3>Why each type of data is collected</h3>
+  <p>We keep the data TapSwoop sends narrow and explain each category openly: it is the same kind of information most apps use to keep the service reliable and improve the experience.</p>
+  <ul>
+    <li><strong>Optional account data (Google profile, user ID):</strong> needed to keep you signed in, show your profile, and link feedback to your account. You can use TapSwoop without signing in.</li>
+    <li><strong>Usage analytics (app interactions, coarse device/app details, approximate location, app-instance and advertising IDs):</strong> shows which features people use, where onboarding or recording/export flows succeed or fail, and which improvements matter most. The advertising ID is used only for measurement and analytics in this free app; there are no ads and we do not sell data.</li>
+    <li><strong>Crash logs and diagnostics:</strong> show us what failed and on which device/Android version so we can fix crashes and regressions quickly.</li>
+    <li><strong>Feedback you choose to send:</strong> lets us read your rating/note and reproduce issues; the redacted diagnostics bundle is included only when you write a note, so we can diagnose without seeing your recordings or files.</li>
+  </ul>
+  <p>We share information with Google Firebase and Google Play services as our infrastructure providers (authentication, analytics, Crashlytics, Firestore, in-app review), and with authorities when required by law. We may disclose information as part of a merger or acquisition. We do not sell personal information, and we do not share your recordings because we do not receive them.</p>
+  <p>Retention: local recordings and projects are kept until you delete them or uninstall TapSwoop; exported files remain in your gallery until you delete them. Firestore feedback is kept until you request deletion. Crashlytics crash data and Google Analytics event data are retained according to Firebase/Google Analytics settings (for example, Crashlytics crash reports are retained for 90 days and GA4 event data defaults to 14 months). Google's own policies may apply to data in its systems.</p>
+
+  <h2>7. Your choices, rights, and data deletion</h2>
+  <ul>
+    <li><strong>Local data:</strong> delete recordings and projects inside TapSwoop, or uninstall the app. Exported files in your gallery must be deleted from your gallery or file manager.</li>
+    <li><strong>Tap focus:</strong> turn it off in Android Settings → Accessibility → TapSwoop tap tracking.</li>
+    <li><strong>Account/feedback deletion in the app:</strong> open <strong>Settings &rarr; Account &rarr; Delete account</strong> and confirm. This deletes your Firebase Authentication account and the feedback/diagnostics linked to it; local projects and recordings stay on the device. You may be asked to confirm your Google account first.</li>
+    <li><strong>Account/feedback deletion by request:</strong> see <a href="/delete-account">Data deletion</a> or email <a href="mailto:neerubhavidittomao@gmail.com">neerubhavidittomao@gmail.com</a> with the subject “TapSwoop data deletion”. If you signed in with Google, send from that Google account; if you used the app without an account, include the device model and approximate date/note text so we can find your feedback.</li>
+    <li><strong>Rights:</strong> depending on your location you may have rights to access, correct, delete, port, or object to processing of personal data, and to withdraw consent. Email us to exercise them. We aim to respond within 30 days and may need to verify your request. You can also complain to your local data protection authority.</li>
+    <li><strong>Advertising ID:</strong> reset or delete your Android advertising ID in Android Settings → Privacy → Ads, or contact us to delete your app data.</li>
+  </ul>
+
+  <h2>8. Security and international processing</h2>
+  <p>Firebase connections use HTTPS, and local app media is stored in app-private storage. The built-in editor preview server binds only to <code>127.0.0.1</code> and allows cleartext only for loopback addresses. No method of transmission or storage is completely secure; we cannot guarantee absolute security. Google Firebase may process data in countries other than yours, including the United States, under appropriate safeguards described in Google's terms.</p>
+
+  <h2>9. Children</h2>
+  <p>TapSwoop is not directed to children under 13 (or the minimum age required where you live). We do not knowingly collect personal information from children. If you believe a child has submitted feedback or account data, contact us and we will delete it.</p>
+
+  <h2>10. Changes to this policy</h2>
+  <p>We may update this policy as TapSwoop evolves. We will change the effective date above and, for material changes, provide notice in the app or on this page. Continuing to use TapSwoop after an update means you accept the updated policy.</p>
+
+  <h2>11. Contact</h2>
+  <p>TapSwoop is developed by the TapSwoop team. Questions, privacy requests, and data deletion requests: <a href="mailto:neerubhavidittomao@gmail.com">neerubhavidittomao@gmail.com</a>.</p>
+
+  <footer>
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Use</a>
+    <a href="/delete-account">Data deletion</a>
+    <a href="/contact">Contact</a>
+    <span class="sep">© 2026 TapSwoop</span>
+  </footer>
+</main>
+</body>
+</html>

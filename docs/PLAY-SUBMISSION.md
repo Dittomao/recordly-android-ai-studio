@@ -1,0 +1,292 @@
+# TapSwoop — Google Play submission pack (2026-12-25)
+
+Status: **ready to upload once the Google Play Console registration fee is
+paid.** No Play Console changes can be made before then. This file collects
+the answers, URLs, links, declarations, and remaining actions so the upload can
+be done quickly.
+
+## Public legal & support pages (live)
+
+Hosted on Firebase Hosting (`tapswoop-android.web.app`, deployed 2026-12-25):
+
+- Home: https://tapswoop-android.web.app
+- Privacy Policy: https://tapswoop-android.web.app/privacy
+- Terms of Use: https://tapswoop-android.web.app/terms
+- Data deletion / account deletion: https://tapswoop-android.web.app/delete-account
+- Billing & refunds: https://tapswoop-android.web.app/billing
+- Contact: https://tapswoop-android.web.app/contact
+
+Source files live in `hosting/`; deploy with
+`firebase deploy --only hosting --project tapswoop-android`. The in-app
+`LegalLinks` component (onboarding account page, sign-in dialog) now points at
+`https://tapswoop-android.web.app`; verified on the signed release on the
+Nord 5 (opens Privacy Policy in Chrome).
+
+## Firebase project cleanup (2026-12-25)
+
+- The Firebase project `tapswoop-android` now lists **one Android app only**:
+  **TapSwoop** (`app.tapswoop.android`, `1:177955166173:android:dbdca51340945a17a5c834`).
+  The old separate `TapSwoop Debug` app registration was permanently removed.
+- GA4 property `p571533257` has **one data stream only**: **TapSwoop**
+  (`16620217931`). The old `TapSwoop Debug` stream was deleted.
+- Crashlytics shows only **TapSwoop**; the two intentional test issues (fatal
+  and non-fatal test crashes) were closed so the Open list is empty (closed
+  entries stay under Closed/muted until retention clears them).
+- Debug builds now report version `0.1.0` (no `-debug` suffix) and remain
+  tagged with Analytics user property `build_type=debug`; release is
+  `build_type=release`.
+- Authentication has 0 test users, Firestore collections are empty, Storage
+  is unused, and Hosting serves only the legal/support pages. The phone debug
+  copy was backed up to `~/Documents/TapSwoop-debug-backup-20261225/` and
+  uninstalled; only the signed release app remains installed.
+
+## Release artifact to upload
+
+- **Upload this:** `app/build/outputs/bundle/release/app-release.aab`
+  (SHA-256 `72DAE1C49111FCAC8EEFEBB002341056E84FF768AF4B2929483486544F01A171`).
+- Local test APK: `app/build/outputs/apk/release/app-release.apk`
+  (SHA-256 `652155EE3716DAA0BD60F87FE21DEB2653F0FBE798491C1CD22071A007915F07`).
+  Rebuilt 2026-12-25 after adding the in-app Delete account flow (Settings →
+  Account), the updated Firestore owner read/delete rules, and the long
+  native-call timeout for the Google re-auth picker; earlier hashes
+  `64DCA515…D8BFA` (AAB) / `D743BAE8…95BF` (APK) and the intermediate
+  `80CC94D4…78DC7` / `2FD46788…7F3CF5` are superseded.
+- Signed with the TapSwoop upload key:
+  - SHA-1 `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`
+  - SHA-256 `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`
+  - Backup: `~/Documents/TapSwoop-upload-key-backup/` and
+    `~/OneDrive/Documents/TapSwoop-upload-key-backup/` (keystore +
+    `README.txt` with passwords). Repo copy: `.build-signing/tapswoop-upload.keystore`;
+    credentials in ignored `local.properties`.
+- Package: `app.tapswoop.android`, version `0.1.0` (`versionCode 1`),
+  minSdk 29, target/compileSdk 36 (Android 16), native `arm64-v8a`
+  (16 KB page-size aligned).
+- Build: `.\gradlew.bat :app:bundleRelease` (requires upload key properties in
+  `local.properties` or `TAPSWOOP_UPLOAD_*` env vars).
+
+### After the first upload: add Play App Signing SHA-1 to Firebase
+
+Play re-signs installs with its **Play App Signing key**. Copy that key's
+certificate fingerprints from Play Console → Test and release → Setup → App
+integrity → App signing key certificate, then add them to the production
+Firebase Android app and refresh the config:
+
+```powershell
+firebase apps:android:sha:create 1:177955166173:android:dbdca51340945a17a5c834 <PLAY_SHA1> --project tapswoop-android
+firebase apps:android:sha:create 1:177955166173:android:dbdca51340945a17a5c834 <PLAY_SHA256> --project tapswoop-android
+firebase apps:sdkconfig ANDROID 1:177955166173:android:dbdca51340945a17a5c834 --out "$env:TEMP\google-services-new.json"
+```
+
+Replace the production client in `app/google-services.json` and
+`app/src/debug/google-services.json` (keep the debug package name in the debug
+file) and rebuild. Without this, Google Sign-In can fail in Play-installed
+builds even though the local signed release works.
+
+## Google Play Console forms
+
+### Store listing
+
+Use `docs/PLAY-LISTING.md` (title, short description, opening copy, 512×512
+icon at `docs/branding/play-store-icon-512.png`). **Still to create:**
+1024×500 feature graphic and 2–8 phone screenshots (use real screens from the
+release build; avoid claiming status-bar/notification-shade capture). Do not
+claim system-audio recording or trademark clearance.
+
+### App access
+
+- All core features work without an account: onboarding has **Continue without
+  signing in** and **Finish setup later**.
+- Optional Google sign-in unlocks the account gate but is not required.
+- Reviewer instructions: launch → tap **Get started** → **Skip** the
+  acquisition question → **Continue** → **Continue** → **Continue without
+  signing in** → **Finish setup later**. Tap **New recording**, allow the
+  Android screen-sharing prompt, and stop from the notification/HUD to reach
+  the editor; **Export** saves an MP4 to `Movies/TapSwoop`.
+- No username/password/test account is needed.
+
+### Ads
+
+No ads. Declare **No, my app does not contain ads**. (Firebase Analytics
+collects the advertising ID for measurement; see Data safety.)
+
+### Content rating
+
+Complete the questionnaire honestly: utility/video editor; no violence, sex,
+profanity, drugs, gambling, or online user-to-user sharing. Likely Everyone /
+PEGI 3. App opens external legal/support links in the browser and can export
+files locally.
+
+### Target audience
+
+Select **13+** (not designed for children). The home page / policy say not
+directed to children under 13. Not a Families app.
+
+### Data safety (proposed answers)
+
+Confirm Play's exact wording in the form; the descriptions below match the app
+and Privacy Policy.
+
+**Be open and complete:** declare every category below rather than claiming
+"no data collected." Play's form only offers its own purpose labels, so select
+**Analytics** and **App functionality** (plus **Account management** for the
+optional Google sign-in). Our Privacy Policy explains the reason for each
+category in plain language: the data keeps TapSwoop working, helps us find and
+fix failures, and shows us which parts of the recording/editing experience to
+improve — the same broad purposes most apps use. No ads, no selling, and
+recordings never leave the phone.
+
+- **Data encryption:** all data transmitted to Firebase uses HTTPS; mark **Yes,
+  encrypted in transit**. Provide deletion request URL:
+  `https://tapswoop-android.web.app/delete-account`.
+- **Data collected:**
+  - *Personal info → Email address, Name, User IDs*: optional Google Sign-In
+    only; purpose **App functionality / Account management**; mark **Optional**
+    (users can skip sign-in); not shared; not used for ads.
+  - *Location → Approximate location*: derived from IP by Google Analytics;
+    purpose **Analytics**; not shared; not used for ads.
+  - *App activity → App interactions*: onboarding, recording/export/funnel
+    events, feature use; purpose **Analytics**; not shared; encrypted.
+  - *App activity → Other user-generated content*: feedback note, rating, and
+    attached bug-report diagnostics; purpose **App functionality** and
+    **Analytics** (sanitized per-surface rating/note excerpt); **Optional**
+    (only when the user submits feedback); not shared.
+  - *App info and performance → Crash logs*: Crashlytics fatal/ANR/non-fatal
+    reports and stack traces; purpose **Analytics / App functionality**; not
+    shared.
+  - *App info and performance → Diagnostics*: breadcrumbs, custom keys,
+    installation ID, app/device/capture state, and the feedback diagnostics
+    bundle; purpose **App functionality / Analytics**; optional for feedback
+    bundle; not shared.
+  - *Device or other IDs → Device or other IDs*: Firebase app-instance ID,
+    installation ID, anonymous UID, Android advertising ID (AD_ID permission
+    merged from Firebase Analytics); purpose **Analytics** and **App
+    functionality**; not shared; not used for ads.
+- **Data not collected:** financial info, health/fitness, messages, photos or
+  videos (recordings stay on-device and are not uploaded), audio files
+  (microphone audio is written to the local recording only), contacts,
+  calendar, web browsing history, installed apps list (the app queries
+  launchers/home apps locally for tap attribution; no list is uploaded).
+- **Data shared with third parties:** Google Firebase/Google Play services act
+  as our processors (Auth, Analytics/GA4, Crashlytics, Firestore, Play In-App
+  Review); we do not sell data or share with advertisers. If Play's form treats
+  the Firebase processors as "shared", mark the same categories as shared with
+  Google for the purposes above (no advertising/marketing).
+- **Data deletion:** **in-app path implemented** — Settings → Account → Delete
+  account deletes the signed-in Firebase Authentication user (Google or guest
+  anonymous) and that user's `/feedback` Firestore documents (rules restrict
+  read/delete to the owner), including attached bug-report diagnostics. Local
+  projects/recordings stay on the device and are deleted separately. The
+  hosted deletion URL and support email remain for signed-out/email requests.
+  Google may require a fresh sign-in; the app re-authenticates through the
+  system Google picker and deletes on the same account.
+
+### Foreground service declaration (App content → Foreground service permissions)
+
+- **Media projection (`mediaProjection`)**: user-initiated screen recording.
+  The system consent dialog appears for every take; capture starts only after
+  consent, shows an ongoing notification/HUD, and stops when the user stops it
+  or the system revokes sharing. Nothing is captured while idle.
+- **Microphone (`microphone`)**: optional voice narration recorded alongside
+  screen capture while the recording foreground service runs; user can turn
+  the mic switch off and Android asks for RECORD_AUDIO.
+- **Camera (`camera`)**: optional front-camera bubble/track during a recording.
+  Camera permission is requested only when the user turns the camera option on;
+  recording stops with the take.
+- **Data sync (`dataSync`)**: short-lived foreground keep-alive while a local
+  MP4 export renders/encodes in the WebView, so backgrounding the app does not
+  kill the export; stops when export finishes or is cancelled.
+
+### Accessibility API declaration
+
+- **Does the app use AccessibilityService?** Yes, `TapSwoop tap tracking`
+  (`TelemetryAccessibilityService`) is an observe-only service. It reads
+  accessibility click/window events and on-screen view bounds to find where the
+  user tapped while recording **other apps**, so automatic zooms can follow
+  taps. It does not perform actions, consume input, read screen pixels, or
+  send tap coordinates anywhere.
+- **Core functionality:** optional Tap focus / automatic zoom. User enables it
+  in Android Settings → Accessibility; **Finish setup later** lets them defer.
+- **Disclosure/consent:** onboarding page “Set up your first take” explains
+  Tap focus: “Required for automatic zooms. Reads tap locations, never screen
+  content.” The privacy policy has a dedicated Tap focus section and the
+  Android service description says tap positions never leave the device.
+  Also disclose in the Play listing description (include the sentence from
+  that policy).
+- **Why this fits Play's Accessibility API policy:** Tap focus is a
+  user-facing core recording feature (automatic zooms toward what you tapped),
+  not a hidden automation/background use. It is optional and deferrable,
+  enabled only from Android Settings → Accessibility with the disclosure above,
+  observe-only (no performing actions, no consuming touches, no screen
+  pixels), and tap coordinates stay on-device. The service label and
+  description in Android Settings repeat the single purpose.
+- **Suggested declaration paste-in (adapt to the form's exact fields):**
+  "TapSwoop's optional 'Tap focus' feature makes automatic zooms follow where
+  the user tapped while recording other apps. The `TelemetryAccessibilityService`
+  is observe-only: it reads click/selected events and the clicked view's
+  on-screen bounds, never screen pixels or text, never performs clicks/gestures,
+  and does not send tap coordinates off the device. Users see a disclosure in
+  onboarding ('Reads tap locations, never screen content'), enable it in
+  Android Settings → Accessibility, can skip setup, and can turn it off at any
+  time."
+- **Required demo video (unlisted, 60–90 s; record on the signed release build):**
+  1. Show the onboarding Tap focus disclosure page; point out "Reads tap
+     locations, never screen content"; tap **Turn on tap focus**.
+  2. Show Android Settings → Accessibility → TapSwoop tap tracking; toggle it
+     on and briefly show the service description ("Tap positions never leave
+     this device").
+  3. Start a short screen recording, tap two different controls so the exported
+     preview visibly auto-zooms toward each tap, then stop.
+  4. Show Settings → Account or Android Accessibility screen with Tap focus
+     turned off. Upload to YouTube (unlisted), keep the link in the
+     declaration, and use clear captions in English.
+- **Privacy policy URL:** https://tapswoop-android.web.app/privacy
+- **Listing disclosure sentence (add to the full description):** "Tap focus is
+  optional and uses Android's accessibility service only to detect where you
+  tap so TapSwoop can auto-zoom toward that point; tap positions never leave
+  your device."
+
+### Account/data deletion
+
+- **In-app path:** Settings → Account → Delete account (confirmation →
+  Delete permanently; re-authenticates via the Google picker when Firebase
+  requires a recent login). Deletes the Firebase Authentication user (Google or
+  guest anonymous) and that user's own Firestore feedback/diagnostics documents
+  via owner-scoped rules. Local projects/recordings are untouched. The hosted
+  page and `/delete-account` URL remain the web requirement/fallback.
+- URL: https://tapswoop-android.web.app/delete-account
+- Support email: neerubhavidittomao@gmail.com
+
+## Remaining before pressing Submit
+
+1. Pay the one-time Play Console registration fee; create the app.
+2. Upload the AAB to internal testing; add Play App Signing SHA-1/SHA-256 to
+   Firebase and refresh `google-services.json`; re-test Google sign-in from a
+   Play-installed build.
+3. Record the Accessibility declaration demo video; create feature graphic and
+   phone screenshots.
+4. In-app Delete account: **implemented and verified 2026-12-25** on Nord 5 —
+   debug guest deletion removed the anonymous Auth user + its 2 Firestore
+   feedback docs; debug Google deletion forced a fresh-login Google picker
+   (recent-login requirement), then deleted the Auth user + its 4 Firestore
+   feedback docs; signed release deletion under Settings → Account removed the
+   test Auth user + empty feedback. Local debug project/recording stayed
+   intact. Firestore rules deployed with owner-only read/delete; test feedback
+   docs and test Auth accounts were cleaned up by these runs. Google sign-in
+   works again after deletion (new Firebase user created).
+5. Final signed-release smoke test: **done on Nord 5 (2026-12-25)** — Google
+   sign-in (`neerubhavishreyas@gmail.com`), feedback note with `bugReport`
+   (release Firestore doc: bugReport 3,110 chars, diagnosticsSummary 81 chars;
+   doc deleted), screen+mic recording with notification Stop, editor handoff,
+   export 872×1920 H.264 High 60/1 CFR, 3,080 frames / 51.33 s + AAC audio
+   (saved `Movies/TapSwoop`), first-export popup shown, Privacy Policy link,
+   and Crashlytics release fatal/non-fatal uploads HTTP 200. Camera recording
+   on release build itself was not re-run (camera track + pause/resume pass on
+   debug/targetSdk 36; same native code) — optionally repeat on a device
+   before Play submission.
+6. Review the forced Vite DEV flag decision (currently kept intentionally; see
+   AGENTS.md blockers). The onboarding setup copy now says “Recording needs the
+   microphone and screen sharing. Tap focus adds automatic zooms. No account is
+   required.” and was verified on the signed release.
+7. If this is a new personal developer account, check Play Console for the
+   closed-testing requirement (currently 12 testers for 14 days) before
+   production access.

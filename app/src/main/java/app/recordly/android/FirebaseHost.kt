@@ -127,4 +127,5 @@ object FirebaseHost {
         .put("email", user.email ?: JSONObject.NULL)
         .put("displayName", user.displayName ?: JSONObject.NULL)
         .put("photoUrl", user.photoUrl?.toString() ?: JSONObject.NULL)
+        .put("isAnonymous", user.isAnonymous)
 }

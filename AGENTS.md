@@ -507,8 +507,8 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   far below real time) with unchanged `MicrophoneCapture` code; telemetry
   verification was blocked by a 3s SystemUI accessibility stall / Settings UI
   dump. Re-run those on a quiet emulator/device.
-- Still open (product/release decisions, not done here): `targetSdk 36` and
-  Play declarations, forced Vite dev flags, unused media permissions,
+- Still open (product/release decisions, not done here): Play declarations,
+  forced Vite dev flags, unused media permissions,
   caption/GIF-optimize/cloud features on fallback, dependency upgrades,
   instrumentation tests and remaining emulator/device verifier runs.
 
@@ -525,6 +525,221 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   after dismissal and test with `node dev/verify-cut-room-ui.mjs --save-recovery`.
 - Run both packaged UI verifiers in docs/COMMANDS.md after renderer changes.
   Refresh Graphify with `graphify update .` and check changed symbols via MCP.
+
+## Release blocker 1: targetSdk 36 (2026-12-25)
+
+- `app/build.gradle.kts` now sets `compileSdk = 36` and `targetSdk = 36`
+  (Google Play API 36 requirement). Merged debug/release manifests report
+  `targetSdkVersion="36"`; debug/release builds, lint-vital, Crashlytics
+  mapping upload and 314 JVM tests pass.
+- Fixed an Android 16/phone camera-track race found while validating:
+  `CaptureSession.stopAsyncInternal` sets phase `FINALIZING` before the service
+  stops, so `SileoOverlay.hideLocked` saw `isRecording()` false and posted
+  `CameraBubble.stop()`, tearing down the camera thread before
+  `stopTrackSegment` posted. A new `CaptureSession.isRecordingOrFinalizing()`
+  gates the bubble stop; the capture service now stops the last camera segment
+  itself. Verified with `verify-camera-track.mjs` on Nord 5 (normal and
+  `CAMERA_PAUSE=1`: 1280x720 webcam H.264 duration 18.19 s, rotation 90,
+  preview/editor overlay ready, sidecar offset 3012 ms).
+- Device checks on Nord 5 (Android 16) with targetSdk 36 debug build:
+  `verify-cut-room-chrome.mjs` passes (status/nav bars in light+dark, Android
+  Back closes language list, Settings, library drawer; expected Home ground
+  updated to `#f0f0f0`/`#1c1c1c`); `verify-predictive-back.mjs --phone` passes
+  left-edge peek/cancel/right-edge commit; `verify-audio-export.mjs --phone
+  --motion` passes (H.264 1920x1920 60 fps, 240 frames, AAC, 113 visual
+  changes; harness updated for the sheet's current destination row/reload
+  and reads output size from the export sheet); camera track recording with
+  MediaProjection consent (Android 16 "Cast" button handled in harness).
+- Release APK rebuilt after the camera fix. Still to do before Play: release
+  signing/AAB + Firebase SHA-1s, release device smoke test, forced Vite dev
+  flags, privacy policy/Data Safety, Play declarations/listing.
+
+## Release blocker 2: release signing and signed AAB (2026-12-25)
+
+- Generated the Play upload key at `.build-signing/tapswoop-upload.keystore`
+  (RSA 4096, alias `tapswoop-upload`, validity 10,000 days; SHA-1
+  `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`, SHA-256
+  `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`).
+  Passwords are in ignored `local.properties` (`tapswoop.uploadStoreFile`,
+  `tapswoop.uploadStorePassword`, `tapswoop.uploadKeyAlias`,
+  `tapswoop.uploadKeyPassword`); `.build-signing/` and `*.keystore` are
+  git-ignored. **Back up this keystore + password**; losing the upload key
+  needs a Play Console upload-key reset.
+- `app/build.gradle.kts` reads the upload key from `local.properties` or
+  `TAPSWOOP_UPLOAD_*` env vars and applies a `release` signingConfig when
+  present (fresh checkouts still build debug; release stays unsigned until
+  configured). `:app:bundleRelease` signs `app/build/outputs/bundle/release/app-release.aab`
+  (77.9 MB); `:app:assembleRelease` signs `app/build/outputs/apk/release/app-release.apk`
+  (82.75 MB). Both verified with the upload certificate.
+- Added upload SHA-1 and SHA-256 to Firebase production Android app
+  `1:177955166173:android:dbdca51340945a17a5c834` via `firebase apps:android:sha:create`
+  and refreshed `app/google-services.json` / `app/src/debug/google-services.json`
+  (new Google OAuth Android client `...r8ok6g4v...`; old debug SHA-1 stays for
+  debug builds). **Still needed:** add the Play App Signing key SHA-1 from Play
+  Console to Firebase after the first AAB upload / App Signing setup.
+- Fixed R8 stripping `CrashlyticsRegistrar` and
+  `FirebaseInstallationsKtxRegistrar` no-arg constructors in release:
+  `app/proguard-rules.pro` now keeps `public <init>()` for every
+  `com.google.firebase.components.ComponentRegistrar` implementation.
+  Release logcat now prints `FirebaseCrashlytics: Initializing Firebase
+  Crashlytics 19.0.3 for app.tapswoop.android` with no ComponentDiscovery
+  warnings. Release fatal (`--ez tapswoop.crashTest true`) and non-fatal
+  (`--ez tapswoop.nonFatalTest true`) QA hooks upload with HTTP 200 on the
+  Nord 5; the hooks are now enabled in all build types (explicit adb extras
+  only).
+- Signed release installed on Nord 5 (`app.tapswoop.android`): onboarding
+  walked through all 6 pages, Continue without signing in, Finish setup later
+  reaches Home; dark UI and edge-to-edge bars render. Onboarding setup copy
+  still says "Recording needs an account..." while guest/no-account is offered
+  — review before Play.
+
+## Legal pages, Play pack and upload key backup (2026-12-25)
+
+- Upload key backed up outside the repo to
+  `~/Documents/TapSwoop-upload-key-backup/` and
+  `~/OneDrive/Documents/TapSwoop-upload-key-backup/` (keystore + `README.txt`
+  with alias/passwords/fingerprints; SHA-256 of backup keystore matches
+  `.build-signing/tapswoop-upload.keystore`: `E16094E4…FEED7`).
+- Firebase Hosting site `tapswoop-android` now serves the legal/support pages
+  from `hosting/` via root `firebase.json` (also configures Firestore rules):
+  `/privacy`, `/terms`, `/delete-account`, `/billing`, `/contact`, `/`
+  (live at `https://tapswoop-android.web.app`). Deployed with
+  `firebase deploy --only hosting,firestore:rules --project tapswoop-android`.
+- `LegalLinks.tsx` default origin changed to `https://tapswoop-android.web.app`
+  (tests updated, patch regenerated LF, reverse-check clean); built
+  `OnboardingController-CM-akl7r.js` string updated directly. Verified on the
+  signed release on Nord 5: onboarding account page → Privacy Policy opens
+  Chrome at the hosted policy (dark mode renders).
+- Play Console registration fee not yet paid, so no Play Console changes.
+  Prepared `docs/PLAY-SUBMISSION.md` with hosted URLs, Data Safety answers,
+  accessibility/FGS declarations, listing copy link, AAB hash
+  (`64DCA515…D8BFA`), and the post-upload Play App Signing SHA-1 step.
+- Onboarding setup copy fixed in `TapSwoopOnboarding.tsx` + built
+  `EditorWindow-lqCsgZNy.js` (and patch regenerated): now “Recording needs the
+  microphone and screen sharing. Tap focus adds automatic zooms. No account is
+  required.”, verified on the signed release.
+- Signed-release runtime QA on Nord 5 (2026-12-25): Google sign-in with
+  `neerubhavishreyas@gmail.com` succeeded (upload SHA OAuth client works);
+  release feedback note stored as `buildType=release` with `bugReport`
+  (3,110 chars) + `diagnosticsSummary` (81 chars), doc deleted after check;
+  screen+mic recording started after Android mic/notification/Cast consents,
+  stopped from the notification, handed off to the editor; release export
+  produced 872×1920 H.264 High 60/1 CFR, 3,080 frames / 51.33 s, AAC, saved
+  to `Movies/TapSwoop`; first-export popup appeared; Privacy Policy link
+  opened hosted policy. Release test artifacts cleaned and release reinstalled
+  fresh.
+- Still pending before Submit: pay fee/create app/upload AAB; add Play App
+  Signing SHA to Firebase; record accessibility demo video; feature
+  graphic/screenshots; optionally camera-on-release check; review Vite DEV
+  flags; new personal account closed-testing check.
+
+## In-app account deletion (2026-12-25)
+
+- Google Play's account-deletion policy now has an in-app path:
+  **Settings → Account → Delete account** (confirmation → Delete permanently).
+  Android only; the hosted `/delete-account` URL and support email stay for
+  signed-out/email requests.
+- Native `authDeleteAccount` (Android-only bridge, `AccountDeletion.kt` +
+  `NativeBridge.deleteAccountAsync`) deletes the signed-in user's own
+  `/feedback` Firestore documents first (owner-scoped rules: `allow read,
+  delete` when `resource.data.userId == request.auth.uid`), then deletes the
+  Firebase Authentication user. If Firebase reports
+  `ERROR_REQUIRES_RECENT_LOGIN`, the system Google picker re-authenticates the
+  same account (email mismatch → `wrongaccount`) and retries. Anonymous guest
+  feedback accounts are deletable too. Errors map to stable codes (`cancelled`,
+  `wrongaccount`, `network`, `feedback-failed`, `reauth-failed`,
+  `nocredential`, `noactivity`, `notsignedin`, `busy`).
+- UI: `AccountDeletionSection.tsx` in the Settings Account category (source
+  added to `DashboardSettings.tsx` + patch regenerated; built
+  `EditorWindow-lqCsgZNy.js`/`editor-CxoGn29j.css` patched manually because
+  custom PaperPlaneNote UI lives in built assets). Local projects/recordings
+  are untouched. `account_deleted` Analytics event logs `account_kind` +
+  `feedback_removed`.
+- Verified on Nord 5 (2026-12-25): debug guest deletion removed anonymous Auth
+  user `PkTt…` + 2 Firestore feedback docs; debug Google deletion after >5 min
+  showed the Google reauth picker (same account selected), then deleted Auth
+  user `MAKj…` + 4 feedback docs with project/recording files intact; signed
+  release deletion under Settings → Account removed test Auth user `6Lwi…`.
+  Google sign-in works again after deletion (new uid). Firestore rules
+  deployed; test feedback docs/Auth accounts cleaned (0 users, 0 feedback
+  docs at end); debug app signed out cleanly. Gates: JVM units 316/316, bridge
+  36/36, strict parity (`137/208`), renderer focused 181/181, `tsc` clean,
+  signed release AAB rebuilt (`72DAE1C4…A171`); `authDeleteAccount` uses the
+  10-minute long-timeout list so the Google re-auth picker cannot time out.
+
+## Firebase/analytics cleanup (2026-12-25)
+
+- Removed the old separate `TapSwoop Debug` Firebase Android app
+  (`1:177955166173:android:49c1552de117835da5c834`) permanently
+  (`projects.androidApps.remove` with `immediate:true`). `firebase apps:list`
+  now shows only **TapSwoop** (`...dbdca...`).
+- Deleted the old **TapSwoop Debug** GA4 data stream (`16620324533`); GA4
+  property `p571533257` now has only the **TapSwoop** stream (`16620217931`,
+  package `app.tapswoop.android`).
+- Closed both intentional Crashlytics test issues
+  (`TapSwoop Crashlytics fatal test crash`, `...non-fatal test`); the Open
+  issues list is empty. They remain under the Closed/muted filter until
+  Crashlytics retention ages them out (no console delete action).
+- Debug builds no longer use `versionNameSuffix = "-debug"`; debug and release
+  both report version `0.1.0` (package `app.tapswoop.android.debug` stays
+  separate only for side-by-side install). `build_type` remains the
+  debug/release Analytics user property.
+- Debug app private files (project, recording, exports, thumbs; ~303 MB) were
+  backed up to `~/Documents/TapSwoop-debug-backup-20261225/debug-files.tar`
+  and the debug package was uninstalled from the Nord 5 so only the release
+  **TapSwoop** app remains on the phone. Firestore collections are empty,
+  Authentication has 0 users, Storage bucket is unused, Hosting serves only the
+  legal/support pages.
+
+## Crash reporting, analytics and feedback diagnostics (2026-12-25)
+
+- **One Firebase app:** debug and release both target production `TapSwoop`
+  (`1:177955166173:android:dbdca51340945a17a5c834`), separated by the
+  `build_type` user property. `app/google-services.json` (release) and
+  `app/src/debug/google-services.json` (package `app.tapswoop.android.debug`,
+  same mobile SDK app id) now feed the google-services/Crashlytics Gradle
+  plugins (4.6.0 / 3.0.8); manual `resValue` google_* resources are gone.
+  `FirebaseInitProvider` initializes the default app and Crashlytics before the
+  Activity. `BuildConfig.FIREBASE_*` and env/local overrides remain for
+  `FirebaseHost`/BuildConfig only.
+- **Crashlytics** (`firebase-crashlytics` 19.0.3 via BOM 33.1.2): fatal/ANR/
+  non-fatal reports with custom keys and breadcrumbs from `AppAnalytics.kt`
+  (`breadcrumb`, `recordNonFatal`) and `NativeBridge.logAnalyticsEvent`;
+  `recordCaptureFailed`, `recordExportFailed`, `recordCaptionsFailed`,
+  `recordCompatibilityError`, `recordRendererGone` record non-fatals. Release
+  `assembleRelease` runs `uploadCrashlyticsMappingFileRelease` and uploads
+  `mapping.txt`. The existing disk-backed next-launch `app_crash` GA4 event
+  and top-frame summary remain and the handler still chains to the previous
+  handler. Debug-only launch extras: `--ez tapswoop.crashTest true` (fatal in
+  `onCreate`) and `--ez tapswoop.nonFatalTest true`.
+- **Analytics:** GA4 events, user properties, 23 custom dimensions and 29
+  custom metrics are documented in `docs/ANALYTICS.md`; all definitions were
+  registered in GA4 property `p571533257` on 2026-12-25 (24–48 h to apply).
+- **Feedback diagnostics:** the account-menu / first-export PaperPlaneNote
+  typed-note send awaits the redacted `collectFeedbackBundle()` and sends
+  `includeDiagnostics`, `diagnosticsSummary` (<=1,000) and `bugReport`
+  (<=280,000 chars, `tapswoop-bug-report` JSON). `FeedbackService` stores
+  `bugReport` on `/feedback/{id}`; `firestore.rules` allows up to 300,000 and
+  was deployed 2026-12-25. Rating-only sends omit diagnostics.
+- **Verified on Nord 5 `b4ba93a8` (2026-12-25):** debug APK
+  `F54420BD…63E6A0`, 314 JVM tests pass, debug+release resources carry the
+  production `google_app_id` (no old `49c1552…` id), release mapping upload
+  succeeded, non-fatal and fatal test hooks reached
+  `crashlyticsreports-pa.googleapis.com` with HTTP 200, and a real typed note
+  created Firestore doc `omG7yKulVMZei0WVlKbJ` with `diagnosticsSummary`
+  (82 chars) and `bugReport` (17,701 chars starting
+  `{"report":"tapswoop-bug-report"`). Test feedback docs were removed except
+  that one plus the earlier "Analytics verification test".
+- **Console verified (2026-12-25):** Crashlytics → TapSwoop shows both test
+  issues under open issues: `MainActivity.onCreate java.lang.RuntimeException
+  - TapSwoop Crashlytics fatal test crash` and `MainActivity.onCreate
+  java.lang.IllegalStateException - TapSwoop Crashlytics non-fatal test`
+  (OnePlus / Android 16; non-fatal Keys show `last_failure_category=test`, log
+  `nonfatal test/intent: TapSwoop Crashlytics non-fatal test`).
+  Project settings → Alerts → Crashlytics → Android TapSwoop was updated:
+  Basic Alerts new fatal, new non-fatal and new ANR now send **Email**
+  (trending was already Email; regressed Email + In-console); Velocity Alerts
+  fatal/ANR were already Email + In-console (25 users / 1%).
 
 ## Open work and known limits
 

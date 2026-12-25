@@ -54,6 +54,7 @@
 		openWhisperModelPicker: true,
 		relinkProjectRecording: true,
 		googleSignIn: true,
+		authDeleteAccount: true,
 		requestMediaPermission: true,
 		requestAccessibilityPermission: true,
 		importRecording: true,
@@ -255,6 +256,9 @@
 		},
 		authSignOut: function () {
 			return { success: true };
+		},
+		authDeleteAccount: function () {
+			return { success: false, error: "unconfigured" };
 		},
 		logAnalyticsEvent: function () {
 			return { success: true };
@@ -693,6 +697,7 @@
 		installDownloadedUpdate: true,
 		skipUpdateVersion: true,
 		authSignOut: true,
+		authDeleteAccount: true,
 		googleSignIn: true,
 		logAnalyticsEvent: true,
 		authStorageMigrate: true,
@@ -763,7 +768,7 @@
 	var METHOD_NAMES = [
 	"ackAuthCallbackUrl", "appendExportDiagnostic", "appendRecordingFileStream",
 	"authStorageAvailable", "authStorageGetItem", "authStorageMigrate",
-	"authStorageRemoveItem", "authStorageSetItem", "authSignOut", "cacheProjectThumbnail",
+	"authDeleteAccount", "authStorageRemoveItem", "authStorageSetItem", "authSignOut", "cacheProjectThumbnail",
 	"cancelCountdown", "cancelGifOptimization", "cancelRecordingImport",
 	"capturePickerReady", "checkForAppUpdates", "chooseRecordingsDirectory",
 	"clearCurrentVideoPath", "closeExportStream", "closeOnboardingWindow",

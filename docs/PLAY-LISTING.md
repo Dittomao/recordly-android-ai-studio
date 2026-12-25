@@ -10,6 +10,14 @@ readiness confirmed before your first take, and tap tracking creates smooth
 zooms that follow what you touch. Adjust the zooms, trim the take, and save the
 finished video to your gallery.
 
+**Accessibility/Tap focus disclosure (include in the full description, required
+for the Accessibility API declaration):** Turn on **Tap focus** if you want
+automatic zooms. Tap focus is optional and uses Android's accessibility service
+only to detect where you tap so TapSwoop can auto-zoom toward that point; tap
+positions never leave your device. It reads tap locations, not screen content,
+and never presses buttons for you. You can turn it off any time in Android
+Settings → Accessibility → TapSwoop tap tracking.
+
 **Listing icon:** [`play-store-icon-512.png`](branding/play-store-icon-512.png)
 (512 × 512, 32-bit sRGB PNG, full square, no pre-rounded corners or shadow;
 brand rationale in [`branding/APP-ICON.md`](branding/APP-ICON.md)).

@@ -331,6 +331,16 @@ object CaptureSession {
 
     fun isRecording(): Boolean = phase == Phase.RECORDING || phase == Phase.PAUSED
 
+    /**
+     * True while a take is recording, paused or finalizing. During FINALIZING
+     * the capture service still owns the camera bubble and must stop the
+     * camera track segment before the bubble tears its camera thread down.
+     * [isRecording] turns false the moment stop starts, so overlay cleanup
+     * must use this broader check instead.
+     */
+    fun isRecordingOrFinalizing(): Boolean =
+        phase == Phase.RECORDING || phase == Phase.PAUSED || phase == Phase.FINALIZING
+
     fun isStarting(): Boolean = synchronized(lock) { pendingStart != null }
 
     /** Setup-side camera permission request (bubble toggle). */
@@ -446,6 +456,7 @@ object CaptureSession {
                 synchronized(lock) {
                     if (pendingConsent === latch) pendingConsent = null
                 }
+                AppAnalytics.recordCaptureCanceled(AppHost.applicationContext(), "consent")
                 finishStart(failure("Screen capture permission timed out"))
             }
         }
@@ -510,6 +521,7 @@ object CaptureSession {
             // `canceled` distinguishes a dismissed dialog from a real failure:
             // the renderer stops cleanly for the former and surfaces the latter.
             noteDiag("consent denied or canceled")
+            AppAnalytics.recordCaptureCanceled(AppHost.applicationContext(), "consent")
             finishStart(failure("Screen capture permission was denied").put("canceled", true))
             return
         }

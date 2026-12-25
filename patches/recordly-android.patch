@@ -3410,6 +3410,336 @@ index d24af90..04749ee 100644
  						<div>
  							<h1 className="text-xl font-semibold tracking-tight">
  								{t("app.name", "Recordly")}
+diff --git a/src/components/auth/AccountDeletionSection.test.tsx b/src/components/auth/AccountDeletionSection.test.tsx
+new file mode 100644
+index 0000000..a81ab5e
+--- /dev/null
++++ b/src/components/auth/AccountDeletionSection.test.tsx
+@@ -0,0 +1,115 @@
++import type { User } from "@supabase/supabase-js";
++import type { ReactElement, ReactNode } from "react";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { AccountDeletionSection, deleteAccountErrorMessage } from "./AccountDeletionSection";
++
++const state = vi.hoisted(() => ({
++	slots: [] as { value?: unknown }[],
++	index: 0,
++	touch: true,
++	firebaseUser: null as unknown,
++	deleteAccount: vi.fn(),
++}));
++vi.mock("react", async (original) => ({
++	...(await original<typeof import("react")>()),
++	useState: (initial: unknown) => {
++		const index = state.index++;
++		state.slots[index] ??= { value: typeof initial === "function" ? initial() : initial };
++		return [
++			state.slots[index].value,
++			(value: unknown) => {
++				state.slots[index].value =
++					typeof value === "function" ? value(state.slots[index].value) : value;
++			},
++		];
++	},
++}));
++vi.mock("@/contexts/I18nContext", () => ({
++	useI18n: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
++}));
++vi.mock("@/components/ui/button", () => ({ Button: "button" }));
++vi.mock("@/components/video-editor/touchZoomPolicy", () => ({
++	isTouchHost: () => state.touch,
++}));
++vi.mock("@/lib/auth/firebaseAndroid", () => ({
++	currentFirebaseUser: () => state.firebaseUser,
++	deleteFirebaseAccount: state.deleteAccount,
++}));
++
++function nodes(node: ReactNode): ReactElement<Record<string, unknown>>[] {
++	if (Array.isArray(node)) return node.flatMap(nodes);
++	if (!node || typeof node !== "object") return [];
++	const element = node as ReactElement<{ children?: ReactNode }>;
++	return [element, ...nodes(element.props?.children)];
++}
++const user = {
++	id: "account-test",
++	email: "current@example.com",
++	user_metadata: {},
++	app_metadata: {},
++	identities: [],
++} as unknown as User;
++function render(account: User | null = user) {
++	state.index = 0;
++	return nodes(AccountDeletionSection({ user: account }));
++}
++
++beforeEach(() => {
++	state.slots = [];
++	state.index = 0;
++	state.touch = true;
++	state.firebaseUser = null;
++	state.deleteAccount.mockReset();
++});
++
++describe("AccountDeletionSection", () => {
++	it("shows the Delete account action for a signed-in account", () => {
++		const tree = render();
++		const buttons = tree.filter((node) => node.type === "button");
++		expect(buttons.some((button) => button.props.children === "Delete account")).toBe(true);
++		expect(
++			tree.some(
++				(node) =>
++					typeof node.props.children === "string" &&
++					node.props.children.includes("Permanently deletes your TapSwoop account"),
++			),
++		).toBe(true);
++	});
++
++	it("explains guest deletion for an anonymous feedback session", () => {
++		state.firebaseUser = { uid: "anon", email: null, isAnonymous: true };
++		const tree = render(null);
++		expect(
++			tree.some(
++				(node) =>
++					typeof node.props.children === "string" &&
++					node.props.children.includes("guest account"),
++			),
++		).toBe(true);
++	});
++
++	it("points signed-out users at the hosted data-deletion page", () => {
++		const tree = render(null);
++		const button = tree.find(
++			(node) => node.type === "button" && node.props.children === "Data deletion help",
++		);
++		expect(button).toBeDefined();
++	});
++
++	it("hides the section off Android when no Firebase user exists", () => {
++		state.touch = false;
++		expect(render(null)).toEqual([]);
++	});
++});
++
++describe("deleteAccountErrorMessage", () => {
++	const t = (key: string, fallback?: string) => fallback ?? key;
++	it("maps stable native errors to plain-language copy", () => {
++		expect(deleteAccountErrorMessage("cancelled", t)).toContain("cancelled");
++		expect(deleteAccountErrorMessage("wrongaccount", t)).toContain("same Google account");
++		expect(deleteAccountErrorMessage("network", t)).toContain("internet connection");
++		expect(deleteAccountErrorMessage("feedback-failed", t)).toContain("saved feedback");
++		expect(deleteAccountErrorMessage("reauth-failed", t)).toContain("sign in again");
++		expect(deleteAccountErrorMessage("unexpected", t)).toContain("Could not delete");
++	});
++});
+diff --git a/src/components/auth/AccountDeletionSection.tsx b/src/components/auth/AccountDeletionSection.tsx
+new file mode 100644
+index 0000000..49a4daf
+--- /dev/null
++++ b/src/components/auth/AccountDeletionSection.tsx
+@@ -0,0 +1,203 @@
++import type { User } from "@supabase/supabase-js";
++import { useState } from "react";
++import { Button } from "@/components/ui/button";
++import { useI18n } from "@/contexts/I18nContext";
++import { currentFirebaseUser, deleteFirebaseAccount } from "@/lib/auth/firebaseAndroid";
++import { isTouchHost } from "@/components/video-editor/touchZoomPolicy";
++
++const DELETE_DATA_URL = "https://tapswoop-android.web.app/delete-account";
++
++export function deleteAccountErrorMessage(
++	code: string,
++	t: (key: string, fallback?: string) => string,
++): string {
++	switch (code) {
++		case "cancelled":
++			return t("settings.account.deleteCancelled", "Account deletion was cancelled.");
++		case "wrongaccount":
++			return t(
++				"settings.account.deleteWrongAccount",
++				"Use the same Google account you signed in with to delete your account.",
++			);
++		case "network":
++			return t(
++				"settings.account.deleteNetwork",
++				"Check your internet connection and try again.",
++			);
++		case "feedback-failed":
++			return t(
++				"settings.account.deleteFeedbackFailed",
++				"Could not remove your saved feedback. Check your connection and try again.",
++			);
++		case "reauth-failed":
++			return t(
++				"settings.account.deleteReauthFailed",
++				"Please sign in again, then retry account deletion.",
++			);
++		case "nocredential":
++			return t(
++				"settings.account.deleteNoCredential",
++				"No Google account was available on this device. Sign in again and retry.",
++			);
++		case "noactivity":
++			return t(
++				"settings.account.deleteUnavailable",
++				"Account deletion is unavailable right now. Please try again.",
++			);
++		case "notsignedin":
++			return t(
++				"settings.account.deleteNotSignedIn",
++				"No TapSwoop account is signed in.",
++			);
++		case "busy":
++			return t(
++				"settings.account.deleteBusy",
++				"Account deletion is already in progress.",
++			);
++		default:
++			return t(
++				"settings.account.deleteFailed",
++				"Could not delete your account. Please try again.",
++			);
++	}
++}
++
++/**
++ * Android Settings → Account: delete the signed-in TapSwoop/Firebase account
++ * and the feedback/diagnostics linked to it. On-device projects and recordings
++ * are untouched. The web data-deletion page stays linked for guests and email
++ * requests.
++ */
++export function AccountDeletionSection({ user }: { user: User | null }) {
++	const { t } = useI18n();
++	const touchHost = isTouchHost();
++	const firebaseUser = currentFirebaseUser();
++	const [confirming, setConfirming] = useState(false);
++	const [busy, setBusy] = useState(false);
++	const [feedback, setFeedback] = useState<{ error?: string; message?: string }>();
++	if (!touchHost && !firebaseUser) return null;
++
++	const isAnonymous =
++		firebaseUser?.isAnonymous === true ||
++		(Boolean(firebaseUser) && !firebaseUser?.email && !user?.email);
++	const signedIn = Boolean(user || firebaseUser);
++
++	const runDelete = async () => {
++		if (busy) return;
++		setBusy(true);
++		setFeedback(undefined);
++		const outcome = await deleteFirebaseAccount();
++		setBusy(false);
++		setConfirming(false);
++		if (!outcome.success) {
++			setFeedback({ error: deleteAccountErrorMessage(outcome.error, t) });
++			return;
++		}
++		setFeedback({
++			message: t(
++				"settings.account.deleteSuccess",
++				"Your TapSwoop account and saved data were deleted.",
++			),
++		});
++	};
++
++	const openDeletionPage = () => {
++		void window.electronAPI?.openExternalUrl?.(DELETE_DATA_URL);
++	};
++
++	return (
++		<section
++			className="account-settings-section account-deletion-section space-y-3"
++			aria-label={t("settings.account.deleteHeading", "Delete account")}
++		>
++			<h3>{t("settings.account.deleteHeading", "Delete account")}</h3>
++			{signedIn ? (
++				<>
++					<p className="text-xs leading-relaxed text-muted">
++						{isAnonymous
++							? t(
++									"settings.account.deleteAnonymousDescription",
++									"You are using a guest session for feedback. Deleting it removes that guest account and the feedback/diagnostics saved to TapSwoop. Projects and recordings on this device stay.",
++								)
++							: t(
++									"settings.account.deleteDescription",
++									"Permanently deletes your TapSwoop account, its email/name, and the feedback and diagnostics saved to TapSwoop. Projects and recordings on this device stay.",
++								)}
++					</p>
++					{!confirming ? (
++						<Button
++							type="button"
++							variant="destructive-soft"
++							size="sm"
++							disabled={busy}
++							onClick={() => setConfirming(true)}
++						>
++							{t("settings.account.deleteButton", "Delete account")}
++						</Button>
++					) : (
++						<div className="account-deletion-confirm space-y-2">
++							<p className="text-xs leading-relaxed text-danger" role="alert">
++								{t(
++									"settings.account.deleteConfirm",
++									"This can't be undone. You may be asked to confirm your Google account before your account is deleted.",
++								)}
++							</p>
++							<div className="flex flex-wrap gap-2">
++								<Button
++									type="button"
++									variant="destructive-soft"
++									size="sm"
++									disabled={busy}
++									onClick={() => void runDelete()}
++								>
++									{busy
++										? t("settings.account.deleting", "Deleting…")
++										: t(
++												"settings.account.deletePermanently",
++												"Delete permanently",
++											)}
++								</Button>
++								<Button
++									type="button"
++									variant="secondary"
++									size="sm"
++									disabled={busy}
++									onClick={() => setConfirming(false)}
++								>
++									{t("common.actions.cancel", "Cancel")}
++								</Button>
++							</div>
++						</div>
++					)}
++				</>
++			) : (
++				<>
++					<p className="text-xs leading-relaxed text-muted">
++						{t(
++							"settings.account.deleteSignedOutDescription",
++							"No TapSwoop account is signed in on this device. If you used guest feedback or signed in earlier, you can request deletion from the data deletion page.",
++						)}
++					</p>
++					<Button
++						type="button"
++						variant="secondary"
++						size="sm"
++						onClick={openDeletionPage}
++					>
++						{t("settings.account.deleteHelp", "Data deletion help")}
++					</Button>
++				</>
++			)}
++			{feedback?.error && (
++				<p role="alert" className="account-settings-feedback text-danger text-xs">
++					{feedback.error}
++				</p>
++			)}
++			{feedback?.message && (
++				<p role="status" className="account-settings-feedback text-success text-xs">
++					{feedback.message}
++				</p>
++			)}
++		</section>
++	);
++}
 diff --git a/src/components/auth/AccountSettings.test.tsx b/src/components/auth/AccountSettings.test.tsx
 index 5443c83..a068d3f 100644
 --- a/src/components/auth/AccountSettings.test.tsx
@@ -6744,10 +7074,10 @@ index 6332dc0..0256e59 100644
  					size="sm"
  					variant="ghost"
 diff --git a/src/components/billing/LegalLinks.test.tsx b/src/components/billing/LegalLinks.test.tsx
-index 477dcda..06bbff2 100644
+index 477dcda..584469c 100644
 --- a/src/components/billing/LegalLinks.test.tsx
 +++ b/src/components/billing/LegalLinks.test.tsx
-@@ -19,6 +19,12 @@ describe("legal links remain available independently of cloud configuration", ()
+@@ -19,19 +19,25 @@ describe("legal links remain available independently of cloud configuration", ()
  		"file:///private/policies",
  		"javascript:alert(1)",
  		"https://user:pass@cloud.test/api/upload",
@@ -6760,7 +7090,15 @@ index 477dcda..06bbff2 100644
  	])("uses the published policies for invalid endpoint %s", (endpoint) => {
  		state.endpoint = endpoint;
  		const consent = renderToStaticMarkup(<LegalLinks consent />);
-@@ -30,8 +36,8 @@ describe("legal links remain available independently of cloud configuration", ()
+-		expect(consent).toContain('href="https://videos.recordly.dev/terms"');
+-		expect(consent).toContain('href="https://videos.recordly.dev/privacy"');
++		expect(consent).toContain('href="https://tapswoop-android.web.app/terms"');
++		expect(consent).toContain('href="https://tapswoop-android.web.app/privacy"');
+ 		const footer = renderToStaticMarkup(<LegalLinks />);
+-		expect(footer).toContain('href="https://videos.recordly.dev/billing"');
+-		expect(footer).toContain('href="https://videos.recordly.dev/contact"');
++		expect(footer).toContain('href="https://tapswoop-android.web.app/billing"');
++		expect(footer).toContain('href="https://tapswoop-android.web.app/contact"');
  	});
  	it.each([
  		"https://self-host.test/api/upload",
@@ -6772,7 +7110,7 @@ index 477dcda..06bbff2 100644
  		const origin = new URL(endpoint).origin;
  		expect(renderToStaticMarkup(<LegalLinks consent />)).toContain(`href="${origin}/terms"`);
 diff --git a/src/components/billing/LegalLinks.tsx b/src/components/billing/LegalLinks.tsx
-index b8160bf..ea7865b 100644
+index b8160bf..27708dc 100644
 --- a/src/components/billing/LegalLinks.tsx
 +++ b/src/components/billing/LegalLinks.tsx
 @@ -1,20 +1,34 @@
@@ -6782,7 +7120,7 @@ index b8160bf..ea7865b 100644
 -export function LegalLinks({ consent = false }: { consent?: boolean }) {
 -	const t = useScopedT("billing");
 -	let origin = "https://videos.recordly.dev";
-+const PUBLISHED_LEGAL_ORIGIN = "https://videos.recordly.dev";
++const PUBLISHED_LEGAL_ORIGIN = "https://tapswoop-android.web.app";
 +
 +/**
 + * Legal pages live on the published https Recordly origin. The DEV cloud
@@ -24539,10 +24877,10 @@ index b8bcaa7..98c9f70 100644
 +	line-height: 1.35;
 +}
 diff --git a/src/components/video-editor/dashboard/DashboardSettings.tsx b/src/components/video-editor/dashboard/DashboardSettings.tsx
-index dee8ddc..4421a7e 100644
+index dee8ddc..f89a897 100644
 --- a/src/components/video-editor/dashboard/DashboardSettings.tsx
 +++ b/src/components/video-editor/dashboard/DashboardSettings.tsx
-@@ -2,24 +2,116 @@ import { LocalizedError } from "@/components/feedback/LocalizedError";
+@@ -2,24 +2,119 @@ import { LocalizedError } from "@/components/feedback/LocalizedError";
  import { ErrorReportButton } from "@/components/feedback/ErrorReportButton";
  import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
  import { Button } from "@/components/ui/button";
@@ -24550,6 +24888,8 @@ index dee8ddc..4421a7e 100644
 +import { LiquidToggle } from "@/components/ui/LiquidToggle";
  import { useI18n } from "@/contexts/I18nContext";
  import { supportsHudCaptureProtection } from "@/lib/hudCaptureProtection";
++import { AccountDeletionSection } from "@/components/auth/AccountDeletionSection";
++import { useRecordlyAuth } from "@/components/auth/useRecordlyAuth";
  import { SettingsRow } from "../SettingsRow";
  import { SettingsInfo } from "../SettingsInfo";
  import { SettingsCategory, SettingsSections, type SettingsSection } from "../SettingsSections";
@@ -24657,10 +24997,11 @@ index dee8ddc..4421a7e 100644
  }) {
  	const { t } = useI18n();
 +	const touchHost = isTouchHost();
++	const account = useRecordlyAuth();
  	const settingsContent = useContext(DashboardSettingsContext);
  	const [directory, setDirectory] = useState("");
  	const [recordings, setRecordings] = useState("");
-@@ -70,12 +162,10 @@ export function DashboardSettings({
+@@ -70,12 +165,10 @@ export function DashboardSettings({
  					}));
  			}
  		};
@@ -24677,7 +25018,7 @@ index dee8ddc..4421a7e 100644
  		void (async () => {
  			try {
  				const [protection, platform] = await Promise.all([
-@@ -103,7 +193,7 @@ export function DashboardSettings({
+@@ -103,7 +196,7 @@ export function DashboardSettings({
  		return () => {
  			active = false;
  		};
@@ -24686,7 +25027,7 @@ index dee8ddc..4421a7e 100644
  	const status = (area: string) =>
  		feedback?.area === area ? (
  			<p
-@@ -128,12 +218,10 @@ export function DashboardSettings({
+@@ -128,12 +221,10 @@ export function DashboardSettings({
  			aria-label={t("settings.dashboard.label", "Dashboard settings")}
  			className="dashboard-settings"
  		>
@@ -24701,7 +25042,7 @@ index dee8ddc..4421a7e 100644
  					<SettingsSidebarFooter onAccount={() => select("account")} />
  				)}
  				initialCategory={
-@@ -145,17 +233,25 @@ export function DashboardSettings({
+@@ -145,17 +236,26 @@ export function DashboardSettings({
  							? "recording"
  							: initialCategory
  				}
@@ -24719,6 +25060,7 @@ index dee8ddc..4421a7e 100644
 +								"general",
 +								"recording",
 +								"motion",
++								"account",
 +							]
 +						: [
 +								"general",
@@ -24736,7 +25078,15 @@ index dee8ddc..4421a7e 100644
  						<h2>{t("settings.categories.general", "General")}</h2>
  					</header>
  					<div className="settings-appearance">
-@@ -258,8 +354,8 @@ export function DashboardSettings({
+@@ -192,6 +292,7 @@ export function DashboardSettings({
+ 							</SettingsInfo>
+ 						</h2>
+ 					</header>
++					<AccountDeletionSection user={account.user} />
+ 				</SettingsCategory>
+ 				<SettingsCategory category="recording">
+ 					<header className="dashboard-settings-group">
+@@ -258,8 +359,8 @@ export function DashboardSettings({
  									"Controls stay visible on your desktop but are excluded from the video while recording. When idle, they may appear in other screen captures.",
  								)}
  							>
@@ -24747,7 +25097,7 @@ index dee8ddc..4421a7e 100644
  										"settings.appPreferences.hideControls",
  										"Hide recording controls from captured video",
  									)}
-@@ -286,6 +382,9 @@ export function DashboardSettings({
+@@ -286,6 +387,9 @@ export function DashboardSettings({
  							{status("hud")}
  						</div>
  					)}
@@ -24757,7 +25107,7 @@ index dee8ddc..4421a7e 100644
  					{!captureSupported && status("hud")}
  					{hideHud === undefined && feedback?.area === "hud" && feedback.error && (
  						<Button
-@@ -301,7 +400,10 @@ export function DashboardSettings({
+@@ -301,7 +405,10 @@ export function DashboardSettings({
  					)}
  				</SettingsCategory>
  				<SettingsCategory category="general">
@@ -24769,7 +25119,7 @@ index dee8ddc..4421a7e 100644
  						<h2>{t("settings.appPreferences.storage", "Storage")}</h2>
  						<p>
  							{t(
-@@ -310,7 +412,7 @@ export function DashboardSettings({
+@@ -310,7 +417,7 @@ export function DashboardSettings({
  							)}
  						</p>
  					</header>
@@ -24778,7 +25128,7 @@ index dee8ddc..4421a7e 100644
  						<div className="settings-item">
  							<SettingsRow
  								title={t(
-@@ -428,7 +530,7 @@ export function DashboardSettings({
+@@ -428,7 +535,7 @@ export function DashboardSettings({
  							{status("projects")}
  						</div>
  					</div>
@@ -24787,7 +25137,7 @@ index dee8ddc..4421a7e 100644
  						<Button
  							size="sm"
  							variant="secondary"
-@@ -439,10 +541,10 @@ export function DashboardSettings({
+@@ -439,10 +546,10 @@ export function DashboardSettings({
  					)}
  				</SettingsCategory>
  				<SettingsCategory category="general">
@@ -36706,7 +37056,7 @@ index 0000000..fad5f88
 +
 diff --git a/src/components/video-editor/onboarding/TapSwoopOnboarding.tsx b/src/components/video-editor/onboarding/TapSwoopOnboarding.tsx
 new file mode 100644
-index 0000000..9671476
+index 0000000..dce11e5
 --- /dev/null
 +++ b/src/components/video-editor/onboarding/TapSwoopOnboarding.tsx
 @@ -0,0 +1,1671 @@
@@ -36976,11 +37326,11 @@ index 0000000..9671476
 +			body: configured
 +				? t(
 +						"ui.tapswoopOnboarding.readyBody",
-+						"Recording needs an account, the microphone and screen sharing. Tap focus is required for automatic zooms.",
++						"Recording needs the microphone and screen sharing. Tap focus adds automatic zooms. No account is required.",
 +					)
 +				: t(
 +						"ui.tapswoopOnboarding.readyBodyNoAccount",
-+						"Recording needs the microphone and screen sharing. Tap focus is required for automatic zooms.",
++						"Recording needs the microphone and screen sharing. Tap focus adds automatic zooms.",
 +					),
 +		},
 +	};
@@ -50893,10 +51243,10 @@ index e4dd246..110e870 100644
  	| "azure"
 diff --git a/src/lib/auth/firebaseAndroid.ts b/src/lib/auth/firebaseAndroid.ts
 new file mode 100644
-index 0000000..4e2fa16
+index 0000000..ba0c217
 --- /dev/null
 +++ b/src/lib/auth/firebaseAndroid.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,189 @@
 +import type { User } from "@supabase/supabase-js";
 +import { trackEvent } from "@/lib/analytics";
 +
@@ -50919,10 +51269,15 @@ index 0000000..4e2fa16
 +	email: string | null;
 +	displayName: string | null;
 +	photoUrl: string | null;
++	isAnonymous?: boolean;
 +};
 +
 +type GoogleSignInResult =
 +	| { success: true; user: FirebaseAuthUser; isNewUser?: boolean }
++	| { success: false; error?: string };
++
++type DeleteAccountResult =
++	| { success: true; feedbackDeleted?: number; anonymous?: boolean }
 +	| { success: false; error?: string };
 +
 +type FirebaseBridge = {
@@ -50932,6 +51287,7 @@ index 0000000..4e2fa16
 +	getAuthUser?: () => FirebaseAuthUser | null | undefined;
 +	googleSignIn?: () => Promise<GoogleSignInResult>;
 +	authSignOut?: () => Promise<unknown>;
++	authDeleteAccount?: () => Promise<DeleteAccountResult>;
 +};
 +
 +function firebaseBridge(): FirebaseBridge | null {
@@ -51014,6 +51370,39 @@ index 0000000..4e2fa16
 +		await firebaseBridge()?.authSignOut?.();
 +	} finally {
 +		notifyFirebaseAuthChanged();
++	}
++}
++
++export type FirebaseAccountDeletionOutcome =
++	| { success: true; feedbackDeleted: number; anonymous: boolean }
++	| { success: false; error: string };
++
++/**
++ * Deletes the signed-in Firebase account and its own Firestore feedback via
++ * the native bridge. The native side re-authenticates with the system Google
++ * picker when Firebase requires a recent login, and no-ops for accounts other
++ * than the signed-in user. Callers should surface the stable error code so the
++ * account settings UI can explain what happened.
++ */
++export async function deleteFirebaseAccount(): Promise<FirebaseAccountDeletionOutcome> {
++	const bridge = firebaseBridge();
++	if (!bridge?.authDeleteAccount) return { success: false, error: "unconfigured" };
++	try {
++		const result = await bridge.authDeleteAccount();
++		if (result?.success) {
++			notifyFirebaseAuthChanged();
++			return {
++				success: true,
++				feedbackDeleted: result.feedbackDeleted ?? 0,
++				anonymous: result.anonymous === true,
++			};
++		}
++		return { success: false, error: result?.error || "failed" };
++	} catch (error) {
++		return {
++			success: false,
++			error: error instanceof Error ? error.message : String(error),
++		};
 +	}
 +}
 +
@@ -51752,6 +52141,78 @@ index c48516e..a2071e2 100644
 -	return `The ${normalizedExtension.toUpperCase()} export could not be saved through the temp-file streaming path, and Recordly will not fall back to the legacy in-memory path for MP4 exports. Please retry the export.`;
 +	return `The ${normalizedExtension.toUpperCase()} export could not be saved through the temp-file streaming path, and ${appDisplayName} will not fall back to the legacy in-memory path for MP4 exports. Please retry the export.`;
  }
+diff --git a/src/lib/exporter/exportTuning.test.ts b/src/lib/exporter/exportTuning.test.ts
+index e273391..32e3726 100644
+--- a/src/lib/exporter/exportTuning.test.ts
++++ b/src/lib/exporter/exportTuning.test.ts
+@@ -1,4 +1,5 @@
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
++import * as displayName from "@/lib/appDisplayName";
+ 
+ import {
+ 	getExportBackpressureProfile,
+@@ -8,6 +9,22 @@ import {
+ } from "./exportTuning";
+ 
+ describe("exportTuning", () => {
++	it("uses file encoding and bounded decode buffers for every Android preset", () => {
++		const android = vi.spyOn(displayName, "androidDisplayName", "get").mockReturnValue("TapSwoop");
++		try {
++			for (const encodingMode of ["fast", "balanced", "quality"] as const) {
++				expect(getPreferredWebCodecsLatencyModes(encodingMode)[0]).toBe("quality");
++				const profile = getExportBackpressureProfile({
++					encodeBackend: "webcodecs", width: 864, height: 1920, frameRate: 60,
++					hardwareConcurrency: 8, encodingMode,
++				});
++				expect(profile.maxPendingFrames).toBeLessThanOrEqual(8);
++				expect(profile.maxDecodeQueue).toBeLessThanOrEqual(8);
++			}
++		} finally {
++			android.mockRestore();
++		}
++	});
+ 	it("prefers realtime latency for fast and balanced exports", () => {
+ 		expect(getPreferredWebCodecsLatencyModes("fast")).toEqual(["realtime", "quality"]);
+ 		expect(getPreferredWebCodecsLatencyModes("balanced")).toEqual(["realtime", "quality"]);
+diff --git a/src/lib/exporter/exportTuning.ts b/src/lib/exporter/exportTuning.ts
+index 8e54343..dcbf5d7 100644
+--- a/src/lib/exporter/exportTuning.ts
++++ b/src/lib/exporter/exportTuning.ts
+@@ -1,3 +1,4 @@
++import { androidDisplayName } from "@/lib/appDisplayName";
+ import type { ExportEncodeBackend, ExportEncodingMode } from "./types";
+ 
+ const DEFAULT_ENCODING_MODE: ExportEncodingMode = "balanced";
+@@ -85,6 +86,9 @@ interface ExportBackpressureProfileOptions {
+ export function getPreferredWebCodecsLatencyModes(
+ 	encodingMode?: ExportEncodingMode,
+ ): readonly WebCodecsLatencyMode[] {
++	// WebCodecs realtime may discard frames to hit a live deadline. A saved
++	// file has no such deadline. Keep each preset's bitrate and GOP unchanged.
++	if (androidDisplayName) return LATENCY_MODE_PREFERENCES.quality;
+ 	return LATENCY_MODE_PREFERENCES[normalizeEncodingMode(encodingMode)];
+ }
+ 
+@@ -155,6 +159,18 @@ export function getExportBackpressureProfile(
+ 		};
+ 	}
+ 
++	// Decoded surfaces also compete with the editor, WebGL and the encoder.
++	// Bound read-ahead rather than changing resolution or skipping samples.
++	if (androidDisplayName) {
++		return {
++			name: "webcodecs-android",
++			maxEncodeQueue: 24,
++			maxDecodeQueue: 8,
++			maxPendingFrames: 8,
++			maxInFlightNativeWrites: 1,
++		};
++	}
++
+ 	if (isLowCoreSystem || isExtremeWorkload) {
+ 		return {
+ 			name: "webcodecs-conservative",
 diff --git a/src/lib/exporter/forwardFrameSource.ts b/src/lib/exporter/forwardFrameSource.ts
 index bd1afde..439d044 100644
 --- a/src/lib/exporter/forwardFrameSource.ts
@@ -51897,16 +52358,17 @@ index 5889862..46a35ad 100644
  						),
  						"audio processing",
 diff --git a/src/lib/exporter/modernExportFinalize.ts b/src/lib/exporter/modernExportFinalize.ts
-index 50c003e..17a2a64 100644
+index 50c003e..bc0a281 100644
 --- a/src/lib/exporter/modernExportFinalize.ts
 +++ b/src/lib/exporter/modernExportFinalize.ts
-@@ -1,4 +1,4 @@
+@@ -1,4 +1,5 @@
 -import { AudioProcessor } from "./audioEncoder";
 +import { AudioProcessor, resolveAudioClipRegions } from "./audioEncoder";
++import { androidDisplayName } from "@/lib/appDisplayName";
  import type { ModernExportAttempt, ModernExportFramePlan } from "./modernExportAttemptTypes";
  import { getNowMs, NATIVE_EXPORT_ENGINE_NAME } from "./modernExportConstants";
  import {
-@@ -16,7 +16,7 @@ type Hooks = Pick<
+@@ -16,7 +17,7 @@ type Hooks = Pick<
  
  type Session = Pick<
  	ModernExportSession,
@@ -51915,7 +52377,7 @@ index 50c003e..17a2a64 100644
  >;
  
  export async function finalizeExportAttempt(
-@@ -32,8 +32,11 @@ export async function finalizeExportAttempt(
+@@ -32,8 +33,11 @@ export async function finalizeExportAttempt(
  		shouldUseFfmpegAudioFallback,
  		shouldUsePitchPreservingFfmpegAudio,
  	} = plan;
@@ -51927,9 +52389,19 @@ index 50c003e..17a2a64 100644
  	if (session.cancelled) {
  		if (session.browser.encoderError) {
  			return {
-@@ -109,7 +112,20 @@ export async function finalizeExportAttempt(
+@@ -108,8 +112,30 @@ export async function finalizeExportAttempt(
+ 	if (session.browser.encoderError) {
  		throw session.browser.encoderError;
  	}
++	// One H.264 access unit per submitted frame. Do not publish a truncated
++	// take if a device silently dropped frames. The normal hardware failure
++	// path can retry in software at the same dimensions, bitrate and cadence.
++	if (androidDisplayName && !session.cancelled &&
++		session.flow.chunkCount !== session.metrics.processedFrameCount) {
++		throw markWebCodecsEncoderFailure(new Error(
++			`Encoder returned ${session.flow.chunkCount} of ${session.metrics.processedFrameCount} frames`,
++		));
++	}
  
 -	if (
 +	if (session.browser.pendingAudio) {
@@ -51949,7 +52421,7 @@ index 50c003e..17a2a64 100644
  		nativeAudioPlan.audioMode !== "none" &&
  		!shouldUseFfmpegAudioFallback &&
  		!session.cancelled
-@@ -120,7 +136,7 @@ export async function finalizeExportAttempt(
+@@ -120,7 +146,7 @@ export async function finalizeExportAttempt(
  			(session.config.audioRegions ?? []).length > 0 ||
  			(session.config.sourceAudioFallbackPaths ?? []).length > 0
  		) {
@@ -51958,7 +52430,7 @@ index 50c003e..17a2a64 100644
  			session.browser.audioProcessor.setOnProgress((progress) => {
  				session.progress.reportFinalizingProgress(totalFrames, 99, progress);
  			});
-@@ -138,7 +154,7 @@ export async function finalizeExportAttempt(
+@@ -138,7 +164,7 @@ export async function finalizeExportAttempt(
  						session.config.sourceAudioFallbackPaths,
  						session.config.sourceAudioFallbackStartDelayMsByPath,
  						session.config.sourceAudioTrackSettings,
@@ -51984,7 +52456,7 @@ index 13fbad4..32c9e6f 100644
  				clearTimeout(timer);
  				this.encodeCapacityWaiters.delete(wake);
 diff --git a/src/lib/exporter/modernExportFrames.ts b/src/lib/exporter/modernExportFrames.ts
-index 8c6797e..80d15ad 100644
+index 8c6797e..ed0b8d5 100644
 --- a/src/lib/exporter/modernExportFrames.ts
 +++ b/src/lib/exporter/modernExportFrames.ts
 @@ -1,4 +1,5 @@
@@ -52012,33 +52484,26 @@ index 8c6797e..80d15ad 100644
  					if (session.cancelled) {
  						return;
  					}
-@@ -45,13 +51,18 @@ export async function renderExportFrames(
+@@ -45,13 +51,17 @@ export async function renderExportFrames(
  					const renderStartedAt = getNowMs();
  					control.inRendererStage = true;
  					try {
 -						await session.browser.renderer!.renderFrame(
--							videoFrame,
--							sourceTimestampUs,
--							cursorTimestampUs,
--							frameDuration,
--							timestamp,
--						);
-+						browser.reuseComposite = Boolean(browser.cacheComposite && videoFrame &&
++						const held = Boolean(browser.cacheComposite && videoFrame &&
 +							videoFrame === previous && browser.heldComposite);
-+						if (!browser.reuseComposite) {
-+							await browser.renderer!.renderFrame(
-+								videoFrame,
-+								sourceTimestampUs,
-+								cursorTimestampUs,
-+								frameDuration,
-+								timestamp,
-+							);
-+						}
++						browser.reuseComposite = await browser.renderer!.renderFrame(
+ 							videoFrame,
+ 							sourceTimestampUs,
+ 							cursorTimestampUs,
+ 							frameDuration,
+ 							timestamp,
++							held,
+ 						);
 +						previous = videoFrame;
  					} finally {
  						session.metrics.renderFrameTimeMs += getNowMs() - renderStartedAt;
  					}
-@@ -77,6 +88,7 @@ export async function renderExportFrames(
+@@ -77,6 +87,7 @@ export async function renderExportFrames(
  			},
  			session.config.clipRegions,
  		);
@@ -52179,8 +52644,62 @@ index 31e2b78..f826298 100644
  		this.disposeEncoder(flow, metrics);
  
  		if (this.streamingDecoder) {
+diff --git a/src/lib/exporter/modernFrameRenderer.test.ts b/src/lib/exporter/modernFrameRenderer.test.ts
+index 012f305..888bae1 100644
+--- a/src/lib/exporter/modernFrameRenderer.test.ts
++++ b/src/lib/exporter/modernFrameRenderer.test.ts
+@@ -239,6 +239,49 @@ describe("ModernFrameRenderer Pixi lifecycle", () => {
+ });
+ 
+ describe("ModernFrameRenderer frame sequencing", () => {
++	it("only reuses clean holds, never movement, tap, blur, or their first clean frame", async () => {
++		const renderer = createRenderer();
++		expect(renderer.canReuseComposite()).toBe(false); // timed blur annotation
++		renderer.config.annotationRegions = [];
++		renderer.config.cursorTelemetry = [{ cx: 0.3, cy: 0.4, timeMs: 100, interactionType: "click" }];
++		expect(renderer.canReuseComposite()).toBe(true);
++		const render = vi.fn();
++		let movement = 0, pulse = false, blur = false;
++		const cursor = { visible: false };
++		const filter = { enabled: false };
++		Object.assign(renderer.scene, {
++			app: { render }, cameraContainer: {}, videoContainer: {}, videoMaskGraphics: {},
++			videoSprite: {}, videoTextureSource: { update: vi.fn() }, motionBlurFilter: filter,
++			cursorOverlay: { container: cursor, update: () => { cursor.visible = pulse; } },
++		});
++		Object.assign(renderer.geometry, { layoutCache: { maskRect: {}, stageSize: {} } });
++		Object.assign(renderer.textures, { resolveDetachedVideoFrameSource: async (v: VideoFrame) => v });
++		Object.assign(renderer.motion, { updateAnimationState: () => {
++			filter.enabled = blur;
++			return movement;
++		} });
++		vi.spyOn(renderer.webcam, "updateWebcamOverlay").mockImplementation(() => {});
++		const frame = {} as VideoFrame;
++		let index = 0;
++		const tick = () => renderer.renderFrame(frame, index++ * 16_667, 0, 16_667, 0, index > 1);
++		expect(await tick()).toBe(false);
++		expect(await tick()).toBe(true);
++		movement = 0.000001;
++		expect(await tick()).toBe(false);
++		movement = 0;
++		pulse = true;
++		expect(await tick()).toBe(false);
++		pulse = false;
++		expect(await tick()).toBe(false);
++		expect(await tick()).toBe(true);
++		blur = true;
++		expect(await tick()).toBe(false);
++		blur = false;
++		expect(await tick()).toBe(false);
++		expect(await tick()).toBe(true);
++		expect(render).toHaveBeenCalledTimes(6);
++	});
++
+ 	it("resumes visual layers after a background gap", async () => {
+ 		const renderer = createRenderer();
+ 		const sceneCanvas = createMockCanvas();
 diff --git a/src/lib/exporter/modernFrameRenderer.ts b/src/lib/exporter/modernFrameRenderer.ts
-index da549a4..8bf9e6b 100644
+index da549a4..e80deb8 100644
 --- a/src/lib/exporter/modernFrameRenderer.ts
 +++ b/src/lib/exporter/modernFrameRenderer.ts
 @@ -1,4 +1,5 @@
@@ -52197,23 +52716,48 @@ index da549a4..8bf9e6b 100644
  	readonly scene: FrameScene;
  	readonly textures: FrameTextures;
  	readonly shadows: FrameShadows;
-@@ -70,6 +72,15 @@ export class FrameRenderer implements FrameRenderContext {
+@@ -70,13 +72,28 @@ export class FrameRenderer implements FrameRenderContext {
  		await this.scene.initialize();
  	}
  
-+	// The VFR decoder passes the same held frame repeatedly at the output
-+	// cadence. A cached composite is valid only for a completely static scene.
++	// Camera and cursor changes are checked on every tick below. Other timed
++	// layers, especially redactions, must always go through the compositor.
 +	canReuseComposite(): boolean {
-+		return !this.config.zoomRegions.length && !this.config.cursorTelemetry?.length &&
-+			!this.config.annotationRegions?.length && !this.config.autoCaptions?.length &&
++		return !this.config.annotationRegions?.length && !this.config.autoCaptions?.length &&
 +			!this.config.webcamUrl && !this.backgroundPlayback.backgroundForwardFrameSource &&
 +			!this.backgroundPlayback.backgroundVideoElement;
 +	}
 +
++	private hasTransientPixels(): boolean {
++		return Boolean(this.scene.cursorOverlay?.container.visible ||
++			this.scene.motionBlurFilter?.enabled || this.scene.zoomBlurFilter?.enabled);
++	}
++
++	/** True only when the caller can encode its previous immutable snapshot. */
  	async renderFrame(
  		videoFrame: VideoFrame | null,
  		timestamp: number,
-@@ -114,32 +125,12 @@ export class FrameRenderer implements FrameRenderContext {
+ 		cursorTimestamp = timestamp,
+ 		_frameDurationUs?: number,
+ 		backgroundTimelineTimestamp = timestamp,
+-	): Promise<void> {
++		heldCompositeAvailable = false,
++	): Promise<boolean> {
+ 		if (
+ 			!this.scene.app ||
+ 			!this.scene.videoContainer ||
+@@ -107,39 +124,22 @@ export class FrameRenderer implements FrameRenderContext {
+ 			// Gap frames must bypass canvas annotation compositing as well as Pixi layers.
+ 			this.annotations.outputCanvasOverride = null;
+ 			this.scene.app.render();
+-			return;
++			return false;
++		}
++		if (heldCompositeAvailable && !this.config.zoomRegions.length && !this.config.cursorTelemetry?.length) {
++			return true;
+ 		}
+ 		if (this.scene.captionContainer) this.scene.captionContainer.visible = true;
+ 
  		const timeMs = this.config.timelineEffects
  			? backgroundTimelineTimestamp / 1000
  			: timestamp / 1000;
@@ -52252,7 +52796,15 @@ index da549a4..8bf9e6b 100644
  		}
  
  		if (!this.geometry.layoutCache) {
-@@ -172,13 +163,53 @@ export class FrameRenderer implements FrameRenderContext {
+@@ -164,6 +164,7 @@ export class FrameRenderer implements FrameRenderContext {
+ 		}
+ 
+ 		const cursorTimeMs = cursorTimestamp / 1000;
++		const wasClean = heldCompositeAvailable && !this.hasTransientPixels();
+ 
+ 		if (this.scene.cursorOverlay) {
+ 			this.scene.cursorOverlay.update(
+@@ -172,13 +173,57 @@ export class FrameRenderer implements FrameRenderContext {
  				layoutCache.maskRect,
  				this.config.showCursor ?? true,
  				false,
@@ -52261,14 +52813,19 @@ index da549a4..8bf9e6b 100644
  			);
  		}
  
- 		this.motion.updateAnimationState(timeMs, cursorTimeMs);
+-		this.motion.updateAnimationState(timeMs, cursorTimeMs);
++		const movement = this.motion.updateAnimationState(timeMs, cursorTimeMs);
 +		this.applyCamera(timeMs, layoutCache);
++		// Preserve spring/blur history and tap timing even between two identical
++		// pictures. The first clean tick after a pulse or blur must render too.
++		if (wasClean && movement === 0 && !this.hasTransientPixels()) return true;
 +		this.annotations.updateAnnotationLayer(timeMs);
 +		this.captions.updateCaptionLayer(timestamp / 1000);
 +		this.webcam.updateWebcamOverlay(this.currentVideoTime, timeMs);
 +		await this.annotations.renderOutput(timeMs);
++		return false;
 +	}
-+
+ 
 +	private async uploadSource(videoFrame: VideoFrame, timeMs: number) {
 +		const redactedSource = this.annotations.redactSourceFrame(videoFrame, timeMs);
 +		const resolvedVideoSource =
@@ -52280,7 +52837,7 @@ index da549a4..8bf9e6b 100644
 +				this.config.videoHeight,
 +			));
 +		const usesStartupStaging = resolvedVideoSource !== videoFrame;
- 
++
 +		if (!this.scene.videoSprite) {
 +			const texture = this.textures.createTextureFromSource(resolvedVideoSource);
 +			this.scene.videoSprite = new Sprite(texture);
@@ -52307,7 +52864,7 @@ index da549a4..8bf9e6b 100644
  			zoomBlurFilter: this.scene.zoomBlurFilter,
  			motionBlurFilter: this.scene.motionBlurFilter,
  			stageSize: layoutCache.stageSize,
-@@ -198,11 +229,6 @@ export class FrameRenderer implements FrameRenderContext {
+@@ -198,11 +243,6 @@ export class FrameRenderer implements FrameRenderContext {
  			motionBlurState: this.motion.motionBlurState,
  			frameTimeMs: timeMs,
  		});
@@ -52319,6 +52876,27 @@ index da549a4..8bf9e6b 100644
  	}
  
  	getCanvas(): HTMLCanvasElement {
+diff --git a/src/lib/exporter/modernFrameTextures.ts b/src/lib/exporter/modernFrameTextures.ts
+index ab0b3f7..e50f689 100644
+--- a/src/lib/exporter/modernFrameTextures.ts
++++ b/src/lib/exporter/modernFrameTextures.ts
+@@ -1,4 +1,5 @@
+ import { Sprite, Texture } from "pixi.js";
++import { androidDisplayName } from "@/lib/appDisplayName";
+ import type { FrameRenderContext } from "./modernFrameRenderer";
+ import type { MutableVideoTextureSource } from "./modernFrameTypes";
+ import { configureHighQuality2DContext } from "./modernFrameUtils";
+@@ -212,7 +213,9 @@ export class FrameTextures {
+ 		canvas.width = targetWidth;
+ 		canvas.height = targetHeight;
+ 		const context = configureHighQuality2DContext(
+-			canvas.getContext("2d", { willReadFrequently: true }),
++			// Android screen staging is drawImage -> WebGL upload, never a CPU
++			// readback. Let Chromium keep it accelerated when available.
++			canvas.getContext("2d", { willReadFrequently: !androidDisplayName || kind !== "scene" }),
+ 		);
+ 		if (!context) {
+ 			return null;
 diff --git a/src/lib/exporter/modernFrameTypes.ts b/src/lib/exporter/modernFrameTypes.ts
 index ee9bb9d..592f237 100644
 --- a/src/lib/exporter/modernFrameTypes.ts
@@ -52340,10 +52918,13 @@ index ee9bb9d..592f237 100644
  	height: number;
  	preferredRenderBackend?: ExportRenderBackend;
 diff --git a/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts b/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts
-index 5e30530..29cebe2 100644
+index 5e30530..97f517a 100644
 --- a/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts
 +++ b/src/lib/exporter/modernWebCodecsBackend.recovery.test.ts
-@@ -3,7 +3,12 @@ import { isWebCodecsEncoderFailure } from "./modernExportEncoderFailure";
+@@ -1,9 +1,15 @@
+ import { afterEach, describe, expect, it, vi } from "vitest";
++import * as displayName from "@/lib/appDisplayName";
+ import { isWebCodecsEncoderFailure } from "./modernExportEncoderFailure";
  import { finalizeExportAttempt } from "./modernExportFinalize";
  import { selectMp4Recovery } from "./modernExportRecovery";
  import { ModernExportSession } from "./modernExportSession";
@@ -52357,7 +52938,7 @@ index 5e30530..29cebe2 100644
  
  afterEach(() => vi.unstubAllGlobals());
  
-@@ -23,6 +28,51 @@ function session() {
+@@ -23,7 +29,79 @@ function session() {
  	});
  }
  
@@ -52387,9 +52968,12 @@ index 5e30530..29cebe2 100644
 +
 +	it("surfaces the thermal guidance when a touch encoder actually stalls", async () => {
 +		vi.stubGlobal("window", { __recordlyHost: {} });
++		const close = vi.fn();
++		vi.stubGlobal("VideoFrame", class { close = close; });
 +		vi.useFakeTimers();
 +		try {
 +			const state = session();
++			state.browser.renderer = { getCanvas: () => ({}) } as never;
 +			state.flow.webCodecsEncodeQueueLimit = 2;
 +			state.browser.encoder = {
 +				state: "configured",
@@ -52400,6 +52984,7 @@ index 5e30530..29cebe2 100644
 +			const rejected = expect(pending).rejects.toThrow(/thermal throttling/i);
 +			await vi.advanceTimersByTimeAsync(30_000);
 +			await rejected;
++			expect(close).toHaveBeenCalledOnce();
 +		} finally {
 +			vi.useRealTimers();
 +		}
@@ -52407,10 +52992,78 @@ index 5e30530..29cebe2 100644
 +});
 +
  describe("hardware encoder recovery classification", () => {
++	it("snapshots the drawing buffer before yielding under encoder pressure", async () => {
++		const state = session();
++		const canvas = { color: "red" };
++		const close = vi.fn();
++		vi.stubGlobal("VideoFrame", class {
++			color: string;
++			close = close;
++			constructor(source: typeof canvas) { this.color = source.color; }
++		});
++		const encode = vi.fn();
++		state.browser.renderer = { getCanvas: () => canvas } as never;
++		state.browser.encoder = { state: "configured", encodeQueueSize: 0, encode } as never;
++		state.flow.webCodecsEncodeQueueLimit = 1;
++		state.flow.encodeQueue = 1;
++		state.flow.waitForEncodeCapacity = async () => {
++			canvas.color = "black";
++			state.flow.encodeQueue = 0;
++		};
++		await encodeRenderedFrame(state, {}, 0, 33_333, 0);
++		expect(encode.mock.calls[0][0].color).toBe("red");
++		expect(close).toHaveBeenCalledOnce();
++	});
++
  	it("marks the real encoder callback and preserves the configured hardware path for recovery", async () => {
  		let callbacks!: VideoEncoderInit;
+ 		vi.stubGlobal(
+@@ -104,18 +182,21 @@ describe("hardware encoder recovery classification", () => {
+ 		expect(isWebCodecsEncoderFailure(failure)).toBe(true);
+ 		expect(close).toHaveBeenCalledOnce();
+ 	});
+-	it("marks a rejected hardware flush before any queued muxing or audio is finalized", async () => {
++	it.each(["flush error", "missing output"])("rejects %s before publishing or finalizing audio", async (reason) => {
+ 		const state = session();
+ 		const failure = new DOMException("Hardware encoder could not flush", "EncodingError");
++		const android = vi.spyOn(displayName, "androidDisplayName", "get").mockReturnValue("TapSwoop");
++		state.metrics.processedFrameCount = 90;
++		state.flow.chunkCount = 89;
+ 		state.browser.encoder = {
+ 			state: "configured",
+ 			flush: async () => {
+-				throw failure;
++				if (reason === "flush error") throw failure;
+ 			},
+ 		} as unknown as VideoEncoder;
+ 		const finalizeAudio = vi.fn(async () => ({ success: false }));
+-		await expect(
+-			finalizeExportAttempt(
++		try {
++			const error = await finalizeExportAttempt(
+ 				state,
+ 				{
+ 					buildLightningExportError: String,
+@@ -137,9 +218,13 @@ describe("hardware encoder recovery classification", () => {
+ 					shouldUseFfmpegAudioFallback: false,
+ 					shouldUsePitchPreservingFfmpegAudio: false,
+ 				},
+-			),
+-		).rejects.toBe(failure);
+-		expect(isWebCodecsEncoderFailure(failure)).toBe(true);
+-		expect(finalizeAudio).not.toHaveBeenCalled();
++			).catch((err: unknown) => err);
++			if (reason === "flush error") expect(error).toBe(failure);
++			else expect(error).toMatchObject({ message: "Encoder returned 89 of 90 frames" });
++			expect(isWebCodecsEncoderFailure(error)).toBe(true);
++			expect(finalizeAudio).not.toHaveBeenCalled();
++		} finally {
++			android.mockRestore();
++		}
+ 	});
+ });
 diff --git a/src/lib/exporter/modernWebCodecsBackend.ts b/src/lib/exporter/modernWebCodecsBackend.ts
-index 8976793..7014772 100644
+index 8976793..ef73802 100644
 --- a/src/lib/exporter/modernWebCodecsBackend.ts
 +++ b/src/lib/exporter/modernWebCodecsBackend.ts
 @@ -12,6 +12,24 @@ import {
@@ -52438,7 +53091,22 @@ index 8976793..7014772 100644
  
  type Hooks = Pick<ModernExportHooks, never>;
  
-@@ -47,13 +65,17 @@ export async function encodeRenderedFrame(
+@@ -26,13 +44,7 @@ type Session = Pick<
+ 	| "throwIfCancelled"
+ >;
+ 
+-export async function encodeRenderedFrame(
+-	session: Session,
+-	_hooks: Hooks,
+-	timestamp: number,
+-	frameDuration: number,
+-	frameIndex: number,
+-): Promise<void> {
++async function waitForCapacity(session: Session): Promise<void> {
+ 	let idleSince = getNowMs();
+ 	let previousBacklog = session.flow.getCurrentEncodeBacklog();
+ 	while (
+@@ -47,13 +59,25 @@ export async function encodeRenderedFrame(
  		const backlog = session.flow.getCurrentEncodeBacklog();
  		if (backlog < previousBacklog) idleSince = getNowMs();
  		if (getNowMs() - idleSince >= ENCODER_PROGRESS_TIMEOUT_MS) {
@@ -52447,21 +53115,33 @@ index 8976793..7014772 100644
  		}
  		previousBacklog = backlog;
  	}
++}
  
++export async function encodeRenderedFrame(
++	session: Session,
++	_hooks: Hooks,
++	timestamp: number,
++	frameDuration: number,
++	frameIndex: number,
++): Promise<void> {
  	session.throwIfCancelled();
 -	const canvas = session.browser.renderer!.getCanvas();
-+	// A WebGL canvas may be cleared after presentation; retain an immutable
-+	// frame rather than re-reading that canvas for repeated output timestamps.
++	// Snapshot synchronously after render. The WebGL drawing buffer is not
++	// preserved across presentation, including an await for encoder capacity.
 +	const canvas = session.browser.reuseComposite
 +		? session.browser.heldComposite!
 +		: session.browser.renderer!.getCanvas();
  
  	// @ts-expect-error - colorSpace not in TypeScript definitions but works at runtime
  	const exportFrame = new VideoFrame(canvas, {
-@@ -63,6 +85,10 @@ export async function encodeRenderedFrame(
+@@ -63,6 +87,14 @@ export async function encodeRenderedFrame(
  	});
  
  	try {
++		if (session.flow.getCurrentEncodeBacklog() >= session.flow.webCodecsEncodeQueueLimit) {
++			await waitForCapacity(session);
++			session.throwIfCancelled();
++		}
 +		if (session.browser.cacheComposite && !session.browser.reuseComposite) {
 +			session.browser.heldComposite?.close();
 +			session.browser.heldComposite = exportFrame.clone();
@@ -52469,7 +53149,38 @@ index 8976793..7014772 100644
  		if (session.browser.encoder && session.browser.encoder.state === "configured") {
  			session.metrics.peakEncodeQueueSize = Math.max(
  				session.metrics.peakEncodeQueueSize,
-@@ -107,6 +133,7 @@ export async function initializeEncoder(
+@@ -70,21 +102,23 @@ export async function encodeRenderedFrame(
+ 				session.flow.encodeQueue,
+ 			);
+ 			session.flow.encodeQueue++;
+-			session.browser.encoder.encode(exportFrame, {
+-				keyFrame: frameIndex % Math.max(session.flow.keyFrameInterval, 1) === 0,
+-			});
++			try {
++				session.browser.encoder.encode(exportFrame, {
++					keyFrame: frameIndex % Math.max(session.flow.keyFrameInterval, 1) === 0,
++				});
++			} catch (error) {
++				throw markWebCodecsEncoderFailure(error);
++			}
+ 			session.metrics.peakEncodeQueueSize = Math.max(
+ 				session.metrics.peakEncodeQueueSize,
+ 				session.browser.encoder.encodeQueueSize,
+ 				session.flow.encodeQueue,
+ 			);
+ 		} else {
+-			console.warn(
+-				`[Frame ${frameIndex}] Encoder not ready! State: ${session.browser.encoder?.state}`,
++			throw markWebCodecsEncoderFailure(
++				new Error(`Encoder not ready at frame ${frameIndex}: ${session.browser.encoder?.state}`),
+ 			);
+ 		}
+-	} catch (error) {
+-		throw markWebCodecsEncoderFailure(error);
+ 	} finally {
+ 		exportFrame.close();
+ 	}
+@@ -107,6 +141,7 @@ export async function initializeEncoder(
  	session.flow.pendingMuxing = Promise.resolve();
  	session.flow.chunkCount = 0;
  	let videoDescription: Uint8Array | undefined;
@@ -52477,7 +53188,7 @@ index 8976793..7014772 100644
  
  	const encoderCandidates = getEncoderCandidates(session, hooks);
  	const latencyModePreferences = getPreferredWebCodecsLatencyModes(session.config.encodingMode);
-@@ -182,6 +209,11 @@ export async function initializeEncoder(
+@@ -182,6 +217,11 @@ export async function initializeEncoder(
  			session.flow.notifyEncodeCapacityAvailable();
  		},
  	});
@@ -52489,7 +53200,17 @@ index 8976793..7014772 100644
  
  	const baseConfig: Omit<VideoEncoderConfig, "codec" | "hardwareAcceleration" | "latencyMode"> = {
  		width: session.config.width,
-@@ -241,6 +273,7 @@ export async function initializeEncoder(
+@@ -211,6 +251,9 @@ export async function initializeEncoder(
+ 					latencyMode,
+ 					reason: error instanceof Error ? error.message : String(error),
+ 				});
++				// Match the dimension probe on WebViews which reject an
++				// unsupported config rather than returning supported: false.
++				if (isTouchHost()) continue;
+ 				throw error;
+ 			}
+ 			if (support.supported) {
+@@ -241,6 +284,7 @@ export async function initializeEncoder(
  					hardwareEncoder: "not-exposed-by-webcodecs",
  				};
  				session.metrics.diagnosticMuxer = "mediabunny";
@@ -52498,13 +53219,35 @@ index 8976793..7014772 100644
  					route: "webcodecs",
  					status: "selected",
 diff --git a/src/lib/exporter/mp4Support.test.ts b/src/lib/exporter/mp4Support.test.ts
-index e09f3c2..73f2d7b 100644
+index e09f3c2..3438134 100644
 --- a/src/lib/exporter/mp4Support.test.ts
 +++ b/src/lib/exporter/mp4Support.test.ts
-@@ -98,6 +98,30 @@ describe("high-resolution MP4 support", () => {
+@@ -1,4 +1,5 @@
+ import { afterEach, describe, expect, it, vi } from "vitest";
++import * as displayName from "@/lib/appDisplayName";
+ 
+ import { getOrderedSupportedMp4EncoderCandidates, probeSupportedMp4Dimensions } from "./mp4Support";
+ 
+@@ -98,6 +99,46 @@ describe("high-resolution MP4 support", () => {
  			}),
  		).toMatchObject({ width: 2160, height: 3840, capped: false });
  	});
++	it("keeps portrait dimensions on Android if only the fallback latency is supported", async () => {
++		const android = vi.spyOn(displayName, "androidDisplayName", "get").mockReturnValue("TapSwoop");
++		try {
++			const probe = vi.fn(async (config: VideoEncoderConfig) => ({
++				supported: config.latencyMode === "realtime", config,
++			}));
++			vi.stubGlobal("VideoEncoder", { isConfigSupported: probe });
++			const result = await probeSupportedMp4Dimensions({
++				width: 870, height: 1920, frameRate: 60, encodingMode: "fast", getBitrate: () => 5_656_854,
++			});
++			expect(result).toMatchObject({ width: 870, height: 1920, capped: false });
++			expect(probe.mock.calls.map(([c]) => c.latencyMode)).toEqual(["quality", "realtime"]);
++		} finally {
++			android.mockRestore();
++		}
++	});
 +	it("probes with the latency preference of the chosen encoding mode", async () => {
 +		const probe = vi.fn(async (config: VideoEncoderConfig) => ({
 +			supported: true,
@@ -52533,17 +53276,18 @@ index e09f3c2..73f2d7b 100644
  		vi.stubGlobal("VideoEncoder", {
  			isConfigSupported: async (config: VideoEncoderConfig) => ({
 diff --git a/src/lib/exporter/mp4Support.ts b/src/lib/exporter/mp4Support.ts
-index b5a6e88..a1ca29a 100644
+index b5a6e88..3968a5e 100644
 --- a/src/lib/exporter/mp4Support.ts
 +++ b/src/lib/exporter/mp4Support.ts
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +import { getPreferredWebCodecsLatencyModes } from "./exportTuning";
++import { androidDisplayName } from "@/lib/appDisplayName";
 +import type { ExportEncodingMode } from "./types";
 +
  export const DEFAULT_MP4_CODEC = "avc1.640033";
  export const MP4_CODEC_FALLBACK_LIST = [
  	DEFAULT_MP4_CODEC,
-@@ -26,6 +29,7 @@ type ResolveMp4EncoderPathOptions = {
+@@ -26,6 +30,7 @@ type ResolveMp4EncoderPathOptions = {
  	frameRate: number;
  	bitrate: number;
  	codec?: string;
@@ -52551,7 +53295,7 @@ index b5a6e88..a1ca29a 100644
  };
  
  type ProbeSupportedMp4DimensionsOptions = {
-@@ -33,6 +37,7 @@ type ProbeSupportedMp4DimensionsOptions = {
+@@ -33,6 +38,7 @@ type ProbeSupportedMp4DimensionsOptions = {
  	height: number;
  	frameRate: number;
  	codec?: string;
@@ -52559,7 +53303,7 @@ index b5a6e88..a1ca29a 100644
  	getBitrate: (width: number, height: number) => number;
  };
  
-@@ -43,9 +48,15 @@ function normalizeEvenDimension(value: number): number {
+@@ -43,9 +49,15 @@ function normalizeEvenDimension(value: number): number {
  	return Math.max(2, Math.floor(value / 2) * 2);
  }
  
@@ -52575,19 +53319,53 @@ index b5a6e88..a1ca29a 100644
  		options.width,
  		options.height,
  		options.frameRate,
-@@ -141,7 +152,10 @@ export async function resolveSupportedMp4EncoderPath(
+@@ -135,30 +147,34 @@ export async function resolveSupportedMp4EncoderPath(
+ 		return cachedResult;
+ 	}
+ 
++	const modes = getPreferredWebCodecsLatencyModes(resolveProbeEncodingMode(options.encodingMode));
+ 	const baseConfig: Omit<VideoEncoderConfig, "hardwareAcceleration"> = {
+ 		codec,
+ 		width,
  		height,
  		bitrate: options.bitrate,
  		framerate: options.frameRate,
 -		latencyMode: "quality",
-+		// Probe the latency the chosen encoding mode will actually encode with.
-+		latencyMode: getPreferredWebCodecsLatencyModes(
-+			resolveProbeEncodingMode(options.encodingMode),
-+		)[0],
  		bitrateMode: "variable",
  	};
  
-@@ -175,6 +189,7 @@ export async function probeSupportedMp4Dimensions(
+ 	// Try the same codec paths as the exporter before reducing resolution.
+ 	// A level 5.1 rejection at 4K/60 must not silently shrink the output.
+ 	for (const candidate of getOrderedSupportedMp4EncoderCandidates({ codec })) {
+-		try {
+-			const support = await VideoEncoder.isConfigSupported({
+-				...baseConfig,
+-				...candidate,
+-			});
+-			if (support.supported) {
+-				encoderSupportCache.set(cacheKey, candidate);
+-				return candidate;
++		// Match Android's encoder fallback order before capping dimensions.
++		for (const latencyMode of androidDisplayName ? modes : [modes[0]]) {
++			try {
++				const support = await VideoEncoder.isConfigSupported({
++					...baseConfig,
++					...candidate,
++					latencyMode,
++				});
++				if (support.supported) {
++					encoderSupportCache.set(cacheKey, candidate);
++					return candidate;
++				}
++			} catch {
++				// Some platforms throw for unsupported codec profiles; try the next path.
+ 			}
+-		} catch {
+-			// Some platforms throw for unsupported codec profiles; try the next path.
+ 		}
+ 	}
+ 
+@@ -175,6 +191,7 @@ export async function probeSupportedMp4Dimensions(
  	const requestedBitrate = options.getBitrate(normalizedWidth, normalizedHeight);
  	const dimensionCacheKey = [
  		codec,
@@ -52595,7 +53373,7 @@ index b5a6e88..a1ca29a 100644
  		normalizedWidth,
  		normalizedHeight,
  		options.frameRate,
-@@ -192,6 +207,7 @@ export async function probeSupportedMp4Dimensions(
+@@ -192,6 +209,7 @@ export async function probeSupportedMp4Dimensions(
  		frameRate: options.frameRate,
  		bitrate: requestedBitrate,
  		codec,
@@ -52603,7 +53381,7 @@ index b5a6e88..a1ca29a 100644
  	});
  
  	if (directPath) {
-@@ -219,6 +235,7 @@ export async function probeSupportedMp4Dimensions(
+@@ -219,6 +237,7 @@ export async function probeSupportedMp4Dimensions(
  			frameRate: options.frameRate,
  			bitrate: options.getBitrate(candidateDimensions.width, candidateDimensions.height),
  			codec,
@@ -52612,7 +53390,7 @@ index b5a6e88..a1ca29a 100644
  
  		if (candidatePath) {
 diff --git a/src/lib/exporter/muxer.ts b/src/lib/exporter/muxer.ts
-index 54e551c..84d71b0 100644
+index 54e551c..2624dd1 100644
 --- a/src/lib/exporter/muxer.ts
 +++ b/src/lib/exporter/muxer.ts
 @@ -9,6 +9,7 @@ import {
@@ -52623,7 +53401,36 @@ index 54e551c..84d71b0 100644
  
  /**
   * Chunk boundary used by both the mediabunny StreamTarget and the IPC writer.
-@@ -82,6 +83,7 @@ export class VideoMuxer {
+@@ -16,7 +17,9 @@ import type { ExportConfig } from "./types";
+  * low — large enough that a 35-minute 1080p export only produces a few hundred
+  * writes across the renderer/main boundary.
+  */
+-const EXPORT_STREAM_CHUNK_BYTES = 16 * 1024 * 1024;
++// Android sends a fetch body, not Electron IPC. Smaller writes bound both
++// muxer storage and the transient network copy during long recordings.
++const EXPORT_STREAM_CHUNK_BYTES = (androidDisplayName ? 2 : 16) * 1024 * 1024;
+ 
+ type IpcStreamSink = {
+ 	readonly streamId: string;
+@@ -39,13 +42,10 @@ async function writeIpcExportStream(
+ 	position: number,
+ 	chunk: Uint8Array,
+ ): Promise<void> {
+-	// Mediabunny owns the underlying buffer for the lifetime of the call, so we
+-	// copy the bytes before crossing the IPC boundary — ipcRenderer.invoke uses
+-	// a structured clone under the hood and the original buffer can be reused
+-	// by the muxer immediately after await returns.
+-	const copy = new Uint8Array(chunk.byteLength);
+-	copy.set(chunk);
+-	const result = await window.electronAPI!.writeExportStreamChunk(streamId, position, copy);
++	// Android's fetch takes a snapshot of the view, and this sink awaits the
++	// response before Mediabunny can reuse it. Keep the detached IPC copy on desktop.
++	const bytes = androidDisplayName ? chunk : new Uint8Array(chunk);
++	const result = await window.electronAPI!.writeExportStreamChunk(streamId, position, bytes);
+ 	if (!result.success) {
+ 		throw new Error(result.error || "Failed to write export chunk");
+ 	}
+@@ -82,6 +82,7 @@ export class VideoMuxer {
  	private videoSource: EncodedVideoPacketSource | null = null;
  	private audioSource: EncodedAudioPacketSource | null = null;
  	private hasAudio: boolean;
@@ -52631,7 +53438,7 @@ index 54e551c..84d71b0 100644
  	private target: MediabunnyTarget | null = null;
  	private config: ExportConfig;
  	private mode: MuxerTargetMode;
-@@ -158,6 +160,7 @@ export class VideoMuxer {
+@@ -158,6 +159,7 @@ export class VideoMuxer {
  
  		const packet = EncodedPacket.fromEncodedChunk(chunk);
  		await this.audioSource.add(packet, meta);
@@ -52639,7 +53446,7 @@ index 54e551c..84d71b0 100644
  	}
  
  	async finalize(): Promise<MuxerFinalizeResult> {
-@@ -165,6 +168,11 @@ export class VideoMuxer {
+@@ -165,6 +167,11 @@ export class VideoMuxer {
  			throw new Error("Muxer not initialized");
  		}
  
@@ -52884,7 +53691,7 @@ index dcdcfd7..4359375 100644
  	}
  }
 diff --git a/src/lib/exporter/streamingDecodeAttempt.ts b/src/lib/exporter/streamingDecodeAttempt.ts
-index 15320d0..081d16d 100644
+index 15320d0..ec02a3a 100644
 --- a/src/lib/exporter/streamingDecodeAttempt.ts
 +++ b/src/lib/exporter/streamingDecodeAttempt.ts
 @@ -1,4 +1,5 @@
@@ -52901,7 +53708,17 @@ index 15320d0..081d16d 100644
  	const effectiveVideoDuration = getEffectiveVideoStreamDurationSeconds({
  		duration: context.metadata.duration,
  		streamDuration: context.metadata.streamDuration,
-@@ -335,11 +337,19 @@ export async function decodeVideoStreamAttempt(
+@@ -150,6 +152,9 @@ export async function decodeVideoStreamAttempt(
+ 			notifyBackpressureProgress();
+ 		},
+ 	});
++	// Reordered H.264 can consume packets before producing a picture. A
++	// full input queue must not wait exclusively for an output callback.
++	context.decoder.ondequeue = notifyBackpressureProgress;
+ 	try {
+ 		context.decoder.configure(preferredDecoderConfig);
+ 	} catch (error) {
+@@ -335,11 +340,19 @@ export async function decodeVideoStreamAttempt(
  				);
  			}
  
@@ -52926,7 +53743,7 @@ index 15320d0..081d16d 100644
  			const frameTimeSec: number =
  				lastDecodedFrameSec === null
  					? normalizedFrameTimeSec
-@@ -384,8 +394,14 @@ export async function decodeVideoStreamAttempt(
+@@ -384,8 +397,14 @@ export async function decodeVideoStreamAttempt(
  				continue;
  			}
  
@@ -52944,7 +53761,7 @@ index 15320d0..081d16d 100644
  				const segmentFrameCount = segmentOutputFrameCounts[segmentIdx];
  				if (segmentFrameIndex >= segmentFrameCount) {
 diff --git a/src/lib/exporter/streamingDecoder.test.ts b/src/lib/exporter/streamingDecoder.test.ts
-index 32c2dcb..db6bddb 100644
+index 32c2dcb..9a4702e 100644
 --- a/src/lib/exporter/streamingDecoder.test.ts
 +++ b/src/lib/exporter/streamingDecoder.test.ts
 @@ -1,4 +1,5 @@
@@ -52953,7 +53770,55 @@ index 32c2dcb..db6bddb 100644
  import {
  	buildVideoDecodeFailure,
  	getDecodedFrameStartupOffsetUs,
-@@ -729,6 +730,26 @@ describe("StreamingVideoDecoder decode failures", () => {
+@@ -568,10 +569,7 @@ describe("StreamingVideoDecoder decode failures", () => {
+ 		for (const close of closes) expect(close).toHaveBeenCalledTimes(1);
+ 	});
+ 
+-	it.each([
+-		false,
+-		true,
+-	])("wakes cancellation while waiting for %s (false: demux read, true: decoder backpressure)", async (backpressure) => {
++	it.each([false, true])("wakes on dequeue without output and cancels cleanly (backpressure: %s)", async (backpressure) => {
+ 		let readStarted!: () => void;
+ 		const started = new Promise<void>((resolve) => {
+ 			readStarted = resolve;
+@@ -591,13 +589,18 @@ describe("StreamingVideoDecoder decode failures", () => {
+ 				}),
+ 		);
+ 		const closed = vi.fn();
++		let waiting: WaitingDecoder | undefined;
++		let submitted = 0;
+ 		class WaitingDecoder {
+ 			state = "unconfigured";
+ 			decodeQueueSize = 0;
++			ondequeue: (() => void) | null = null;
+ 			configure() {
+ 				this.state = "configured";
++				waiting = this;
+ 			}
+ 			decode() {
++				submitted++;
+ 				this.decodeQueueSize++;
+ 			}
+ 			async flush() {}
+@@ -614,8 +617,16 @@ describe("StreamingVideoDecoder decode failures", () => {
+ 		await started;
+ 		// Let the producer reach its queue wait and the consumer await a frame.
+ 		for (let i = 0; i < 10; i++) await Promise.resolve();
++		if (backpressure) {
++			// A decoder may accept a reordered packet without emitting a picture.
++			expect(submitted).toBe(2);
++			waiting!.decodeQueueSize--;
++			waiting!.ondequeue?.();
++			for (let i = 0; i < 10; i++) await Promise.resolve();
++		}
+ 		decoder.cancel();
+ 		await completion;
++		expect(submitted).toBe(backpressure ? 3 : 0);
+ 		expect(readerCancelled).toHaveBeenCalledTimes(1);
+ 		expect(closed).toHaveBeenCalledTimes(1);
+ 		expect(onFrame).not.toHaveBeenCalled();
+@@ -729,6 +740,26 @@ describe("StreamingVideoDecoder decode failures", () => {
  		for (const close of closes) expect(close).toHaveBeenCalledTimes(1);
  	});
  
@@ -52980,7 +53845,7 @@ index 32c2dcb..db6bddb 100644
  	it.each([
  		0, 5,
  	])("seeks a sample window without losing source PTS (media start %s)", async (mediaStart) => {
-@@ -937,6 +958,43 @@ describe("StreamingVideoDecoder decode failures", () => {
+@@ -937,6 +968,43 @@ describe("StreamingVideoDecoder decode failures", () => {
  			expect(beyondDuration).toEqual([]);
  		}
  	});
@@ -54362,10 +55227,10 @@ index c3177a7..ade7b96 100644
 +}
 diff --git a/vite.android.config.mjs b/vite.android.config.mjs
 new file mode 100644
-index 0000000..95c4c27
+index 0000000..f43444d
 --- /dev/null
 +++ b/vite.android.config.mjs
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,81 @@
 +/**
 + * Android renderer build. Upstream's production recorder requires a cloud
 + * session, which this sideloaded offline app cannot obtain. Keep upstream's
@@ -54405,6 +55270,23 @@ index 0000000..95c4c27
 +		},
 +		plugins: [
 +			...(config.plugins ?? []),
++			{
++				name: "android-pixi-batch-ownership",
++				enforce: "pre",
++				transform(code, id) {
++					if (!id.endsWith("/pixi.js/lib/rendering/batcher/shared/Batcher.mjs")) {
++						return null;
++					}
++					// Pixi 8.14 begin() returns the last draw list to a shared pool,
++					// but the backing array can still have a tail from a longer list
++					// (e.g. a tap ring). Returning those slots again at destroy()
++					// aliases the mask and video draws in subsequent exports.
++					const release = "i < this.batches.length; i++) {\n      returnBatchToPool(this.batches[i]);";
++					const source = code.replace(/\r\n/g, "\n");
++					if (!source.includes(release)) this.error("Recheck Pixi batch ownership after upgrading.");
++					return { code: source.replace(release, release.replace("this.batches.length", "this.batchIndex")), map: null };
++				},
++			},
 +			{
 +				name: "android-pixi-stencil-storage",
 +				enforce: "pre",

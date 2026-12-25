@@ -1028,6 +1028,10 @@ class ProjectStore(
         (root.listFiles() ?: emptyArray())
             .filter { it.isFile && it.name.endsWith(BODY_SUFFIX) }
 
+    /** Number of saved projects (bodies) currently in the library. */
+    @Synchronized
+    fun libraryCount(): Int = projectFiles().size
+
     private fun protectedSourcePaths(protectedSources: JSONArray?): MutableSet<String> {
         val preserved = mutableSetOf<String>()
         if (protectedSources == null) return preserved

@@ -55,7 +55,8 @@ The Android build runs the upstream Recordly renderer from
   across continuous splits and offline audio mixing with measured encoder delay
 - Android-only Vite transform for Pixi 8.14: allocate stencil storage before
   attaching it so filtered screen layers remain visible on Intel emulators
-- touch settings surface (no taskbar/updates/shortcuts/account on Android)
+- touch settings surface (no taskbar/updates/shortcuts; Account tab added for
+  in-app account deletion under Settings → Account)
 - no paid-tier Upgrade entry points anywhere (export menu and its caption
   gate, dashboard/editor headers, account plan card)
 - support/feedback address is the maintainer's Gmail in the feedback

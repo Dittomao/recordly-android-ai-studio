@@ -416,21 +416,58 @@ treating the API level as the gate.
   closes in the foreground. The app persists one review attempt per install.
   Existing installs use the first qualifying export observed by this feature.
   Google Play can suppress the review card, so telemetry tracks the request.
-- Firebase (Android only): the native side owns auth and analytics because
-  the renderer's loopback origin changes per launch. Kotlin initializes
-  Firebase manually from public client identifiers in
-  `android/local.properties` (`tapswoop.firebaseApiKey`,
-  `tapswoop.firebaseApplicationId`, `tapswoop.firebaseProjectId`,
-  `tapswoop.googleWebClientId` — no `google-services.json`, no secrets in the
-  repo; the Google OAuth secret stays in the Firebase console). Blank values
-  keep Firebase inert. The bridge gains five Android-only methods
-  (`getFirebaseConfig`, `getAuthUser`, `googleSignIn`, `authSignOut`,
-  `logAnalyticsEvent`, allowlisted in `scripts/check-parity.mjs`). Desktop
-  keeps the upstream Supabase auth untouched. Firebase Analytics automatic
-  events (first_open, session_start) plus renderer events (`app_opened`,
-  `onboarding_step/completed`, `signin_completed`, `feature_used`) supply
-  DAU/retention and per-feature usage in GA4; events carry coarse buckets
-  only, never file names or content.
+- Firebase (Android only): the native side owns auth, analytics, Crashlytics
+  and Firestore feedback because the renderer's loopback origin changes per
+  launch. Gradle applies `com.google.gms.google-services` 4.6.0 and
+  `com.google.firebase.crashlytics` 3.0.8; `app/google-services.json`
+  (release) and `app/src/debug/google-services.json` (debug package mapped to
+  the production mobile SDK app ID) generate the `google_app_id`,
+  `google_api_key`, `project_id` and `gcm_defaultSenderId` resources, so
+  `FirebaseInitProvider` initializes the default FirebaseApp and Crashlytics
+  before `MainActivity`. Public client identifiers remain in
+  env/local.properties/gradle.properties for BuildConfig and manual
+  `FirebaseHost` use (`tapswoop.firebaseApiKey`,
+  `tapswoop.firebaseApplicationId`, `tapswoop.firebaseApplicationIdDebug`,
+  `tapswoop.firebaseProjectId`, `tapswoop.googleWebClientId`). Crashlytics
+  captures fatal/ANR/non-fatal reports with custom keys and breadcrumbs
+  (`AppAnalytics.kt`, `NativeBridge.kt`); `:app:assembleRelease` uploads the
+  release mapping via `uploadCrashlyticsMappingFileRelease` (check
+  [docs/ANALYTICS.md](ANALYTICS.md#crashlytics--in-app-diagnostics-2026-12-25)).
+  Debug-only `--ez tapswoop.crashTest true` / `--ez tapswoop.nonFatalTest true`
+  launch extras exercise both paths. The bridge exposes Android-only
+  `getFirebaseConfig`, `getAuthUser`, `googleSignIn`, `authSignOut`,
+  `logAnalyticsEvent` and `submitFeedback` (allowlisted in
+  `scripts/check-parity.mjs`). Desktop keeps the upstream Supabase auth
+  untouched. Debug and release both report to the production **TapSwoop**
+  Firebase Android app (`tapswoop.firebaseApplicationIdDebug` defaults to the
+  same ID), so debug installs no longer land only under the separate "TapSwoop
+  Debug" GA4 stream; `build_type` separates them. Automatic
+  `first_open`/`session_start`/`user_engagement` plus native `app_open`,
+  `project_created`/`project_saved`/`project_opened`/`project_deleted`,
+  `recording_started`/`recording_completed`/`recording_failed`/`recording_canceled`,
+  `export_started`/`export_render_finished`/`export_completed`/`export_failed`,
+  `recording_appended`, `auto_captions_started`/`completed`/`failed`,
+  `auth_signed_out`, `compatibility_error`, `renderer_process_gone`,
+  `app_crash`, `user_feedback_submitted`, plus `editor_ready`, onboarding,
+  sign-in and feature-use renderer events; strings are sanitized and carry
+  coarse buckets only. The event/property schema, GA4 custom definitions to
+  register and KPI recipes are in [docs/ANALYTICS.md](ANALYTICS.md). Unified in-app feedback
+  (`FeedbackService`) always logs `user_feedback_submitted` and writes the full
+  record to Firestore `/feedback/{id}` (`firebase-blueprint.json`, write-only
+  rules in `firestore.rules`): signed-in users write under their own uid,
+  guests get an on-demand Firebase anonymous account (Anonymous provider
+  enabled in the console). The first-export avatar popup and the account-menu /
+  settings feedback entries share one black slider sheet (avatar, satisfaction
+  slider, optional 500-character note; `source` is `first_export_popup` or
+  `settings`); the note is optional whenever a rating is sent, in both
+  `FeedbackService` and the deployed `firestore.rules`, so a rating-only
+  account-menu submission is stored. Typed feedback notes also attach the
+  renderer's redacted diagnostics bundle: `includeDiagnostics`,
+  `diagnosticsSummary` (<= 1,000 chars) and `bugReport` (the
+  `tapswoop-bug-report` JSON, capped at 280,000 chars) are stored in a
+  `bugReport` field on the Firestore document (rules allow up to 300,000;
+  deployed 2026-12-25). Rating-only sends stay diagnostics-free. Firestore
+  uses a persistent cache so offline writes queue.
 - Phone-first dashboard. The 192 px navigation column became a drawer opened
   from the header, leaving the project card the full viewport width.
 - Settings persistence; cursor telemetry sidecar read/write.
@@ -550,10 +587,20 @@ most every 100 ms. Export diagnostics include the audio processing time.
 
 ### Google Play submission
 
-- The app currently targets API 35. As of November 2026,
-  [new phone apps must target API 36 or higher](https://support.google.com/googleplay/android-developer/answer/11926878).
-  Recheck the requirement at submission and test capture on a release build.
-- Keep the per-session Android screen-capture consent. Declare the
+- The app targets API 36 (Android 16), meeting the
+  [Play requirement for new phone apps](https://support.google.com/googleplay/android-developer/answer/11926878)
+  (updated 2026-12-25). Debug/Android 16 checks pass with targetSdk 36
+  (see Verification below); re-run the smoke test on the signed release/AAB.
+  Release signing reads the upload keystore from ignored `local.properties`
+  (`tapswoop.uploadStoreFile` / `uploadStorePassword` / `uploadKeyAlias` /
+  `uploadKeyPassword`) or `TAPSWOOP_UPLOAD_*` env vars; `:app:bundleRelease`
+  produces the signed AAB. The upload key SHA-1 and SHA-256 are registered on
+  the Firebase production app and `google-services.json` refreshed. Add the
+  Play App Signing SHA-1 to Firebase after Play App Signing setup/first upload.
+  Release R8 needs `app/proguard-rules.pro`'s ComponentRegistrar constructor
+  keep rule (verified: release Crashlytics initializes and uploads fatal and
+  non-fatal test events).
+  Keep the per-session Android screen-capture consent. Declare the
   [`mediaProjection` and `microphone` foreground-service use](https://support.google.com/googleplay/android-developer/answer/13392821)
   in Play Console.
 - Tap-based auto-zoom uses `AccessibilityService`, not an accessibility tool
@@ -566,6 +613,75 @@ most every 100 ms. Export diagnostics include the audio processing time.
   with privacy settings unchanged. See the [Nord 5 comparison procedure](../docs/MOTION-PARITY.md#next-systemui-capture-check).
 
 ## Verification
+
+### targetSdk 36 on Android 16 (2026-12-25)
+
+- `compileSdk`/`targetSdk` set to 36 (see Play submission above). Debug and
+  release merged manifests report `targetSdkVersion="36"`; 314 JVM tests,
+  `assembleDebug`, `assembleRelease` (R8 + lint-vital + Crashlytics mapping
+  upload), bridge 34/34, strict parity and patch reverse-check all pass.
+- Nord 5 (Android 16) checks on the targetSdk 36 debug build:
+  `verify-cut-room-chrome.mjs` (system bars in light/dark and Back);
+  `verify-predictive-back.mjs --phone` (left-edge peek, cancel, right-edge
+  commit); `verify-audio-export.mjs --phone --motion` (1920x1920 H.264 60 fps,
+  240 frames, AAC, 113 changed frames; the harness now reloads back to the
+  editor and reads the size from the export sheet, whose device destination
+  row is optional); `verify-camera-track.mjs` normal and `CAMERA_PAUSE=1`
+  (1280x720 webcam track, rotation 90, joined pause/resume parts, editor
+  overlay ready). The camera harness handles Android 16's "Cast" consent
+  button and retries a bridge stop that reports "No screen recording is
+  active".
+- Fixed the camera-track loss race exposed by these checks: Sileo's overlay
+  hide during `FINALIZING` used `CaptureSession.isRecording()` (false once
+  stop begins) and posted `CameraBubble.stop()` before the service's camera
+  segment stop. `CaptureSession.isRecordingOrFinalizing()` now keeps the
+  bubble alive until the service stops the last camera segment.
+
+### Android MP4 picture integrity and export load (2026-12-25)
+
+- Snapshot the WebGL canvas into a `VideoFrame` **before** waiting for
+  encoder capacity. A presentation can clear an unpreserved drawing buffer.
+  The four-second Fast/60 fixture reproduced 14 blank frames at 14 forced
+  waits before this change. A second, independent failure removed the screen
+  behind a tap on repeated exports. Pixi 8.14 returned stale batches twice
+  on teardown; `vite.android.config.mjs` now returns only the active range
+  (see [Pixi #11780](https://github.com/pixijs/pixijs/pull/11780)). Recheck
+  this guarded build transform when updating Pixi. Do not clear the global
+  Pixi pool while the editor preview is live.
+- The Android WebCodecs path prefers file encoding (`latencyMode: quality`)
+  for every preset. This is independent of the selected bitrate, GOP,
+  resolution and frame rate. Probe and initialization both allow the
+  realtime fallback on devices that require it. After flush, a chunk count
+  different from the submitted frame count fails the modern attempt before
+  publication; hardware encoder failures can retry in software.
+- The decoder wakes on input dequeue even before reordered pictures arrive.
+  Android requests 8 input and 8 pending frames, keeps the 24-frame encoder
+  limit, allows accelerated screen staging and sends 2 MiB stream writes
+  without an extra JS copy. On repeated source frames the compositor still
+  advances camera and tap time. It can reuse an immutable picture only for
+  identical clean holds, never through motion, blur, visible pulses or
+  their first clean frame. Gaps, webcam, video backgrounds, annotations
+  (including redactions) and captions bypass this optimization.
+- `dev/verify-export-frames.mjs --pressure --matrix` in Chrome passed at
+  576×1280 and 864×1920: 18 exports, 2,736 H.264 frames, 162 simulated
+  waits, no missing screen or black frames. This is a synthetic visual
+  check, not a Nord 5 hardware measurement. A separate five-minute
+  sparse Fast/60 soak in desktop Chrome produced all 18,000 frames in
+  about 129 s, reusing 15,285 identical held pictures and showing no
+  blank frames; that mainly proves the encoder, not phone speed. The
+  same packaged exporter also ran inside the API 37 emulator's Android
+  WebView: Fast/60, Balanced/30 and Quality/24 each produced exact
+  constant-rate H.264 at 576×1280 with no black frames. The emulator
+  rejected every hardware encoder candidate and used software AVC, so
+  those timings (about 12.5/7.6/7.6 s for 4 s) are not a phone estimate;
+  the Nord 5 still needs its own run with the phone connected.
+- Decorative export animation and feedback avatar paints are capped around
+  30 fps and stop while hidden. This does not cap video frames. In a
+  simulated 120 Hz browser run, steady avatar draws fell from 119.7 to
+  30.3/s and moving progress SVG attribute writes from 1,082 to 181/s.
+  These injected controls live in the checked-in `EditorWindow` asset, not
+  upstream. Build upstream in isolation and preserve the asset-only UI when
+  integrating renderer changes on this branch.
 
 ### Recording load (2026-12-18)
 
@@ -1251,6 +1367,44 @@ Android logs: `adb logcat -s Recordly RecordlyWeb RecordlyServer NativeBridge`.
 
 ### Feedback mail handoff (2026-12-17)
 
+> Historical: the current Android feedback surfaces use the native `submitFeedback` / `FeedbackService` path described under the Firebase bullet above (Analytics + Firestore). The account menu and the first-export avatar popup share the same slider sheet (avatar, rating slider, optional note), with a black card/backdrop. `sendFeedbackEmail` remains as the legacy mail-app handoff helper.
+>
+> Update (2026-12-25): the account-menu sheet's note field is now the
+> PaperPlaneNote stage — the letter folds into a paper plane whose
+> flight and "Sent to the TapSwoop team" toast replace the old plain
+> textarea. The satisfaction slider above it is unchanged, and Send
+> (button or Enter) submits slider rating + note together through the
+> same `submitFeedback` Firebase path; a failed send returns to the
+> composer with the text preserved and no Sent toast. Empty notes still
+> submit rating-only through the sheet's bottom **Send feedback** button
+> (the extra pill was removed). The first-export avatar dock opens the
+> same shared `tsFeedbackSheet` (title "How was your first export?",
+> source `first_export_popup`); its rating is still saved first under
+> `tapswoop.firstExportFeedbackRating.v1` with `firstExport: true`, and
+> the dock fires strictly once via `tapswoop.firstExportFeedbackShown.v1`.
+>
+> Phone layout (after first-round feedback that the stage looked like a
+> boxed mini-player): the stage is transparent (no border/radius/slot
+> backdrop) and the composer fills it like the original note field;
+> hint is "Enter to send" and Enter ignores IME composition. The morph
+> and flight SVG layers are CSS-scaled 1.55× about the plane launch
+> point (50.08% / 45.88%) with a pre-transform `clip-path` keeping the
+> rising letter clipped at the "On its way…" bar, so the letter rises
+> larger from behind that bar and the plane crosses the phone and exits
+> the screen edges before the toast. The footer, toast and composer
+> share the slot width; actions and close stay above the flight; hidden
+> toast/composer use `visibility` via the stage's `data-plane` state so
+> they are not focusable or read by TalkBack. On touch devices the
+> sheet opens without auto-focusing the note field (the soft keyboard
+> would otherwise cover the action row immediately); desktop focus is
+> kept. Verified on the API 37 emulator and the Nord 5 WebView with a
+> stubbed `submitFeedback` (no real writes): single payload
+> `{source:"settings", ratingScore, ratingLabel, note}` exactly once,
+> flight SVG bounds extend past the 360 px viewport edges, and
+> `scrollWidth == innerWidth` throughout. Frames and invariants are
+> recorded under `%TEMP%/opencode/feedback-v2-frames/` during the pass
+> (not committed).
+
 Android feedback goes to the maintainer's Gmail
 (`neerubhavidittomao@gmail.com`) through the device's own mail app; the
 desktop Supabase path is untouched. `NativeBridge.sendFeedbackEmail`
@@ -1345,3 +1499,53 @@ editing" card tap reveals the loaded editor — the same shape as
 desktop's open-dashboard choice. Verified on the emulator: cold launch
 → Home, tapping a project → editor; a recorded take reloads with
 `startupView=editor` and opens the new recording in the editor.
+
+
+### In-app account deletion (2026-12-25)
+
+Google Play's account-deletion policy requires an in-app deletion path for apps
+with accounts, alongside the hosted URL. Android now exposes
+**Settings → Account → Delete account** (the Account tab is present in the touch
+settings sheet; the existing Account settings content still follows it).
+
+- Source UI: `src/components/auth/AccountDeletionSection.tsx`, wired into
+  `DashboardSettings.tsx` for the Account category; source tests
+  `AccountDeletionSection.test.tsx`. The built renderer chunk
+  `EditorWindow-lqCsgZNy.js` and `editor-CxoGn29j.css` were patched in place
+  because the custom PaperPlaneNote feedback UI lives only in the built assets
+  (a blind `build-renderer` rebuild would drop it).
+- Native: `authDeleteAccount` (Android-only bridge, parity allowlist) →
+  `NativeBridge.deleteAccountAsync()`. `AccountDeletion.deleteOwnFeedback()`
+  queries `/feedback` where `userId == uid` and deletes each document while
+  the user is authenticated, bounded by an 8 s timeout per Firestore task. Then
+  `FirebaseUser.delete()` removes the Firebase Authentication user (Google or
+  anonymous guest). If Firebase throws `ERROR_REQUIRES_RECENT_LOGIN`, the
+  credential helper shows the system Google picker, checks the selected email
+  matches the current account (`wrongaccount` otherwise), calls
+  `reauthenticate(GoogleAuthProvider.getCredential(...))`, and retries the
+  delete. `FirebaseHost.userJson` now also returns `isAnonymous`.
+- Firestore rules: `allow read, delete: if isSignedIn() &&
+  resource.data.userId == request.auth.uid;` (create validation and
+  update-deny unchanged); deployed to `tapswoop-android` on 2026-12-25.
+- Renderer wrapper: `deleteFirebaseAccount()` in
+  `src/lib/auth/firebaseAndroid.ts` handles the bridge result and dispatches
+  `recordly:firebase-auth-changed`; `AccountDeletion.kt` maps
+  `FirebaseAuthException` error codes to stable UI codes (`cancelled`,
+  `wrongaccount`, `network`, `feedback-failed`, `reauth-failed`,
+  `nocredential`, `noactivity`, `notsignedin`, `busy`, `failed`).
+- Analytics: `account_deleted` with `account_kind` + `feedback_removed`
+  (logged after success; crash breadcrumb included). Local projects/recordings
+  are never touched by account deletion.
+
+Verified on the Nord 5 (2026-12-25): debug guest deletion removed anonymous Auth
+user `PkTt…` and its 2 Firestore feedback docs; debug Google deletion after
+the recent-login window showed the Google picker, then deleted Auth user
+`MAKj…` and its 4 feedback docs; the debug project and recording files stayed
+on disk. Google sign-in after deletion created a new uid. Signed release
+deletion from Settings → Account removed the test Auth user `6Lwi…`; release
+was then reset to a fresh install, debug was signed out after the test, and
+Firestore/Auth ended at 0 feedback docs / 0 test users. Gates: JVM units
+316/316, bridge 36/36, strict parity 137/208, renderer focused 181/181, tsc
+clean, patch reverse-check clean, signed AAB `72DAE1C4…A171` rebuilt.
+`authDeleteAccount` is on the bridge's long-timeout list (10 minutes) because
+the recent-login Google picker waits for the user.

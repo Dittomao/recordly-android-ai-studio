@@ -358,6 +358,7 @@ object ExportStreams {
             sizeBytes = destination.length(),
             hasCaptions = sidecarJson != null,
             captionSidecarOk = captionError == null,
+            exportMeta = payload.optJSONObject("exportMeta"),
         )
 
         return JSONObject().apply {

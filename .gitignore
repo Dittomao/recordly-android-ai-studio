@@ -52,6 +52,9 @@ recordly-upstream/
 # app/src/main/assets/renderer/ (refresh on a laptop with
 # `node scripts/build-renderer.mjs`).
 
+# Firebase CLI local cache (hosting deploy hashes).
+.firebase/
+
 # Local verification media and logs. Regenerate with dev/verify-*.mjs.
 dev/verification/
 dev/*.log

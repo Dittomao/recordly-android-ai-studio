@@ -18,6 +18,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.gms.tasks.Task
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.AuthResult
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
@@ -439,6 +441,39 @@ class NativeBridge(
     /** True while one picker + Firebase exchange is in flight (single-flight). */
     private val googleSignInInFlight = AtomicBoolean(false)
 
+    /** True while one account deletion (and optional re-auth picker) is in flight. */
+    private val accountDeletionInFlight = AtomicBoolean(false)
+
+    /**
+     * Runs the Credential Manager Google account picker and returns the
+     * Google ID token credential. Must be called on the main dispatcher.
+     */
+    private suspend fun requestGoogleIdTokenCredential(
+        activity: Activity,
+        webClientId: String,
+    ): GoogleIdTokenCredential {
+        val nonceRaw = UUID.randomUUID().toString()
+        val nonceHash = MessageDigest.getInstance("SHA-256")
+            .digest(nonceRaw.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val option = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(webClientId)
+            .setNonce(nonceHash)
+            .build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(option)
+            .build()
+        val response = CredentialManager.create(activity).getCredential(activity, request)
+        val credential = response.credential
+        if (credential !is CustomCredential ||
+            credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            throw IllegalStateException("unexpected credential type")
+        }
+        return GoogleIdTokenCredential.createFrom(credential.data)
+    }
+
     /**
      * Native Google sign-in: Credential Manager shows the system account
      * picker, then the ID token is exchanged with Firebase Auth. Runs on the
@@ -477,20 +512,8 @@ class NativeBridge(
                     future.complete(failure("unconfigured"))
                     return@launch
                 }
-                val nonceRaw = UUID.randomUUID().toString()
-                val nonceHash = MessageDigest.getInstance("SHA-256")
-                    .digest(nonceRaw.toByteArray())
-                    .joinToString("") { "%02x".format(it) }
-                val option = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(webClientId)
-                    .setNonce(nonceHash)
-                    .build()
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(option)
-                    .build()
-                val response = try {
-                    CredentialManager.create(activity).getCredential(activity, request)
+                val googleCredential = try {
+                    requestGoogleIdTokenCredential(activity, webClientId)
                 } catch (error: GetCredentialCancellationException) {
                     future.complete(failure("cancelled"))
                     return@launch
@@ -502,14 +525,7 @@ class NativeBridge(
                     future.complete(failure("failed"))
                     return@launch
                 }
-                val credential = response.credential
-                if (credential !is CustomCredential ||
-                    credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                ) {
-                    future.complete(failure("failed"))
-                    return@launch
-                }
-                val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val idToken = googleCredential.idToken
                 if (activity.isFinishing || activity.isDestroyed) {
                     future.complete(failure("noactivity"))
                     return@launch
@@ -569,6 +585,123 @@ class NativeBridge(
         return future
     }
 
+    /**
+     * In-app account deletion for Google Play's account-deletion policy.
+     *
+     * Deletes the signed-in user's own Firestore feedback documents first,
+     * then deletes the Firebase Authentication user. Firebase may require a
+     * recent sign-in; in that case the Google account picker re-authenticates
+     * the same account before retrying the deletion. Error codes:
+     * unconfigured, notsignedin, busy, noactivity, cancelled, nocredential,
+     * wrongaccount, network, feedback-failed, reauth-failed, failed.
+     */
+    private fun deleteAccountAsync(): CompletableFuture<Any?> {
+        val future = CompletableFuture<Any?>()
+        fun failure(code: String): JSONObject =
+            JSONObject().put("success", false).put("error", code)
+        if (!accountDeletionInFlight.compareAndSet(false, true)) {
+            future.complete(failure("busy"))
+            return future
+        }
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val auth = FirebaseHost.auth(appContext)
+                if (auth == null) {
+                    future.complete(failure("unconfigured"))
+                    return@launch
+                }
+                val user = auth.currentUser
+                if (user == null) {
+                    future.complete(failure("notsignedin"))
+                    return@launch
+                }
+                val anonymous = user.isAnonymous
+                val cleanup = withContext(Dispatchers.IO) {
+                    AccountDeletion.deleteOwnFeedback(appContext, user.uid)
+                }
+                if (!cleanup.ok) {
+                    Log.w(
+                        TAG,
+                        "account deletion aborted: feedback cleanup failed (${cleanup.errorCode})",
+                    )
+                    future.complete(failure(cleanup.errorCode ?: "feedback-failed"))
+                    return@launch
+                }
+                try {
+                    user.delete().awaitTask()
+                } catch (error: Exception) {
+                    val code = (error as? FirebaseAuthException)?.errorCode
+                    if (code != "ERROR_REQUIRES_RECENT_LOGIN") throw error
+                    val activity = hostActivity
+                    if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                        future.complete(failure("noactivity"))
+                        return@launch
+                    }
+                    val webClientId = FirebaseHost.webClientId.takeIf { it.isNotBlank() }
+                    if (webClientId == null) {
+                        future.complete(failure("unconfigured"))
+                        return@launch
+                    }
+                    val googleCredential = try {
+                        requestGoogleIdTokenCredential(activity, webClientId)
+                    } catch (error: GetCredentialCancellationException) {
+                        future.complete(failure("cancelled"))
+                        return@launch
+                    } catch (error: NoCredentialException) {
+                        future.complete(failure("nocredential"))
+                        return@launch
+                    } catch (error: GetCredentialException) {
+                        Log.w(TAG, "account-deletion re-auth credential request failed", error)
+                        future.complete(failure("reauth-failed"))
+                        return@launch
+                    }
+                    val currentEmail = user.email
+                    val pickedEmail = googleCredential.id
+                    if (!currentEmail.isNullOrBlank() &&
+                        pickedEmail.isNotBlank() &&
+                        !currentEmail.equals(pickedEmail, ignoreCase = true)
+                    ) {
+                        future.complete(failure("wrongaccount"))
+                        return@launch
+                    }
+                    try {
+                        user.reauthenticate(
+                            GoogleAuthProvider.getCredential(googleCredential.idToken, null),
+                        ).awaitTask()
+                        user.delete().awaitTask()
+                    } catch (error: Exception) {
+                        Log.w(
+                            TAG,
+                            "account deletion after re-auth failed " +
+                                "(${(error as? FirebaseAuthException)?.errorCode ?: "failed"})",
+                            error,
+                        )
+                        future.complete(failure(AccountDeletion.failureCodeFor(error)))
+                        return@launch
+                    }
+                }
+                AppAnalytics.recordAccountDeleted(
+                    context = appContext,
+                    feedbackDeleted = cleanup.deleted,
+                    anonymous = anonymous,
+                )
+                future.complete(
+                    JSONObject()
+                        .put("success", true)
+                        .put("feedbackDeleted", cleanup.deleted)
+                        .put("anonymous", anonymous),
+                )
+            } catch (error: Throwable) {
+                val originalCode = (error as? FirebaseAuthException)?.errorCode
+                Log.w(TAG, "account deletion failed (${originalCode ?: "failed"})", error)
+                future.complete(failure(AccountDeletion.failureCodeFor(error)))
+            } finally {
+                accountDeletionInFlight.set(false)
+            }
+        }
+        return future
+    }
+
     /** One Firebase Analytics event. Names/params are re-validated here so a
      *  renderer bug can never send reserved or malformed measurements. */
     private fun logAnalyticsEvent(args: JSONArray): JSONObject {
@@ -604,12 +737,53 @@ class NativeBridge(
         }
         runCatching { analytics.logEvent(name, bundle) }
             .onFailure { Log.w(TAG, "analytics logEvent failed for $name", it) }
+        // Crashlytics breadcrumbs for renderer-side funnel events (short,
+        // sanitized) plus the export mode key so crash reports keep context.
+        runCatching {
+            when (name) {
+                "export_started" -> {
+                    val mode = jsonParamText(params, "encoding_mode", 16)
+                    val pipeline = jsonParamText(params, "pipeline_model", 16)
+                    val fps = jsonParamText(params, "frame_rate", 8)
+                    if (mode.isNotBlank()) AppAnalytics.noteExportMode(mode)
+                    AppAnalytics.breadcrumb(
+                        "export_started pipeline=${pipeline.ifBlank { "none" }} " +
+                            "mode=${mode.ifBlank { "none" }} fps=${fps.ifBlank { "0" }}",
+                    )
+                }
+                "export_render_finished" -> {
+                    val mode = jsonParamText(params, "encoding_mode", 16)
+                    val pipeline = jsonParamText(params, "pipeline_model", 16)
+                    val fps = jsonParamText(params, "frame_rate", 8)
+                    val success = jsonParamText(params, "success", 8)
+                    val recovery = jsonParamText(params, "recovery", 12)
+                    if (mode.isNotBlank()) AppAnalytics.noteExportMode(mode)
+                    AppAnalytics.breadcrumb(
+                        "export_render_finished ok=${success.ifBlank { "unknown" }} " +
+                            "pipeline=${pipeline.ifBlank { "none" }} " +
+                            "mode=${mode.ifBlank { "none" }} fps=${fps.ifBlank { "0" }} " +
+                            "recovery=${recovery.ifBlank { "none" }}",
+                    )
+                }
+                "editor_ready" -> {
+                    val surface = jsonParamText(params, "surface", 24).ifBlank { "editor" }
+                    AppAnalytics.breadcrumb("editor_ready surface=$surface")
+                }
+            }
+        }
         if (name == "onboarding_acquisition") {
             val source = params?.takeIf { it.has("source") && !it.isNull("source") }?.optString("source")
             val otherDetail = params?.takeIf { it.has("other_detail") && !it.isNull("other_detail") }?.optString("other_detail")
             AppAnalytics.recordAcquisition(appContext, source, otherDetail)
         }
         return JSONObject().put("success", true)
+    }
+
+    /** Reads one renderer analytics param as a short sanitized string. */
+    private fun jsonParamText(params: JSONObject?, key: String, maxLen: Int): String {
+        val value = params?.opt(key) ?: return ""
+        if (value == JSONObject.NULL) return ""
+        return AppAnalytics.sanitize(value.toString(), maxLen)
     }
 
     // ------------------------------------------------------------------ //
@@ -879,24 +1053,58 @@ class NativeBridge(
 
         "listProjectFiles" -> projects.list()
 
-        "saveProjectFile" -> projects.save(
-            data = args.optJSONObject(0) ?: JSONObject(),
-            suggestedName = args.optString(1, "").takeIf { it.isNotEmpty() },
-            existingPath = args.optString(2, "").takeIf { it.isNotEmpty() },
-            thumbnailDataUrl = args.optString(3, "").takeIf { it.isNotEmpty() },
-        )
+        "saveProjectFile" -> {
+            val data = args.optJSONObject(0) ?: JSONObject()
+            val existingPath = args.optString(2, "").takeIf { it.isNotEmpty() }
+            val result = projects.save(
+                data = data,
+                suggestedName = args.optString(1, "").takeIf { it.isNotEmpty() },
+                existingPath = existingPath,
+                thumbnailDataUrl = args.optString(3, "").takeIf { it.isNotEmpty() },
+            )
+            if (result.optBoolean("success")) {
+                val stats = AppAnalytics.projectStatsFromDocument(data)
+                if (existingPath.isNullOrBlank()) {
+                    AppAnalytics.recordProjectCreated(appContext, projects.libraryCount(), stats)
+                } else {
+                    AppAnalytics.recordProjectSaved(appContext, projects.libraryCount(), stats)
+                }
+            }
+            result
+        }
 
-        "saveProjectFileNamed" -> projects.saveNamed(
-            data = args.optJSONObject(0) ?: JSONObject(),
-            projectName = args.optString(1, "Untitled project"),
-            thumbnailDataUrl = args.optString(2, "").takeIf { it.isNotEmpty() },
-            mode = args.optString(3, "").takeIf { it.isNotEmpty() },
-        )
+        "saveProjectFileNamed" -> {
+            val data = args.optJSONObject(0) ?: JSONObject()
+            val mode = args.optString(3, "").takeIf { it.isNotEmpty() }
+            val result = projects.saveNamed(
+                data = data,
+                projectName = args.optString(1, "Untitled project"),
+                thumbnailDataUrl = args.optString(2, "").takeIf { it.isNotEmpty() },
+                mode = mode,
+            )
+            if (result.optBoolean("success")) {
+                val stats = AppAnalytics.projectStatsFromDocument(data)
+                if (mode == "rename") {
+                    AppAnalytics.recordProjectSaved(appContext, projects.libraryCount(), stats)
+                } else {
+                    AppAnalytics.recordProjectCreated(appContext, projects.libraryCount(), stats)
+                }
+            }
+            result
+        }
 
-        "createProjectFile" -> projects.create(
-            data = args.optJSONObject(0) ?: JSONObject(),
-            thumbnailDataUrl = args.optString(1, "").takeIf { it.isNotEmpty() },
-        )
+        "createProjectFile" -> {
+            val data = args.optJSONObject(0) ?: JSONObject()
+            val result = projects.create(
+                data = data,
+                thumbnailDataUrl = args.optString(1, "").takeIf { it.isNotEmpty() },
+            )
+            if (result.optBoolean("success")) {
+                val stats = AppAnalytics.projectStatsFromDocument(data)
+                AppAnalytics.recordProjectCreated(appContext, projects.libraryCount(), stats)
+            }
+            result
+        }
 
         "loadCurrentProjectFile" -> projects.loadCurrent()
 
@@ -907,7 +1115,19 @@ class NativeBridge(
         "loadProjectFile" -> {
             val path = args.optString(0, "")
                 .takeIf { it.isNotEmpty() && !it.equals("null", true) }
-            if (path != null) projects.load(path) else projects.loadCurrent()
+            if (path != null) {
+                val loaded = projects.load(path)
+                if (loaded.optBoolean("success")) {
+                    AppAnalytics.recordProjectOpened(
+                        appContext,
+                        projects.libraryCount(),
+                        AppAnalytics.projectStatsFromDocument(loaded.optJSONObject("project")),
+                    )
+                }
+                loaded
+            } else {
+                projects.loadCurrent()
+            }
         }
 
         // `relink-project-recording`: the project points at a recording that is
@@ -942,7 +1162,17 @@ class NativeBridge(
             }
         }
 
-        "openProjectFileAtPath" -> projects.load(args.optString(0, ""))
+        "openProjectFileAtPath" -> {
+            val loaded = projects.load(args.optString(0, ""))
+            if (loaded.optBoolean("success")) {
+                AppAnalytics.recordProjectOpened(
+                    appContext,
+                    projects.libraryCount(),
+                    AppAnalytics.projectStatsFromDocument(loaded.optJSONObject("project")),
+                )
+            }
+            loaded
+        }
 
         "getProjectPreview" -> projects.preview(args.optString(0, ""))
 
@@ -978,10 +1208,21 @@ class NativeBridge(
             name = args.optString(1, "Untitled project"),
         )
 
-        "trashProjectFiles" -> projects.trash(
-            args.optJSONArray(0) ?: JSONArray(),
-            args.optJSONObject(1),
-        )
+        "trashProjectFiles" -> {
+            val result = projects.trash(
+                args.optJSONArray(0) ?: JSONArray(),
+                args.optJSONObject(1),
+            )
+            val deletedCount = result.optJSONArray("deleted")?.length() ?: 0
+            if (result.optBoolean("success") && deletedCount > 0) {
+                AppAnalytics.recordProjectDeleted(
+                    appContext,
+                    deletedCount,
+                    projects.libraryCount(),
+                )
+            }
+            result
+        }
 
         "reviewProjectDeletion" -> projects.reviewDeletion(
             paths = args.optJSONArray(0) ?: JSONArray(),
@@ -1363,8 +1604,10 @@ class NativeBridge(
         // the allowlist is kept, because everything else is a way to launch an
         // arbitrary intent from renderer-controlled text.
         "googleSignIn" -> googleSignInAsync()
+        "authDeleteAccount" -> deleteAccountAsync()
         "authSignOut" -> {
             FirebaseHost.auth(appContext)?.signOut()
+            AppAnalytics.recordSignedOut(appContext)
             JSONObject().put("success", true)
         }
         "logAnalyticsEvent" -> logAnalyticsEvent(args)
@@ -1518,7 +1761,14 @@ class NativeBridge(
             emit(channel, payload)
         }
 
-        "cancelCountdown" -> Countdown.cancel()
+        "cancelCountdown" -> {
+            val countdownActive = Countdown.active().let { !it.isNull("seconds") }
+            val result = Countdown.cancel()
+            if (countdownActive) {
+                AppAnalytics.recordCaptureCanceled(appContext, "countdown")
+            }
+            result
+        }
 
         "getActiveCountdown" -> Countdown.active()
 
@@ -2567,6 +2817,7 @@ class NativeBridge(
             // the joined file owns the merged sidecar, so make it current.
             currentVideo = output
             currentSession = sessionFor(output, hideOverlayCursor = false)
+            AppAnalytics.recordRecordingAppended(appContext, result.durationMs)
 
             return JSONObject().apply {
                 put("success", true)
@@ -4036,5 +4287,21 @@ class NativeBridge(
         /** Process-wide like [undoBatches]: a bridge is built per activity. */
         val lastOrphanSweepMs = java.util.concurrent.atomic.AtomicLong(0L)
         val orphanSweepInFlight = AtomicBoolean(false)
+    }
+}
+
+/** Awaits a Google Play Services Task as a coroutine. */
+private suspend fun <T> Task<T>.awaitTask(): T? = suspendCancellableCoroutine { continuation ->
+    addOnCompleteListener { task ->
+        if (!continuation.isActive) return@addOnCompleteListener
+        try {
+            if (task.isSuccessful) {
+                continuation.resume(task.result)
+            } else {
+                continuation.resumeWithException(task.exception ?: IllegalStateException("task failed"))
+            }
+        } catch (error: Throwable) {
+            if (continuation.isActive) continuation.resumeWithException(error)
+        }
     }
 }

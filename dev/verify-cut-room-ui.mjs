@@ -256,8 +256,10 @@ async function verifySaveRecovery(page, editor, back) {
 	const start = page.getByRole("button", { name: "Export Video" });
 	await start.tap();
 	await page.waitForFunction(() => Boolean(window.__cutRoomTest.releaseStream), null, { timeout: 60000 });
-	const cancel = page.locator("[data-export-cancel]");
-	await cancel.waitFor();
+	// The editor header Back drill also carries data-export-cancel; the
+	// export card's own Cancel (last in the DOM) is the one that stops rendering.
+	const cancel = page.locator("[data-export-cancel]").last();
+	await cancel.waitFor({ timeout: 30000 });
 	assert(await back());
 	await page.getByRole("button", { name: "Keep exporting" }).tap();
 	await cancel.tap();

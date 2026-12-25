@@ -2,7 +2,7 @@
   "entities": {
     "Feedback": {
       "title": "Feedback",
-      "description": "In-app feedback and first-export rating submitted by a signed-in TapSwoop user.",
+      "description": "In-app feedback and first-export rating submitted by a TapSwoop user (signed-in account or on-demand guest anonymous account).",
       "type": "object",
       "properties": {
         "userId": {
@@ -51,6 +51,10 @@
           "type": "string",
           "description": "Optional sanitized diagnostic summary from Settings feedback (max 1000 characters)."
         },
+        "bugReport": {
+          "type": "string",
+          "description": "Optional redacted JSON diagnostics bundle attached to a feedback/bug report (max 280000 characters)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -75,7 +79,7 @@
       "schema": {
         "$ref": "#/entities/Feedback"
       },
-      "description": "Write-only collection storing feedback submissions from signed-in users. Review entries inside the Firebase Console."
+      "description": "Write-only collection storing feedback submissions from signed-in users and guest anonymous accounts. Review entries inside the Firebase Console."
     }
   }
 }

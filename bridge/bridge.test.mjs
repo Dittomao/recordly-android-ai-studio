@@ -261,6 +261,38 @@ test("native rejection does not report optimistic success for mutating methods",
 	}
 });
 
+test("account deletion is a mutating native call and never reports optimistic success", async () => {
+	const { api, calls } = createBridge({
+		handleNative: (method) => {
+			assert.equal(method, "authDeleteAccount");
+			return { success: true, feedbackDeleted: 2, anonymous: false };
+		},
+	});
+	const result = await api.authDeleteAccount();
+	assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+		success: true,
+		feedbackDeleted: 2,
+		anonymous: false,
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].method, "authDeleteAccount");
+
+	const failing = createBridge({
+		handleNative: (method) => {
+			throw new Error(method + " exploded");
+		},
+	});
+	const failed = await failing.api.authDeleteAccount();
+	assert.equal(failed.success, false);
+	assert.match(failed.error, /native call failed/);
+
+	const dev = createBridge({});
+	assert.deepEqual(JSON.parse(JSON.stringify(await dev.api.authDeleteAccount())), {
+		success: false,
+		error: "unconfigured",
+	});
+});
+
 test("non-mutating native rejection keeps the neutral dev fallback", async () => {
 	const { api } = createBridge({
 		handleNative: (method) => { throw new Error(method + " exploded"); },
@@ -324,6 +356,22 @@ test("user-interaction native calls use the long timeout", async () => {
 	const result = await call;
 	assert.equal(result.success, false);
 	assert.match(result.error, /native call timed out: relinkProjectRecording/);
+});
+
+test("account deletion uses the long timeout for the Google re-auth picker", async () => {
+	const timers = fakeTimers();
+	const { api } = createBridge({
+		handleNative: () => new Promise(() => {}),
+		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+	});
+	const call = api.authDeleteAccount();
+	assert.equal(timers.active.size, 1);
+	const [timer] = [...timers.active.values()];
+	assert.equal(timer.ms, 10 * 60 * 1000);
+	timer.callback();
+	const result = await call;
+	assert.equal(result.success, false);
+	assert.match(result.error, /native call timed out: authDeleteAccount/);
 });
 
 test("auto-caption generation and model downloads use the long timeout", async () => {

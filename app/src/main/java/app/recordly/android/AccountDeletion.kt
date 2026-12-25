@@ -1,0 +1,103 @@
+package app.recordly.android
+
+import android.content.Context
+import android.util.Log
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.firestore.FirebaseFirestoreException
+import java.util.concurrent.TimeUnit
+
+/**
+ * In-app account deletion helpers.
+ *
+ * Google Play's account-deletion policy asks apps with accounts to delete the
+ * account and the data linked to it from inside the app. TapSwoop's Firebase
+ * account owns its feedback documents in `/feedback` (matched by `userId`),
+ * so deletion removes those documents while the user is still authenticated
+ * and then deletes the Firebase Authentication user itself.
+ */
+object AccountDeletion {
+    private const val TAG = "AccountDeletion"
+    private const val COLLECTION_FEEDBACK = "feedback"
+    private const val TIMEOUT_SEC = 8L
+
+    internal data class FeedbackCleanup(
+        val deleted: Int = 0,
+        val failed: Int = 0,
+        val performed: Boolean = false,
+        val errorCode: String? = null,
+    ) {
+        val ok: Boolean get() = performed && failed == 0 && errorCode == null
+    }
+
+    /**
+     * Deletes the signed-in user's own Firestore feedback documents. Call from
+     * a background dispatcher: Tasks.await blocks until the query/delete
+     * finishes (bounded by [TIMEOUT_SEC]).
+     */
+    internal fun deleteOwnFeedback(context: Context, uid: String): FeedbackCleanup {
+        if (uid.isBlank()) return FeedbackCleanup(errorCode = "notsignedin")
+        val firestore = runCatching { FirebaseHost.firestore(context) }.getOrNull()
+            ?: return FeedbackCleanup(errorCode = "feedback-failed")
+        val snapshot = try {
+            Tasks.await(
+                firestore.collection(COLLECTION_FEEDBACK)
+                    .whereEqualTo("userId", uid)
+                    .get(),
+                TIMEOUT_SEC,
+                TimeUnit.SECONDS,
+            )
+        } catch (error: Exception) {
+            Log.w(TAG, "feedback query failed", error)
+            val code = when ((error as? FirebaseFirestoreException)?.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED -> "feedback-failed"
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+                -> "network"
+                else -> if (error.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+                    "feedback-failed"
+                } else {
+                    "network"
+                }
+            }
+            return FeedbackCleanup(errorCode = code)
+        }
+        var deleted = 0
+        var failed = 0
+        for (doc in snapshot.documents) {
+            try {
+                Tasks.await(doc.reference.delete(), TIMEOUT_SEC, TimeUnit.SECONDS)
+                deleted += 1
+            } catch (error: Exception) {
+                failed += 1
+                Log.w(TAG, "feedback doc delete failed (${doc.id})", error)
+            }
+        }
+        return FeedbackCleanup(
+            deleted = deleted,
+            failed = failed,
+            performed = true,
+            errorCode = if (failed == 0) null else "feedback-failed",
+        )
+    }
+
+    /** Maps a Firebase Auth error code to the bridge's stable error code. */
+    internal fun failureCodeFor(errorCode: String?): String = when (errorCode) {
+        "ERROR_NETWORK_REQUEST_FAILED", "ERROR_TOO_MANY_REQUESTS" -> "network"
+        "ERROR_USER_MISMATCH" -> "wrongaccount"
+        "ERROR_REQUIRES_RECENT_LOGIN",
+        "ERROR_USER_DISABLED",
+        "ERROR_USER_NOT_FOUND",
+        "ERROR_INVALID_USER_TOKEN",
+        "ERROR_USER_TOKEN_EXPIRED",
+        "ERROR_INVALID_CREDENTIAL",
+        "ERROR_INVALID_IDP_RESPONSE",
+        -> "reauth-failed"
+        else -> "failed"
+    }
+
+    internal fun failureCodeFor(error: Throwable): String {
+        val authError = error as? FirebaseAuthException ?: return "failed"
+        return failureCodeFor(authError.errorCode)
+    }
+}

@@ -45,6 +45,9 @@ const ANDROID_ONLY = new Set([
 	"getAuthUser",
 	"googleSignIn",
 	"authSignOut",
+	// In-app account deletion (Play account-deletion policy): deletes the
+	// Firebase user and the user's own Firestore feedback.
+	"authDeleteAccount",
 	"logAnalyticsEvent",
 	// Unified in-app feedback (Firebase Analytics for all users + Cloud
 	// Firestore for signed-in users), replacing external mail app handoff.

@@ -22,6 +22,7 @@ service cloud.firestore {
         'deviceBrand',
         'deviceModel',
         'diagnosticsSummary',
+        'bugReport',
         'createdAt'
       ];
       return data.keys().hasOnly(allowedKeys)
@@ -33,7 +34,10 @@ service cloud.firestore {
         && (!('ratingLabel' in data) || (data.ratingLabel is string && data.ratingLabel.size() <= 32))
         && data.note is string
         && data.note.size() <= 2000
-        && (data.source != 'settings' || data.note.size() > 0)
+        // Settings/account feedback and the first-export popup share one
+        // slider sheet where the written note is optional as long as a rating
+        // was submitted.
+        && (data.note.size() > 0 || 'ratingScore' in data)
         && data.appVersion is string
         && data.appVersion.size() <= 32
         && data.buildType is string
@@ -46,15 +50,20 @@ service cloud.firestore {
         && data.deviceModel is string
         && data.deviceModel.size() <= 36
         && (!('diagnosticsSummary' in data) || (data.diagnosticsSummary is string && data.diagnosticsSummary.size() <= 1000))
+        && (!('bugReport' in data) || (data.bugReport is string && data.bugReport.size() <= 300000))
         && data.createdAt is timestamp
         && data.createdAt <= request.time;
     }
 
     match /feedback/{feedbackId} {
-      // Users can submit their own feedback only; reading, listing, editing,
-      // and deleting are restricted to the Firebase Console / Admin SDK.
+      // Users can create their own feedback. The in-app Delete account flow
+      // also lists and deletes only documents whose userId matches the
+      // signed-in Firebase user, so account deletion can remove the user's
+      // own feedback without opening up anyone else's records. Updates stay
+      // restricted to the Firebase Console / Admin SDK.
       allow create: if isSignedIn() && isValidFeedback(request.resource.data);
-      allow read, update, delete: if false;
+      allow read, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
     }
 
     // Default deny everything else.

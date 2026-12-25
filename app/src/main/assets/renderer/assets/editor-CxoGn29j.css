@@ -1791,14 +1791,19 @@ html.cut-export-open .cut-room.cut-editor:not(.cut-export-page){
 .ts-fb-overlay{
   position:fixed;
   inset:0;
-  z-index:960;
+  /* Above the full-page Home modal (HeroUI backdrop uses 100000). */
+  z-index:1000100;
   display:flex;
   align-items:center;
+  align-items:safe center;
   justify-content:center;
   padding:20px 16px max(20px,var(--cut-safe-bottom,env(safe-area-inset-bottom,16px)));
-  background:rgba(0,0,0,.58);
+  background:rgba(0,0,0,.78);
   backdrop-filter:blur(6px);
   -webkit-backdrop-filter:blur(6px);
+  overflow-x:hidden;
+  overflow-y:auto;
+  -webkit-overflow-scrolling:touch;
   animation:ts-fb-fade .22s ease both;
 }
 @keyframes ts-fb-fade{
@@ -1811,10 +1816,10 @@ html.cut-export-open .cut-room.cut-editor:not(.cut-export-page){
   max-width:392px;
   padding:20px 18px 18px;
   border-radius:24px;
-  background:#171717;
+  background:#000000;
   color:#f5f5f5;
-  border:1px solid rgba(255,255,255,.10);
-  box-shadow:0 28px 68px -18px rgba(0,0,0,.78);
+  border:1px solid rgba(255,255,255,.12);
+  box-shadow:0 28px 68px -18px rgba(0,0,0,.82);
   display:flex;
   flex-direction:column;
   align-items:center;
@@ -1885,8 +1890,8 @@ html.cut-export-open .cut-room.cut-editor:not(.cut-export-page){
   margin-top:8px;
   padding:11px 13px;
   border-radius:14px;
-  border:1px solid rgba(255,255,255,.10);
-  background:#222225;
+  border:1px solid rgba(255,255,255,.14);
+  background:#141414;
   color:#f5f5f5;
   font:500 13.5px/1.4 Inter,"DM Sans",system-ui,sans-serif;
   resize:none;
@@ -1895,10 +1900,22 @@ html.cut-export-open .cut-room.cut-editor:not(.cut-export-page){
   transition:border-color .16s ease;
 }
 .ts-fb-note::placeholder{
-  color:#737373;
+  color:#8a8a8a;
 }
 .ts-fb-note:focus{
   border-color:#0a6cff;
+}
+.ts-fb-note:disabled{
+  opacity:.6;
+}
+.ts-fb-error{
+  width:100%;
+  margin:10px 0 0;
+  font-size:12.5px;
+  line-height:1.4;
+  font-weight:500;
+  color:#fca5a5;
+  text-align:center;
 }
 .ts-fb-actions{
   display:flex;
@@ -1931,8 +1948,301 @@ html.cut-export-open .cut-room.cut-editor:not(.cut-export-page){
   background:#0a6cff;
   color:#ffffff;
 }
+.ts-fb-btn:disabled,.ts-fb-x:disabled{
+  opacity:.55;
+  cursor:default;
+  pointer-events:none;
+}
+.ts-fb-x:focus-visible,.ts-fb-btn:focus-visible,.ts-fb-note:focus-visible{
+  outline:2px solid #0a6cff;
+  outline-offset:2px;
+}
+.ts-fb-trigger{
+  appearance:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:36px;
+  padding:0 12px;
+  border-radius:12px;
+  border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.06);
+  color:#e4e4e7;
+  font:600 13px/1 Inter,"DM Sans",system-ui,sans-serif;
+  cursor:pointer;
+}
 .ts-fb-thanks{
   padding:12px 4px 10px;
+}
+
+/* ══ PaperPlaneNote (account-menu feedback sheet) ══════════════════════════
+   Component CSS kept verbatim from the supplied spec; only the scoped
+   `.ts-fb-note-card` sizing overrides at the end adapt it to the 360px sheet. */
+.pp-stage,.pp-stage *{box-sizing:border-box}
+.pp-stage {
+  --bg: #171717;
+  --card: #0a0a0c;
+  --card-border: rgba(255,255,255,.09);
+  --toast-bg: #262626;
+  --blue-hi: #508afa;
+  --blue-lo: #2f6df6;
+  --text: #f4f4f4;
+  --muted: #a3a3a3;
+  --faint: #8e8e8e;
+  container-type: inline-size;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1244 / 510;
+  background: var(--bg);
+  border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.07);
+  overflow: hidden;
+  user-select: none;
+}
+.pp-stage svg.pp-layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pp-stage svg.pp-morph { z-index: 3; }
+.pp-stage svg.pp-flight { z-index: 7; pointer-events: none; }
+
+/* --- composer card --- */
+.pp-composer {
+  position: absolute; z-index: 4;
+  left: 50%; top: 33.92%; /* 173/510 */
+  width: 33.44cqw; /* 416/1244 */
+  aspect-ratio: 416 / 169;
+  transform: translateX(-50%);
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 1.29cqw;
+  display: flex; flex-direction: column;
+  padding: 1.37cqw 1.13cqw 1.13cqw 1.61cqw; /* 17px 14px 14px 20px */
+  box-shadow: 0 12px 34px rgba(0,0,0,.22);
+}
+.pp-composer textarea {
+  flex: 1; width: 100%; resize: none; border: 0; outline: none; background: transparent;
+  color: var(--text);
+  font: inherit; font-size: 13px; font-size: 1.08cqw; line-height: 1.5;
+  padding: 0; margin: 0; overflow: hidden; caret-color: #fff;
+}
+.pp-composer textarea::placeholder { color: #8a8a8a; }
+.pp-composer-bar { display: flex; align-items: flex-end; justify-content: space-between; }
+.pp-hint { color: var(--faint); font-size: 11px; font-size: .92cqw; display: inline-flex; align-items: center; gap: .45cqw; padding-bottom: .55cqw; }
+.pp-hint .pp-cmd { font-size: 1.05cqw; line-height: 1; }
+.pp-send {
+  display: inline-flex; align-items: center; gap: .5cqw;
+  height: 34px; height: 2.73cqw; padding: 0 1.05cqw;
+  border: 0; border-radius: .8cqw; cursor: pointer;
+  font: inherit; font-size: 13px; font-size: 1.08cqw; font-weight: 600; color: #8fa3c8;
+  background: linear-gradient(180deg, #2c4984, #18387d);
+  transition: box-shadow .25s ease, background .25s ease, color .25s ease, transform .12s ease;
+}
+.pp-send svg { width: 1.13cqw; height: 1.13cqw; flex: none; }
+.pp-send:not(:disabled) {
+  color: #fff;
+  background: linear-gradient(180deg, var(--blue-hi), var(--blue-lo));
+  box-shadow: 0 6px 24px rgba(47,109,246,.45), inset 0 1px 0 rgba(255,255,255,.28);
+}
+.pp-send:not(:disabled):hover { filter: brightness(1.07); }
+.pp-send:not(:disabled):active { transform: scale(.96); }
+.pp-send:disabled { cursor: default; }
+
+/* --- "On its way to …" sending bar --- */
+.pp-footer {
+  position: absolute; z-index: 6;
+  left: 50%; top: 82.35%; /* 420/510 */
+  width: 33.44cqw; aspect-ratio: 416 / 53;
+  transform: translateX(-50%);
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 1.13cqw;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 .64cqw 0 1.61cqw;
+  opacity: 0; pointer-events: none;
+}
+.pp-foot-text { color: var(--muted); font-size: 13px; font-size: 1.08cqw; }
+.pp-status {
+  position: relative; flex: none;
+  height: 36px; height: 2.89cqw; width: 8.52cqw;
+  border: 0; border-radius: .8cqw; cursor: default;
+  font: inherit; font-size: 13px; font-size: 1.08cqw; font-weight: 600; color: #fff;
+  background: linear-gradient(180deg, var(--blue-hi), var(--blue-lo));
+  box-shadow: 0 6px 24px rgba(47,109,246,.45), inset 0 1px 0 rgba(255,255,255,.28);
+  overflow: hidden;
+}
+.pp-status .pp-lab {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: .5cqw;
+}
+.pp-status .pp-lab svg { width: 1.21cqw; height: 1.21cqw; flex: none; }
+
+/* --- confirmation toast --- */
+.pp-toast {
+  position: absolute; z-index: 7;
+  left: 50%; top: 63.92%; /* 326/510 */
+  width: 33.44cqw; aspect-ratio: 416 / 140;
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  background: var(--toast-bg);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 1.29cqw;
+  padding: 1.13cqw 1.13cqw 1.13cqw 1.37cqw;
+  display: flex; flex-direction: column;
+  box-shadow: 0 18px 50px rgba(0,0,0,.4);
+  opacity: 0; pointer-events: none;
+}
+.pp-toast-head { display: flex; align-items: center; gap: .55cqw; color: #ececec; font-size: 13px; font-size: 1.08cqw; }
+.pp-toast-head strong { font-weight: 600; color: #fff; }
+.pp-toast-head time { margin-left: auto; color: #9a9a9a; font-size: 12px; font-size: 1cqw; }
+.pp-avatar { width: 20px; width: 1.61cqw; height: 20px; height: 1.61cqw; flex: none; }
+.pp-toast-body {
+  margin: .8cqw 0 0; color: var(--muted);
+  font-size: 12px; font-size: .98cqw; line-height: 1.5;
+}
+.pp-toast-actions { margin-top: auto; display: flex; gap: .64cqw; }
+.pp-toast-actions button {
+  flex: 1; height: 36px; height: 2.89cqw; border: 0; border-radius: .8cqw; cursor: pointer;
+  font: inherit; font-size: 13px; font-size: 1.08cqw; font-weight: 600;
+  transition: filter .15s ease, transform .12s ease;
+}
+.pp-toast-actions .pp-primary {
+  color: #fff; background: linear-gradient(180deg, var(--blue-hi), var(--blue-lo));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28);
+}
+.pp-toast-actions .pp-primary:hover { filter: brightness(1.08); }
+.pp-toast-actions .pp-ghost { color: #e8e8e8; background: #333333; }
+.pp-toast-actions .pp-ghost:hover { filter: brightness(1.18); }
+.pp-toast-actions button:active { transform: scale(.98); }
+.pp-stage.is-toast .pp-toast { pointer-events: auto; }
+
+/* Scoped sheet placement + mobile sizing (stage aspect ratio and all JS timings/
+   easings/paths stay untouched). The slot itself is invisible: the composer fills
+   it, while the scaled SVG layers break out across the phone. */
+.ts-fb-note-card .pp-stage{
+  --pp-zoom:1.55;            /* tune 1.4-1.75 from frames */
+  --pp-launch-x:50.08%;      /* 623/1244 plane launch point */
+  --pp-launch-y:45.88%;      /* 234/510 */
+  --pp-footer-gap:4px;       /* footer bottom offset */
+  --pp-clip-bottom:calc(100% - var(--pp-launch-y) - (100% - var(--pp-footer-gap) - var(--pp-launch-y)) / var(--pp-zoom));
+  flex:none;
+  margin-top:8px;
+  font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:transparent;
+  border:0;
+  border-radius:0;
+  overflow:visible;
+}
+.ts-fb-note-card .pp-stage svg.pp-layer{
+  transform-origin:var(--pp-launch-x) var(--pp-launch-y);
+  transform:scale(var(--pp-zoom));
+  pointer-events:none;
+  overflow:visible;
+}
+.ts-fb-note-card .pp-stage svg.pp-morph{
+  clip-path:inset(0 0 var(--pp-clip-bottom) 0);
+}
+.ts-fb-note-card .ts-fb-actions{position:relative;z-index:9}
+.ts-fb-note-card.is-plane-sending .ts-fb-actions .ts-fb-btn{opacity:1;filter:none}
+.ts-fb-note-card.is-plane-sending .ts-fb-actions .ts-fb-btn.is-ghost{background:#141414;border-color:rgba(255,255,255,.12);color:#8d8d92}
+.ts-fb-note-card.is-plane-sending .ts-fb-actions .ts-fb-btn.is-primary{background:#123a8c;color:#9fb9e6}
+.ts-fb-note-card .ts-fb-x{z-index:10}
+.ts-fb-note-card .pp-composer{
+  top:0;
+  width:100%;
+  height:100%;
+  aspect-ratio:auto;
+  padding:10px 12px 9px 13px;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:14px;
+  background:#141414;
+  box-shadow:none;
+  visibility:visible;
+  transition:border-color .16s ease,visibility 0s linear 0s;
+}
+.ts-fb-note-card .pp-stage[data-plane="sending"] .pp-composer,
+.ts-fb-note-card .pp-stage[data-plane="toast"] .pp-composer{
+  visibility:hidden;
+  transition:border-color .16s ease,visibility 0s linear .3s;
+}
+.ts-fb-note-card .pp-composer:focus-within{border-color:#0a6cff}
+.ts-fb-note-card .pp-composer textarea{
+  font:500 13.5px/1.4 Inter,"DM Sans",system-ui,sans-serif;
+  color:#f5f5f5;
+  user-select:text;
+  -webkit-user-select:text;
+  overflow-x:hidden;
+  overflow-y:auto;
+  min-height:0;
+  scrollbar-width:none;
+  -ms-overflow-style:none;
+}
+.ts-fb-note-card .pp-composer textarea::-webkit-scrollbar{display:none}
+.ts-fb-note-card .pp-composer textarea::placeholder{color:#8a8a8a}
+.ts-fb-note-card .pp-composer-bar{gap:8px;align-items:center}
+.ts-fb-note-card .pp-hint{font-size:11px;color:#8a8a8a;padding-bottom:0;white-space:nowrap}
+.ts-fb-note-card .pp-send{
+  height:32px;
+  padding:0 11px;
+  gap:5px;
+  border-radius:10px;
+  font-size:12px;
+  white-space:nowrap;
+}
+.ts-fb-note-card .pp-send svg{width:14px;height:14px}
+.ts-fb-note-card .pp-footer{
+  top:auto;
+  bottom:var(--pp-footer-gap);
+  z-index:8;
+  width:100%;
+  aspect-ratio:auto;
+  height:36px;
+  padding:0 5px 0 12px;
+  border-radius:10px;
+  gap:6px;
+}
+.ts-fb-note-card .pp-foot-text{
+  flex:1 1 auto;
+  min-width:0;
+  font-size:11px;
+  line-height:1.2;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.ts-fb-note-card .pp-status{
+  flex:0 0 auto;
+  height:28px;
+  min-width:78px;
+  border-radius:8px;
+  font-size:11.5px;
+}
+.ts-fb-note-card .pp-status .pp-lab{gap:4px}
+.ts-fb-note-card .pp-status .pp-lab svg{width:13px;height:13px}
+.ts-fb-note-card .pp-toast{
+  top:0;
+  bottom:0;
+  width:100%;
+  aspect-ratio:auto;
+  height:auto;
+  padding:8px 10px;
+  border-radius:12px;
+  visibility:hidden;
+}
+.ts-fb-note-card .pp-stage[data-plane="toast"] .pp-toast,
+.ts-fb-note-card .pp-stage[data-plane="returning"] .pp-toast{
+  visibility:visible;
+}
+.ts-fb-note-card .pp-toast-head{gap:5px;font-size:11px}
+.ts-fb-note-card .pp-toast-head strong{font-size:11px}
+.ts-fb-note-card .pp-toast-head time{font-size:10.5px}
+.ts-fb-note-card .pp-avatar{width:18px;height:18px}
+.ts-fb-note-card .pp-toast-body{margin:4px 0 0;font-size:11px;line-height:1.35}
+.ts-fb-note-card .pp-toast-actions{gap:6px}
+.ts-fb-note-card .pp-toast-actions button{height:30px;padding:0 8px;border-radius:8px;font-size:11px}
+.ts-fb-note-card .pp-send:focus-visible,.ts-fb-note-card .pp-toast-actions button:focus-visible{
+  outline:2px solid #0a6cff;
+  outline-offset:2px;
+}
+@media(max-width:420px){
+  .ts-fb-note-card{padding-left:10px;padding-right:10px}
 }
 @media(prefers-reduced-motion:reduce){
   .ts-fb-dock,.ts-fb-overlay,.ts-fb-card{
@@ -2055,3 +2365,24 @@ html.cut-export-open .cut-room.cut-editor:not(.cut-export-page){
     transition:none;
   }
 }
+
+/* ══ TapSwoop Account deletion (Settings → Account) ══ */
+.ts-account-deletion{display:flex;flex-direction:column;gap:10px}
+.ts-account-deletion h3{margin:0;font-size:13px;font-weight:700;color:var(--cut-ink,#1a1a1a)}
+.ts-delete-account{margin:0;font-size:12.5px;font-weight:600;color:var(--cut-ink,#1a1a1a);overflow-wrap:anywhere}
+.ts-delete-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:12px;font-size:13px;font-weight:700;line-height:1.2;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ts-delete-btn:disabled{opacity:.55;cursor:default}
+.ts-delete-btn.is-soft{border:1px solid color-mix(in srgb,var(--cut-danger,#dc2626) 28%,transparent);background:color-mix(in srgb,var(--cut-danger,#dc2626) 10%,transparent);color:var(--cut-danger,#b42318)}
+.ts-delete-btn.is-danger{border:0;background:var(--cut-danger,#b42318);color:#fff}
+.ts-delete-btn.is-neutral{border:1px solid var(--cut-rule,#cfcfcf);background:var(--cut-sheet,#fff);color:var(--cut-ink,#1a1a1a)}
+.ts-delete-confirm{display:flex;flex-direction:column;gap:8px}
+.ts-delete-warning{margin:0;font-size:12px;line-height:1.4;font-weight:600;color:var(--cut-danger,#b42318)}
+.ts-delete-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ts-delete-feedback{margin:0;font-size:12px;line-height:1.4;font-weight:600}
+.ts-delete-feedback.is-error{color:var(--cut-danger,#b42318)}
+.ts-delete-feedback.is-success{color:#167a4c}
+.dark .ts-account-deletion h3,.dark .ts-delete-account{color:var(--cut-ink,#f2f2f2)}
+.dark .ts-delete-btn.is-neutral{border-color:var(--cut-rule,#3a3a3a);background:var(--cut-sheet,#262626);color:var(--cut-ink,#f2f2f2)}
+.dark .ts-delete-btn.is-soft{color:#fca5a5;border-color:#7f2d2d;background:#3a2022}
+.dark .ts-delete-feedback.is-error,.dark .ts-delete-warning{color:#fca5a5}
+.dark .ts-delete-feedback.is-success{color:#86efac}

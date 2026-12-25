@@ -1,0 +1,13 @@
+﻿Updated 2026-12-24 (graph sync pass): this folder tracks the latest GitHub
+main (github.com/Dittomao/recordly-android-ai-studio @ caea246) and IS
+developed in directly. The previous "standalone mirror, do not develop here"
+note is superseded.
+
+Provenance: originally a standalone mirror clone for Google AI Studio import.
+The canonical older line remains at C:\Users\neeru\Documents\Projects\Recordly for android
+(branch master, c46a484 at time of writing) with its own larger Graphify graph
+that includes the nested recordly-upstream checkout. This workspace's graph
+(graphify-out/, built at caea2469) covers the root-level app only; labels,
+analysis, report, html and wiki were refreshed on 2026-12-24. The renderer
+source lives in the ignored recordly-upstream/ checkout (pinned 20e9490 +
+patches/recordly-android.patch). See graphify-out/AGENT-START-HERE.md.

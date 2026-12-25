@@ -4,25 +4,34 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.IsoFields
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
 /**
- * Centralized Firebase Analytics + crash/compatibility telemetry for TapSwoop.
+ * Centralized Firebase Analytics + Crashlytics + compatibility telemetry for TapSwoop.
  *
- * Uses the existing Firebase project configured in [FirebaseHost] (no extra
- * Gradle plugin or backend required). All user-visible strings and error
- * messages are sanitized and length-capped so no file paths, emails, URIs, or
- * tokens ever leave the device.
+ * Uses the existing Firebase project configured in [FirebaseHost] (the
+ * google-services plugin now supplies the Firebase resource config and the
+ * Crashlytics SDK handles fatal/ANR/non-fatal crash reporting with release
+ * deobfuscation mappings). All user-visible strings and error messages are
+ * sanitized and length-capped so no file paths, emails, URIs, or tokens ever
+ * leave the device.
  *
- * Because the project intentionally bootstraps Firebase manually without the
- * `com.google.gms.google-services` plugin, fatal JVM crashes are captured by a
- * disk-backed [Thread.UncaughtExceptionHandler], persisted synchronously with
- * `commit()`, and flushed as an `app_crash` event on the next launch.
+ * The disk-backed [Thread.UncaughtExceptionHandler] is kept for the existing
+ * `app_crash` Analytics event: it persists the crash synchronously with
+ * `commit()` and forwards to the previous (Crashlytics) handler so fatal
+ * crashes are reported to both destinations.
  */
 object AppAnalytics {
     private const val TAG = "AppAnalytics"
@@ -32,21 +41,57 @@ object AppAnalytics {
     private const val KEY_TOTAL_RECORDING_MS = "total_recording_ms"
     private const val KEY_ACQUISITION_SOURCE = "acquisition_source"
     private const val KEY_PENDING_CRASH = "pending_crash"
+    private const val KEY_TOTAL_OPENS = "total_opens"
+    private const val KEY_OPENS_WEEK_ID = "opens_week_id"
+    private const val KEY_OPENS_WEEK_COUNT = "opens_week_count"
+    private const val KEY_OPENS_MONTH_ID = "opens_month_id"
+    private const val KEY_OPENS_MONTH_COUNT = "opens_month_count"
+    private const val KEY_FIRST_OPEN_MS = "first_open_ms"
+    private const val KEY_LAST_PROJECT_COUNT = "last_project_count"
+    private const val KEY_LAST_EXPORT_MODE = "last_export_mode"
 
     private const val MAX_EVENT_STRING = 96
     private const val MAX_USER_PROP_VALUE = 36
+    private const val MAX_GA4_STRING = 100
+    private const val MAX_MODE_TOKEN = 24
+    private const val MAX_CRASHLYTICS_BREADCRUMB = 120
+    private const val MAX_CRASHLYTICS_MESSAGE = 120
+    private const val MAX_CRASHLYTICS_VALUE = 64
+    private const val MAX_CRASHLYTICS_TOKEN = 32
+    private const val MAX_STAT_COUNT = 10_000
+    private const val MAX_PROJECT_SCAN = 10_000
+    private const val FOREGROUND_STOP_DEBOUNCE_MS = 20_000L
+    private const val DAY_MS = 86_400_000L
+    private const val PROJECT_DIR_NAME = "projects"
+    private const val PROJECT_BODY_SUFFIX = ".recordly.json"
 
     private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
     private val URI_REGEX = Regex("""\b(?:content|file|https?|rtsp)://\S+""", RegexOption.IGNORE_CASE)
     private val UNIX_PATH_REGEX = Regex("""(?<![A-Za-z0-9_])/(?:[A-Za-z0-9._@+\-]+/)+[A-Za-z0-9._@+\-]*""")
     private val CONTROL_REGEX = Regex("""[\u0000-\u001F\u007F]+""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val TOKEN_REGEX = Regex("""[^a-z0-9_\-]+""")
 
     private val installed = AtomicBoolean(false)
     private val crashHandlerInstalled = AtomicBoolean(false)
 
+    /** Guards read-modify-write updates to the persisted analytics counters. */
+    private val stateLock = Any()
+
+    /** Guards the foreground debounce state below. */
+    private val foregroundLock = Any()
+    private var foregroundStarted = false
+    private var pendingBackgroundTask: Runnable? = null
+    private var foregroundHandler: Handler? = null
+
+    /** True once any open has been recorded in this process (cold vs warm). */
+    private val openRecordedInProcess = AtomicBoolean(false)
+
     @Volatile
     private var appContext: Context? = null
+
+    @Volatile
+    private var cachedFirstInstallMs: Long = 0L
 
     fun install(context: Context) {
         val app = context.applicationContext
@@ -62,6 +107,90 @@ object AppAnalytics {
         }.onFailure { error ->
             Log.w(TAG, "analytics install skipped", error)
         }
+        runCatching {
+            setCrashlyticsInstallState(app, prefs(app))
+        }.onFailure { error ->
+            Log.w(TAG, "crashlytics install skipped", error)
+        }
+    }
+
+    private fun crashlytics(): FirebaseCrashlytics? =
+        runCatching { FirebaseCrashlytics.getInstance() }.getOrNull()
+
+    /** Runs Crashlytics key writes in isolation so they can never affect app flow. */
+    private fun crashKeys(block: FirebaseCrashlytics.() -> Unit) {
+        runCatching { crashlytics()?.block() }
+    }
+
+    private fun FirebaseCrashlytics.putKey(key: String, value: Any?) {
+        if (value == null) return
+        val clean = sanitize(value.toString(), MAX_CRASHLYTICS_VALUE)
+        if (clean.isNotBlank()) setCustomKey(key, clean)
+    }
+
+    /** Seeds Crashlytics custom keys from the same public, non-PII state as Analytics. */
+    private fun setCrashlyticsInstallState(context: Context, prefs: SharedPreferences) {
+        val projectCount = prefs.getLong(KEY_LAST_PROJECT_COUNT, 0L).coerceAtLeast(0L)
+        crashKeys {
+            putKey("build_type", if (BuildConfig.DEBUG) "debug" else "release")
+            putKey("app_version", appVersionName(context))
+            putKey("android_api", Build.VERSION.SDK_INT)
+            putKey("android_release", Build.VERSION.RELEASE)
+            putKey("device_brand", deviceBrand())
+            putKey("device_model", deviceModel())
+            putKey("cpu_abi", primaryAbi())
+            putKey("project_count_bucket", bucketCount(projectCount))
+            putKey("total_exports", bucketCount(prefs.getLong(KEY_TOTAL_EXPORTS, 0L)))
+            putKey("total_recordings", bucketCount(prefs.getLong(KEY_TOTAL_RECORDINGS, 0L)))
+        }
+        breadcrumb("app_install/init")
+    }
+
+    /**
+     * Logs a short breadcrumb to Crashlytics and stores it as the
+     * `last_action` custom key. The message is sanitized and capped at 120
+     * characters so paths, e-mails, URIs and tokens never leave the device.
+     */
+    fun breadcrumb(message: String) {
+        runCatching {
+            val value = crashBreadcrumb(message)
+            if (value.isBlank()) return@runCatching
+            val crashlytics = crashlytics() ?: return@runCatching
+            crashlytics.log(value)
+            crashlytics.setCustomKey("last_action", value)
+        }
+    }
+
+    /**
+     * Records a non-fatal crash with its category/stage custom keys. Pass the
+     * raw [error] when available so Crashlytics receives its stack trace;
+     * otherwise an [Exception] is synthesized from the sanitized fields.
+     */
+    fun recordNonFatal(
+        context: Context?,
+        category: String,
+        stage: String,
+        message: String?,
+        error: Throwable? = null,
+    ) {
+        if (context == null && appContext == null) return
+        runCatching {
+            val crashlytics = crashlytics() ?: return@runCatching
+            val safeCategory = crashToken(category)
+            val safeStage = crashToken(stage)
+            val description = nonFatalMessage(safeCategory, safeStage, message ?: error?.message)
+            crashlytics.setCustomKey("last_failure_category", safeCategory)
+            crashlytics.setCustomKey("last_failure_stage", safeStage)
+            crashlytics.log(crashBreadcrumb("nonfatal $description"))
+            crashlytics.recordException(error ?: Exception(description))
+        }
+    }
+
+    /** Updates the Crashlytics `last_export_mode` key when a mode is known. */
+    fun noteExportMode(mode: String?) {
+        val clean = sanitize(mode, MAX_MODE_TOKEN)
+        if (clean.isBlank()) return
+        crashKeys { putKey("last_export_mode", clean) }
     }
 
     @Volatile
@@ -100,33 +229,87 @@ object AppAnalytics {
         val ctx = context?.applicationContext ?: appContext ?: return
         runCatching {
             val safeDurationMs = durationMs.coerceAtLeast(0L)
+            breadcrumb(
+                "capture_completed dur_sec=${roundToTwoDecimals(safeDurationMs / 1000.0)} " +
+                    "has_mic=$hasMic has_camera=$hasCamera",
+            )
             val prefs = prefs(ctx)
-            val totalRecordings = prefs.getLong(KEY_TOTAL_RECORDINGS, 0L) + 1L
-            val totalRecordingMs = prefs.getLong(KEY_TOTAL_RECORDING_MS, 0L) + safeDurationMs
-            prefs.edit()
-                .putLong(KEY_TOTAL_RECORDINGS, totalRecordings)
-                .putLong(KEY_TOTAL_RECORDING_MS, totalRecordingMs)
-                .apply()
+            val (totalRecordings, totalRecordingMs) = synchronized(stateLock) {
+                val updatedRecordings = prefs.getLong(KEY_TOTAL_RECORDINGS, 0L) + 1L
+                val updatedMs = prefs.getLong(KEY_TOTAL_RECORDING_MS, 0L) + safeDurationMs
+                prefs.edit()
+                    .putLong(KEY_TOTAL_RECORDINGS, updatedRecordings)
+                    .putLong(KEY_TOTAL_RECORDING_MS, updatedMs)
+                    .apply()
+                updatedRecordings to updatedMs
+            }
 
             val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
-            val durationSec = roundToTwoDecimals(safeDurationMs / 1000.0)
-            val durationMin = roundToTwoDecimals(safeDurationMs / 60_000.0)
-            val avgMin = roundToTwoDecimals((totalRecordingMs / totalRecordings.toDouble()) / 60_000.0)
-            val sizeMb = roundToTwoDecimals(sizeBytes.coerceAtLeast(0L) / (1024.0 * 1024.0))
-
+            val avgSec = averageRecordingSeconds(totalRecordingMs, totalRecordings)
             analytics.setUserProperty("total_recordings", bucketCount(totalRecordings))
-            analytics.logEvent(
-                "recording_completed",
-                Bundle().apply {
-                    putDouble("duration_sec", durationSec)
-                    putDouble("duration_min", durationMin)
-                    putDouble("avg_recording_min", avgMin)
-                    putDouble("size_mb", sizeMb)
-                    putString("has_mic", hasMic.toString())
-                    putString("has_camera", hasCamera.toString())
-                    putLong("recording_count", totalRecordings)
-                },
+            analytics.setUserProperty("avg_recording_bucket", avgRecordingBucket(avgSec))
+            logEvent(
+                analytics,
+                recordingCompletedEvent(
+                    durationMs = safeDurationMs,
+                    totalRecordingMs = totalRecordingMs,
+                    totalRecordings = totalRecordings,
+                    sizeBytes = sizeBytes,
+                    hasMic = hasMic,
+                    hasCamera = hasCamera,
+                ),
             )
+        }
+    }
+
+    /**
+     * Logs the start of a capture request alongside whether mic/camera were
+     * requested and actually active, plus raw and encoder frame sizes.
+     */
+    fun recordCaptureStarted(
+        context: Context?,
+        micRequested: Boolean,
+        micActive: Boolean,
+        cameraRequested: Boolean,
+        cameraMode: String,
+        rawWidth: Int,
+        rawHeight: Int,
+        encodeWidth: Int,
+        encodeHeight: Int,
+        fps: Int,
+    ) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val mode = sanitize(cameraMode, 24).ifBlank { "none" }
+            breadcrumb(
+                "capture_started mic=$micRequested/$micActive camera=$cameraRequested " +
+                    "mode=$mode ${rawWidth.coerceAtLeast(0)}x${rawHeight.coerceAtLeast(0)} " +
+                    "fps=${fps.coerceAtLeast(0)}",
+            )
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            logEvent(
+                analytics,
+                recordingStartedEvent(
+                    micRequested = micRequested,
+                    micActive = micActive,
+                    cameraRequested = cameraRequested,
+                    cameraMode = cameraMode,
+                    rawWidth = rawWidth,
+                    rawHeight = rawHeight,
+                    encodeWidth = encodeWidth,
+                    encodeHeight = encodeHeight,
+                    fps = fps,
+                ),
+            )
+        }
+    }
+
+    /** Logs a user-cancelled capture before recording began. */
+    fun recordCaptureCanceled(context: Context?, stage: String) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            logEvent(analytics, recordingCanceledEvent(stage))
         }
     }
 
@@ -137,11 +320,12 @@ object AppAnalytics {
         error: Throwable? = null,
     ) {
         val ctx = context?.applicationContext ?: appContext ?: return
+        val rawMessage = reason?.takeIf { it.isNotBlank() } ?: error?.message ?: "capture_failed"
+        val category = classifyFailureCategory(stage, rawMessage, error)
+        recordNonFatal(ctx, category, stage, rawMessage, error)
         runCatching {
             val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
-            val rawMessage = reason?.takeIf { it.isNotBlank() } ?: error?.message ?: "capture_failed"
             val sanitizedReason = sanitize(rawMessage, MAX_EVENT_STRING)
-            val category = classifyFailureCategory(stage, rawMessage, error)
             analytics.logEvent(
                 "recording_failed",
                 Bundle().apply {
@@ -163,27 +347,348 @@ object AppAnalytics {
         sizeBytes: Long,
         hasCaptions: Boolean,
         captionSidecarOk: Boolean,
+        exportMeta: JSONObject? = null,
     ) {
         val ctx = context?.applicationContext ?: appContext ?: return
         runCatching {
             val prefs = prefs(ctx)
-            val totalExports = prefs.getLong(KEY_TOTAL_EXPORTS, 0L) + 1L
-            prefs.edit().putLong(KEY_TOTAL_EXPORTS, totalExports).apply()
+            val totalExports = synchronized(stateLock) {
+                val updated = prefs.getLong(KEY_TOTAL_EXPORTS, 0L) + 1L
+                prefs.edit().putLong(KEY_TOTAL_EXPORTS, updated).apply()
+                updated
+            }
 
+            val meta = parseExportMeta(exportMeta)
+            meta.exportMode?.let { noteExportMode(it) }
+            crashKeys {
+                meta.exportFps?.let { putKey("export_fps", it.coerceAtLeast(0)) }
+                meta.exportWidth?.let { putKey("export_width", it.coerceAtLeast(0)) }
+                meta.exportHeight?.let { putKey("export_height", it.coerceAtLeast(0)) }
+            }
+            breadcrumb(
+                "export_completed count=$totalExports " +
+                    "mode=${meta.exportMode ?: "unknown"} " +
+                    "fps=${meta.exportFps ?: 0} " +
+                    "${meta.exportWidth ?: 0}x${meta.exportHeight ?: 0}",
+            )
             val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
-            val sizeMb = roundToTwoDecimals(sizeBytes.coerceAtLeast(0L) / (1024.0 * 1024.0))
             analytics.setUserProperty("total_exports", bucketCount(totalExports))
+            meta.exportMode?.takeIf { it.isNotBlank() }?.let { mode ->
+                val value = sanitize(mode, MAX_USER_PROP_VALUE)
+                if (value.isNotBlank()) {
+                    prefs.edit().putString(KEY_LAST_EXPORT_MODE, value).apply()
+                    analytics.setUserProperty("last_export_mode", value)
+                }
+            }
+            logEvent(
+                analytics,
+                exportCompletedEvent(
+                    totalExports = totalExports,
+                    sizeBytes = sizeBytes,
+                    hasCaptions = hasCaptions,
+                    captionSidecarOk = captionSidecarOk,
+                    meta = meta,
+                ),
+            )
+        }
+    }
+
+    /** Logs a clip appended to the open timeline (mixed-format or joined). */
+    fun recordRecordingAppended(context: Context?, durationMs: Long) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            breadcrumb(
+                "recording_appended dur_sec=${roundToTwoDecimals(durationMs.coerceAtLeast(0L) / 1000.0)}",
+            )
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            logEvent(analytics, recordingAppendedEvent(durationMs))
+        }
+    }
+
+    /** Logs the start of on-device auto-caption generation. */
+    fun recordCaptionsStarted(
+        context: Context?,
+        modelId: String,
+        language: String?,
+        hasWebcam: Boolean,
+    ) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val cleanModel = sanitize(modelId, 24).ifBlank { "unknown" }
+            val cleanLanguage = sanitize(language, 16).lowercase(Locale.US).ifBlank { "auto" }
+            breadcrumb(
+                "captions_started model=$cleanModel lang=$cleanLanguage webcam=$hasWebcam",
+            )
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            logEvent(analytics, captionsStartedEvent(modelId, language, hasWebcam))
+        }
+    }
+
+    /** Logs a completed sign-out. */
+    fun recordSignedOut(context: Context?) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            breadcrumb("signed_out")
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            logEvent(analytics, signedOutEvent())
+        }
+    }
+
+    /** Logs a completed in-app account deletion. */
+    fun recordAccountDeleted(
+        context: Context?,
+        feedbackDeleted: Int,
+        anonymous: Boolean,
+    ) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val removed = feedbackDeleted.coerceAtLeast(0)
+            breadcrumb("account_deleted anonymous=$anonymous feedback_removed=$removed")
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
             analytics.logEvent(
-                "export_completed",
+                "account_deleted",
                 Bundle().apply {
-                    putLong("export_count", totalExports)
-                    putDouble("size_mb", sizeMb)
-                    putString("has_captions", hasCaptions.toString())
-                    putString("caption_sidecar_ok", captionSidecarOk.toString())
+                    putString("account_kind", if (anonymous) "anonymous" else "google")
+                    putLong("feedback_removed", removed.toLong())
                 },
             )
         }
     }
+
+    // ------------------------------------------------------------------ //
+    // Engagement: app opens, project lifecycle, and install/recency state
+    // ------------------------------------------------------------------ //
+
+    /**
+     * Called from [onActivityStarted] once per foreground entry. Counts an
+     * app open and refreshes the engagement user properties. [launchType] is
+     * "cold" for the first open in this process and "warm" afterwards.
+     */
+    fun recordAppOpened(context: Context?, launchType: String) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val prefs = prefs(ctx)
+            val now = System.currentTimeMillis()
+            val snapshot = synchronized(stateLock) {
+                val totalOpens = prefs.getLong(KEY_TOTAL_OPENS, 0L) + 1L
+                val firstOpenMs = prefs.getLong(KEY_FIRST_OPEN_MS, 0L).takeIf { it > 0L } ?: now
+                val counters = rolloverOpenCounters(
+                    storedWeekId = prefs.getString(KEY_OPENS_WEEK_ID, null),
+                    storedWeekCount = prefs.getInt(KEY_OPENS_WEEK_COUNT, 0),
+                    storedMonthId = prefs.getString(KEY_OPENS_MONTH_ID, null),
+                    storedMonthCount = prefs.getInt(KEY_OPENS_MONTH_COUNT, 0),
+                    nowMs = now,
+                )
+                // The on-disk library is the source of truth: existing installs
+                // may already have projects before any project analytics event
+                // has written KEY_LAST_PROJECT_COUNT. Fall back to the stored
+                // value when the directory cannot be read.
+                val storedProjectCount = prefs.getLong(KEY_LAST_PROJECT_COUNT, 0L)
+                    .coerceIn(0L, Int.MAX_VALUE.toLong())
+                    .toInt()
+                val projectCount = currentLibraryProjectCount(ctx, storedProjectCount)
+                prefs.edit()
+                    .putLong(KEY_TOTAL_OPENS, totalOpens)
+                    .putLong(KEY_FIRST_OPEN_MS, firstOpenMs)
+                    .putString(KEY_OPENS_WEEK_ID, counters.weekId)
+                    .putInt(KEY_OPENS_WEEK_COUNT, counters.weekCount)
+                    .putString(KEY_OPENS_MONTH_ID, counters.monthId)
+                    .putInt(KEY_OPENS_MONTH_COUNT, counters.monthCount)
+                    .putLong(KEY_LAST_PROJECT_COUNT, projectCount.toLong())
+                    .apply()
+                OpenSnapshot(
+                    totalOpens = totalOpens,
+                    firstOpenMs = firstOpenMs,
+                    opensWeek = counters.weekCount,
+                    opensMonth = counters.monthCount,
+                    totalExports = prefs.getLong(KEY_TOTAL_EXPORTS, 0L),
+                    totalRecordings = prefs.getLong(KEY_TOTAL_RECORDINGS, 0L),
+                    totalRecordingMs = prefs.getLong(KEY_TOTAL_RECORDING_MS, 0L),
+                    projectCount = projectCount,
+                    nowMs = now,
+                )
+            }
+
+            val installMs = firstInstallTimeMs(ctx).takeIf { it > 0L } ?: snapshot.firstOpenMs
+            val daysSinceInstall = daysSinceInstall(installMs, snapshot.nowMs)
+            val avgSec = averageRecordingSeconds(snapshot.totalRecordingMs, snapshot.totalRecordings)
+            val launch = sanitize(launchType, 12).ifBlank { "warm" }
+            breadcrumb(
+                "app_open launch=$launch, opens_week=${snapshot.opensWeek}, " +
+                    "opens_month=${snapshot.opensMonth}, projects=${snapshot.projectCount}",
+            )
+            crashKeys {
+                putKey("project_count_bucket", bucketCount(snapshot.projectCount.toLong()))
+                putKey("opens_week_bucket", bucketCount(snapshot.opensWeek.toLong()))
+                putKey("opens_month_bucket", bucketCount(snapshot.opensMonth.toLong()))
+            }
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            analytics.setUserProperty("total_exports", bucketCount(snapshot.totalExports))
+            analytics.setUserProperty("total_recordings", bucketCount(snapshot.totalRecordings))
+            analytics.setUserProperty("opens_week_bucket", bucketCount(snapshot.opensWeek.toLong()))
+            analytics.setUserProperty("opens_month_bucket", bucketCount(snapshot.opensMonth.toLong()))
+            analytics.setUserProperty("project_count_bucket", bucketCount(snapshot.projectCount.toLong()))
+            analytics.setUserProperty("avg_recording_bucket", avgRecordingBucket(avgSec))
+            analytics.setUserProperty("install_age_bucket", installAgeBucket(daysSinceInstall))
+            logEvent(
+                analytics,
+                appOpenEvent(
+                    opensWeek = snapshot.opensWeek,
+                    opensMonth = snapshot.opensMonth,
+                    daysSinceInstall = daysSinceInstall,
+                    projectCount = snapshot.projectCount,
+                    totalOpens = snapshot.totalOpens,
+                    totalExports = snapshot.totalExports,
+                    totalRecordings = snapshot.totalRecordings,
+                    avgRecordingSec = avgSec,
+                    launchType = launchType,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Activity foreground entry. Transient stops (system permission or media
+     * projection dialogs) are absorbed by [onActivityStopped]'s debounce so a
+     * single user session is not counted as several app opens.
+     */
+    fun onActivityStarted(context: Context?) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val shouldRecord = synchronized(foregroundLock) {
+                pendingBackgroundTask?.let { task -> foregroundHandler?.removeCallbacks(task) }
+                pendingBackgroundTask = null
+                if (foregroundStarted) {
+                    false
+                } else {
+                    foregroundStarted = true
+                    true
+                }
+            }
+            if (shouldRecord) {
+                val launchType = if (openRecordedInProcess.compareAndSet(false, true)) "cold" else "warm"
+                recordAppOpened(ctx, launchType)
+            }
+        }
+    }
+
+    /**
+     * Activity foreground exit. A real background (not a configuration change)
+     * marks the app as backgrounded only after 20 seconds, so briefly opening
+     * a system dialog or picker and returning keeps the current session.
+     */
+    fun onActivityStopped(context: Context?, isChangingConfigurations: Boolean) {
+        if (isChangingConfigurations) return
+        context?.applicationContext ?: appContext ?: return
+        runCatching {
+            synchronized(foregroundLock) {
+                val handler = foregroundHandler
+                    ?: Handler(Looper.getMainLooper()).also { foregroundHandler = it }
+                pendingBackgroundTask?.let { handler.removeCallbacks(it) }
+                val task = object : Runnable {
+                    override fun run() {
+                        synchronized(foregroundLock) {
+                            if (pendingBackgroundTask === this) {
+                                pendingBackgroundTask = null
+                                foregroundStarted = false
+                            }
+                        }
+                    }
+                }
+                pendingBackgroundTask = task
+                handler.postDelayed(task, FOREGROUND_STOP_DEBOUNCE_MS)
+            }
+        }
+    }
+
+    /** Logs a newly created project (including Save As copies). */
+    fun recordProjectCreated(context: Context?, projectCount: Int, stats: ProjectStats) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val count = projectCount.coerceAtLeast(0)
+            persistProjectCount(ctx, count)
+            breadcrumb("project_created count=$count")
+            crashKeys { putKey("project_count_bucket", bucketCount(count.toLong())) }
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            analytics.setUserProperty("project_count_bucket", bucketCount(count.toLong()))
+            logEvent(analytics, projectCreatedEvent(count, stats))
+        }
+    }
+
+    /** Logs a save to an existing project (including in-place renames). */
+    fun recordProjectSaved(context: Context?, projectCount: Int, stats: ProjectStats) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val count = projectCount.coerceAtLeast(0)
+            persistProjectCount(ctx, count)
+            breadcrumb("project_saved count=$count")
+            crashKeys { putKey("project_count_bucket", bucketCount(count.toLong())) }
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            analytics.setUserProperty("project_count_bucket", bucketCount(count.toLong()))
+            logEvent(analytics, projectSavedEvent(count, stats))
+        }
+    }
+
+    /** Logs opening an existing project from the library. */
+    fun recordProjectOpened(context: Context?, projectCount: Int, stats: ProjectStats) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val count = projectCount.coerceAtLeast(0)
+            persistProjectCount(ctx, count)
+            breadcrumb("project_opened count=$count")
+            crashKeys { putKey("project_count_bucket", bucketCount(count.toLong())) }
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            analytics.setUserProperty("project_count_bucket", bucketCount(count.toLong()))
+            logEvent(analytics, projectOpenedEvent(count, stats))
+        }
+    }
+
+    /** Logs project deletion from the library. */
+    fun recordProjectDeleted(context: Context?, removedCount: Int, projectCount: Int) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        runCatching {
+            val count = projectCount.coerceAtLeast(0)
+            val removed = removedCount.coerceAtLeast(0)
+            persistProjectCount(ctx, count)
+            breadcrumb("project_deleted removed=$removed count=$count")
+            crashKeys { putKey("project_count_bucket", bucketCount(count.toLong())) }
+            val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
+            analytics.setUserProperty("project_count_bucket", bucketCount(count.toLong()))
+            logEvent(analytics, projectDeletedEvent(removedCount, count))
+        }
+    }
+
+    private fun persistProjectCount(context: Context, projectCount: Int) {
+        val prefs = prefs(context)
+        synchronized(stateLock) {
+            prefs.edit().putLong(KEY_LAST_PROJECT_COUNT, projectCount.coerceAtLeast(0).toLong()).apply()
+        }
+    }
+
+    /**
+     * Counts saved project bodies directly from the on-disk library using the
+     * same `isFile` + `.recordly.json` filter as ProjectStore. Falls back to
+     * [fallback] when the directory is missing or unreadable. Callers hold
+     * [stateLock] so the read and the persisted count stay consistent with
+     * concurrent project analytics events.
+     */
+    private fun currentLibraryProjectCount(context: Context, fallback: Int): Int = runCatching {
+        val dir = File(context.filesDir, PROJECT_DIR_NAME)
+        val entries = dir.listFiles() ?: return@runCatching fallback
+        countProjectBodies(entries.filter { it.isFile }.map { it.name })
+    }.getOrDefault(fallback)
+
+    private data class OpenSnapshot(
+        val totalOpens: Long,
+        val firstOpenMs: Long,
+        val opensWeek: Int,
+        val opensMonth: Int,
+        val totalExports: Long,
+        val totalRecordings: Long,
+        val totalRecordingMs: Long,
+        val projectCount: Int,
+        val nowMs: Long,
+    )
 
     fun recordExportFailed(
         context: Context?,
@@ -192,10 +697,11 @@ object AppAnalytics {
         error: Throwable? = null,
     ) {
         val ctx = context?.applicationContext ?: appContext ?: return
+        val rawMessage = reason?.takeIf { it.isNotBlank() } ?: error?.message ?: "export_failed"
+        val category = classifyFailureCategory(stage, rawMessage, error)
+        recordNonFatal(ctx, category, stage, rawMessage, error)
         runCatching {
             val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
-            val rawMessage = reason?.takeIf { it.isNotBlank() } ?: error?.message ?: "export_failed"
-            val category = classifyFailureCategory(stage, rawMessage, error)
             analytics.logEvent(
                 "export_failed",
                 Bundle().apply {
@@ -240,10 +746,17 @@ object AppAnalytics {
         error: Throwable? = null,
     ) {
         val ctx = context?.applicationContext ?: appContext ?: return
+        val rawMessage = reason?.takeIf { it.isNotBlank() } ?: error?.message ?: "captions_failed"
+        val category = classifyFailureCategory("captions", rawMessage, error)
+        recordNonFatal(
+            ctx,
+            category = "captions",
+            stage = sanitize(modelId, 24).ifBlank { "unknown" },
+            message = rawMessage,
+            error = error,
+        )
         runCatching {
             val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
-            val rawMessage = reason?.takeIf { it.isNotBlank() } ?: error?.message ?: "captions_failed"
-            val category = classifyFailureCategory("captions", rawMessage, error)
             analytics.logEvent(
                 "auto_captions_failed",
                 Bundle().apply {
@@ -262,6 +775,13 @@ object AppAnalytics {
 
     fun recordRendererGone(context: Context?, didCrash: Boolean) {
         val ctx = context?.applicationContext ?: appContext ?: return
+        recordNonFatal(
+            ctx,
+            category = "webview_renderer_gone",
+            stage = if (didCrash) "did_crash=true" else "did_crash=false",
+            message = "webview_renderer_gone did_crash=$didCrash",
+        )
+        crashKeys { putKey("renderer_did_crash", didCrash) }
         runCatching {
             FirebaseHost.analytics(ctx)?.logEvent(
                 "renderer_process_gone",
@@ -283,9 +803,16 @@ object AppAnalytics {
         error: Throwable? = null,
     ) {
         val ctx = context?.applicationContext ?: appContext ?: return
+        val raw = message?.takeIf { it.isNotBlank() } ?: error?.message ?: code
+        recordNonFatal(
+            ctx,
+            category = sanitize(category, 24),
+            stage = sanitize(code, 32),
+            message = raw,
+            error = error,
+        )
         runCatching {
             val analytics = FirebaseHost.analytics(ctx) ?: return@runCatching
-            val raw = message?.takeIf { it.isNotBlank() } ?: error?.message ?: code
             logCompatibilityBundle(analytics, sanitize(category, 24), sanitize(code, 32), raw, error)
         }
     }
@@ -386,9 +913,50 @@ object AppAnalytics {
             "total_recordings",
             bucketCount(prefs.getLong(KEY_TOTAL_RECORDINGS, 0L)),
         )
+        val now = System.currentTimeMillis()
+        val weekId = weekKey(now)
+        val monthId = monthKey(now)
+        val weekCount = if (prefs.getString(KEY_OPENS_WEEK_ID, null) == weekId) {
+            prefs.getInt(KEY_OPENS_WEEK_COUNT, 0)
+        } else {
+            0
+        }
+        val monthCount = if (prefs.getString(KEY_OPENS_MONTH_ID, null) == monthId) {
+            prefs.getInt(KEY_OPENS_MONTH_COUNT, 0)
+        } else {
+            0
+        }
+        val projectCount = prefs.getLong(KEY_LAST_PROJECT_COUNT, 0L).coerceAtLeast(0L)
+        val totalRecordings = prefs.getLong(KEY_TOTAL_RECORDINGS, 0L)
+        val avgRecordingSec = averageRecordingSeconds(
+            prefs.getLong(KEY_TOTAL_RECORDING_MS, 0L),
+            totalRecordings,
+        )
+        val firstOpenMs = prefs.getLong(KEY_FIRST_OPEN_MS, 0L)
+        val installMs = firstInstallTimeMs(context).takeIf { it > 0L } ?: firstOpenMs
+        val installDays = if (installMs > 0L) daysSinceInstall(installMs, now) else 0
+        analytics.setUserProperty("opens_week_bucket", bucketCount(weekCount.toLong()))
+        analytics.setUserProperty("opens_month_bucket", bucketCount(monthCount.toLong()))
+        analytics.setUserProperty("project_count_bucket", bucketCount(projectCount))
+        analytics.setUserProperty("avg_recording_bucket", avgRecordingBucket(avgRecordingSec))
+        analytics.setUserProperty("install_age_bucket", installAgeBucket(installDays))
+        prefs.getString(KEY_LAST_EXPORT_MODE, null)?.takeIf { it.isNotBlank() }?.let {
+            analytics.setUserProperty("last_export_mode", sanitize(it, MAX_USER_PROP_VALUE))
+        }
         prefs.getString(KEY_ACQUISITION_SOURCE, null)?.takeIf { it.isNotBlank() }?.let {
             analytics.setUserProperty("acquisition_source", it.take(MAX_USER_PROP_VALUE))
         }
+    }
+
+    private fun firstInstallTimeMs(context: Context): Long {
+        val cached = cachedFirstInstallMs
+        if (cached > 0L) return cached
+        val value = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
+        }.getOrDefault(0L)
+        if (value > 0L) cachedFirstInstallMs = value
+        return value
     }
 
     private fun installCrashHandler(context: Context) {
@@ -457,6 +1025,30 @@ object AppAnalytics {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: BuildConfig.VERSION_NAME
     }.getOrElse { BuildConfig.VERSION_NAME }
 
+    private fun logEvent(analytics: FirebaseAnalytics, event: AnalyticsEvent) {
+        val bundle = Bundle()
+        for ((key, value) in event.params) {
+            when (value) {
+                is String -> bundle.putString(
+                    key,
+                    if (value.length <= MAX_GA4_STRING) value else value.take(MAX_GA4_STRING),
+                )
+                is Long -> bundle.putLong(key, value)
+                is Int -> bundle.putLong(key, value.toLong())
+                is Double -> if (value.isFinite()) bundle.putDouble(key, value)
+                is Boolean -> bundle.putString(key, value.toString())
+            }
+        }
+        analytics.logEvent(event.name, bundle)
+    }
+
+    private fun isCompatibilityCategory(category: String): Boolean =
+        category == "codec" ||
+            category == "projection" ||
+            category == "abi_unsupported" ||
+            category == "memory" ||
+            category == "camera"
+
     // ------------------------------------------------------------------ //
     // Pure helpers (unit-tested on JVM)
     // ------------------------------------------------------------------ //
@@ -471,6 +1063,31 @@ object AppAnalytics {
             .replace(WHITESPACE_REGEX, " ")
             .trim()
         return if (cleaned.length <= maxLen) cleaned else cleaned.take(maxLen)
+    }
+
+    /** Sanitized Crashlytics breadcrumb capped at 120 characters. */
+    internal fun crashBreadcrumb(message: String?): String =
+        sanitize(message, MAX_CRASHLYTICS_BREADCRUMB)
+
+    /** Short sanitized category/stage token for Crashlytics custom keys. */
+    internal fun crashToken(raw: String?): String =
+        sanitize(raw, MAX_CRASHLYTICS_TOKEN).ifBlank { "unknown" }
+
+    /** Exception message shape used for synthesized non-fatals. */
+    internal fun nonFatalMessage(category: String, stage: String, message: String?): String {
+        val safeCategory = crashToken(category)
+        val safeStage = crashToken(stage)
+        val safeMessage = sanitize(message, MAX_CRASHLYTICS_MESSAGE).ifBlank { "unknown" }
+        return "$safeCategory/$safeStage: $safeMessage"
+    }
+
+    /** Lower-case, sanitized token suitable for enum-like event params. */
+    internal fun normalizeToken(raw: String?, maxLen: Int = MAX_MODE_TOKEN): String {
+        val cleaned = sanitize(raw, maxLen)
+            .lowercase(Locale.US)
+            .replace(TOKEN_REGEX, "_")
+            .trim('_', '-')
+        return if (cleaned.length <= maxLen) cleaned else cleaned.take(maxLen).trim('_', '-')
     }
 
     internal fun formatAcquisitionUserProperty(source: String, otherDetail: String?): String {
@@ -495,6 +1112,87 @@ object AppAnalytics {
         return (value * 100.0).roundToLong() / 100.0
     }
 
+    /** ISO-8601 week key (e.g. "2025-W01"), evaluated in [zone]. */
+    internal fun weekKey(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val date = Instant.ofEpochMilli(epochMs).atZone(zone)
+        return String.format(
+            Locale.US,
+            "%04d-W%02d",
+            date.get(IsoFields.WEEK_BASED_YEAR),
+            date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR),
+        )
+    }
+
+    /** Calendar month key (e.g. "2025-01"), evaluated in [zone]. */
+    internal fun monthKey(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val date = Instant.ofEpochMilli(epochMs).atZone(zone)
+        return String.format(Locale.US, "%04d-%02d", date.year, date.monthValue)
+    }
+
+    /**
+     * Advances the weekly/monthly open counters for one new app open, resetting
+     * a counter to 1 when its week or month id changed.
+     */
+    internal fun rolloverOpenCounters(
+        storedWeekId: String?,
+        storedWeekCount: Int,
+        storedMonthId: String?,
+        storedMonthCount: Int,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): OpenCounterState {
+        val weekId = weekKey(nowMs, zone)
+        val monthId = monthKey(nowMs, zone)
+        val weekCount = if (storedWeekId == weekId) nextCount(storedWeekCount) else 1
+        val monthCount = if (storedMonthId == monthId) nextCount(storedMonthCount) else 1
+        return OpenCounterState(
+            weekId = weekId,
+            weekCount = weekCount,
+            monthId = monthId,
+            monthCount = monthCount,
+        )
+    }
+
+    private fun nextCount(previous: Int): Int = when {
+        previous < 0 -> 1
+        previous == Int.MAX_VALUE -> Int.MAX_VALUE
+        else -> previous + 1
+    }
+
+    /** Whole days elapsed since [firstInstallMs] (0 when unknown or in the future). */
+    internal fun daysSinceInstall(firstInstallMs: Long, nowMs: Long): Int {
+        if (firstInstallMs <= 0L || nowMs <= firstInstallMs) return 0
+        val days = (nowMs - firstInstallMs) / DAY_MS
+        return days.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /** Counts file names that are saved project bodies (`.recordly.json`). */
+    internal fun countProjectBodies(fileNames: List<String>?): Int =
+        fileNames?.count { it.endsWith(PROJECT_BODY_SUFFIX) } ?: 0
+
+    internal fun installAgeBucket(days: Int): String = when {
+        days <= 0 -> "0"
+        days <= 7 -> "1-7"
+        days <= 30 -> "8-30"
+        days <= 90 -> "31-90"
+        else -> "91+"
+    }
+
+    internal fun averageRecordingSeconds(totalRecordingMs: Long, recordingCount: Long): Double {
+        if (totalRecordingMs <= 0L || recordingCount <= 0L) return 0.0
+        return roundToTwoDecimals(totalRecordingMs.toDouble() / recordingCount.toDouble() / 1000.0)
+    }
+
+    internal fun avgRecordingBucket(seconds: Double): String = when {
+        !seconds.isFinite() || seconds < 10.0 -> "under_10s"
+        seconds < 30.0 -> "10-29s"
+        seconds < 60.0 -> "30-59s"
+        seconds < 180.0 -> "1-3m"
+        seconds < 300.0 -> "3-5m"
+        seconds < 600.0 -> "5-10m"
+        else -> "10m+"
+    }
+
     internal fun classifyFailureCategory(
         stage: String,
         message: String,
@@ -515,10 +1213,343 @@ object AppAnalytics {
         }
     }
 
-    private fun isCompatibilityCategory(category: String): Boolean =
-        category == "codec" ||
-            category == "projection" ||
-            category == "abi_unsupported" ||
-            category == "memory" ||
-            category == "camera"
+    /** Pure aggregation behind [projectStatsFromDocument]; keeps JSON parsing thin. */
+    internal fun projectStatsFromCounts(
+        clipCount: Int,
+        zoomCount: Int,
+        annotationCount: Int,
+        captionCount: Int,
+        audioRegionCount: Int,
+        clipEndsMs: List<Double>,
+    ): ProjectStats {
+        var maxEndMs = 0.0
+        for (end in clipEndsMs) {
+            if (end.isFinite() && end > maxEndMs) maxEndMs = end
+        }
+        return ProjectStats(
+            clipCount = clipCount.coerceIn(0, MAX_STAT_COUNT),
+            zoomCount = zoomCount.coerceIn(0, MAX_STAT_COUNT),
+            annotationCount = annotationCount.coerceIn(0, MAX_STAT_COUNT),
+            captionCount = captionCount.coerceIn(0, MAX_STAT_COUNT),
+            audioRegionCount = audioRegionCount.coerceIn(0, MAX_STAT_COUNT),
+            durationSec = roundToTwoDecimals((maxEndMs / 1000.0).coerceAtLeast(0.0)),
+        )
+    }
+
+    /**
+     * Reads counts and timeline duration from a saved project document's
+     * `editor` object. Missing or malformed fields collapse to zero.
+     */
+    internal fun projectStatsFromDocument(project: JSONObject?): ProjectStats {
+        val editor = project?.optJSONObject("editor") ?: return EMPTY_PROJECT_STATS
+        fun arrayLength(name: String): Int =
+            runCatching { editor.optJSONArray(name)?.length() ?: 0 }.getOrDefault(0)
+                .coerceIn(0, MAX_STAT_COUNT)
+        val clips = runCatching { editor.optJSONArray("clipRegions") }.getOrNull()
+        val clipEnds = ArrayList<Double>()
+        if (clips != null) {
+            val limit = runCatching { clips.length() }.getOrDefault(0).coerceAtMost(MAX_PROJECT_SCAN)
+            for (index in 0 until limit) {
+                val clip = runCatching { clips.optJSONObject(index) }.getOrNull() ?: continue
+                val endMs = runCatching { clip.optDouble("endMs", Double.NaN) }.getOrDefault(Double.NaN)
+                clipEnds.add(endMs)
+            }
+        }
+        return projectStatsFromCounts(
+            clipCount = runCatching { clips?.length() ?: 0 }.getOrDefault(0),
+            zoomCount = arrayLength("zoomRegions"),
+            annotationCount = arrayLength("annotationRegions"),
+            captionCount = arrayLength("autoCaptions"),
+            audioRegionCount = arrayLength("audioRegions"),
+            clipEndsMs = clipEnds,
+        )
+    }
+
+    /**
+     * Parses the renderer's optional `exportMeta` payload into the normalized
+     * `export_*` parameter set. Accepts both the long (`export_width`) and the
+     * renderer's short (`width`, `frame_rate`, `encoding_mode`, `elapsed_ms`)
+     * names. Non-finite or non-numeric values are ignored; numeric values are
+     * clamped to >= 0.
+     */
+    internal fun parseExportMeta(meta: JSONObject?): ExportMeta {
+        if (meta == null) return ExportMeta()
+        val values = HashMap<String, Any?>()
+        runCatching {
+            val keys = meta.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                values[key] = meta.opt(key)
+            }
+        }
+        return parseExportMetaFromMap(values)
+    }
+
+    internal fun parseExportMetaFromMap(values: Map<String, Any?>): ExportMeta {
+        fun number(vararg keys: String): Double? {
+            for (key in keys) {
+                val raw = values[key] ?: continue
+                val parsed = when (raw) {
+                    is Number -> raw.toDouble()
+                    is String -> raw.trim().toDoubleOrNull()
+                    else -> null
+                }
+                if (parsed != null && parsed.isFinite()) return parsed
+            }
+            return null
+        }
+        fun text(vararg keys: String): String? {
+            for (key in keys) {
+                val raw = values[key] as? String ?: continue
+                if (
+                    raw.isNotBlank() &&
+                    !raw.equals("null", true) &&
+                    !raw.equals("undefined", true)
+                ) {
+                    return raw
+                }
+            }
+            return null
+        }
+        val width = number("export_width", "width")?.let(::nonNegativeInt)
+        val height = number("export_height", "height")?.let(::nonNegativeInt)
+        val fps = number("export_fps", "frame_rate", "fps")?.let(::nonNegativeInt)
+        val mode = text("export_mode", "encoding_mode")?.let { normalizeToken(it, MAX_MODE_TOKEN) }
+        val pipeline = text("pipeline_model")?.let { normalizeToken(it, MAX_MODE_TOKEN) }
+        val duration = number("export_duration_sec", "duration_sec")
+            ?.coerceAtLeast(0.0)
+            ?.let { roundToTwoDecimals(it) }
+        val elapsed = number("encode_elapsed_ms", "elapsed_ms")
+            ?.coerceIn(0.0, Long.MAX_VALUE.toDouble())
+            ?.roundToLong()
+        return ExportMeta(
+            exportWidth = width,
+            exportHeight = height,
+            exportFps = fps,
+            exportMode = mode?.takeIf { it.isNotEmpty() },
+            pipelineModel = pipeline?.takeIf { it.isNotEmpty() },
+            exportDurationSec = duration,
+            encodeElapsedMs = elapsed,
+        )
+    }
+
+    private fun nonNegativeInt(value: Double): Int {
+        if (!value.isFinite()) return 0
+        return value.coerceIn(0.0, Int.MAX_VALUE.toDouble()).roundToLong().toInt()
+    }
+
+    // ------------------------------------------------------------------ //
+    // Pure event builders (unit-tested for param counts/names/limits)
+    // ------------------------------------------------------------------ //
+
+    internal fun appOpenEvent(
+        opensWeek: Int,
+        opensMonth: Int,
+        daysSinceInstall: Int,
+        projectCount: Int,
+        totalOpens: Long,
+        totalExports: Long,
+        totalRecordings: Long,
+        avgRecordingSec: Double,
+        launchType: String,
+    ): AnalyticsEvent = AnalyticsEvent(
+        name = "app_open",
+        params = linkedMapOf(
+            "opens_week" to opensWeek.coerceAtLeast(0).toLong(),
+            "opens_month" to opensMonth.coerceAtLeast(0).toLong(),
+            "days_since_install" to daysSinceInstall.coerceAtLeast(0).toLong(),
+            "project_count" to projectCount.coerceAtLeast(0).toLong(),
+            "total_opens" to totalOpens.coerceAtLeast(0L),
+            "total_exports" to totalExports.coerceAtLeast(0L),
+            "total_recordings" to totalRecordings.coerceAtLeast(0L),
+            "avg_recording_sec" to roundToTwoDecimals(avgRecordingSec.coerceAtLeast(0.0)),
+            "launch_type" to if (launchType == "cold") "cold" else "warm",
+        ),
+    )
+
+    internal fun projectCreatedEvent(projectCount: Int, stats: ProjectStats): AnalyticsEvent =
+        projectStatsEvent("project_created", projectCount, stats, includeAudio = true)
+
+    internal fun projectSavedEvent(projectCount: Int, stats: ProjectStats): AnalyticsEvent =
+        projectStatsEvent("project_saved", projectCount, stats, includeAudio = true)
+
+    internal fun projectOpenedEvent(projectCount: Int, stats: ProjectStats): AnalyticsEvent =
+        projectStatsEvent("project_opened", projectCount, stats, includeAudio = false)
+
+    private fun projectStatsEvent(
+        name: String,
+        projectCount: Int,
+        stats: ProjectStats,
+        includeAudio: Boolean,
+    ): AnalyticsEvent {
+        val params = linkedMapOf<String, Any>(
+            "project_count" to projectCount.coerceAtLeast(0).toLong(),
+            "clip_count" to stats.clipCount.coerceAtLeast(0).toLong(),
+            "zoom_count" to stats.zoomCount.coerceAtLeast(0).toLong(),
+            "annotation_count" to stats.annotationCount.coerceAtLeast(0).toLong(),
+            "caption_count" to stats.captionCount.coerceAtLeast(0).toLong(),
+        )
+        if (includeAudio) {
+            params["audio_region_count"] = stats.audioRegionCount.coerceAtLeast(0).toLong()
+        }
+        params["duration_sec"] = roundToTwoDecimals(stats.durationSec.coerceAtLeast(0.0))
+        return AnalyticsEvent(name, params)
+    }
+
+    internal fun projectDeletedEvent(removedCount: Int, projectCount: Int): AnalyticsEvent =
+        AnalyticsEvent(
+            name = "project_deleted",
+            params = linkedMapOf(
+                "removed_count" to removedCount.coerceAtLeast(0).toLong(),
+                "project_count" to projectCount.coerceAtLeast(0).toLong(),
+            ),
+        )
+
+    internal fun recordingStartedEvent(
+        micRequested: Boolean,
+        micActive: Boolean,
+        cameraRequested: Boolean,
+        cameraMode: String,
+        rawWidth: Int,
+        rawHeight: Int,
+        encodeWidth: Int,
+        encodeHeight: Int,
+        fps: Int,
+    ): AnalyticsEvent = AnalyticsEvent(
+        name = "recording_started",
+        params = linkedMapOf(
+            "has_mic" to micRequested.toString(),
+            "mic_active" to micActive.toString(),
+            "has_camera" to cameraRequested.toString(),
+            "camera_mode" to sanitize(cameraMode, 24).ifBlank { "none" },
+            "width" to rawWidth.coerceAtLeast(0).toLong(),
+            "height" to rawHeight.coerceAtLeast(0).toLong(),
+            "encode_width" to encodeWidth.coerceAtLeast(0).toLong(),
+            "encode_height" to encodeHeight.coerceAtLeast(0).toLong(),
+            "fps" to fps.coerceAtLeast(0).toLong(),
+        ),
+    )
+
+    internal fun recordingCompletedEvent(
+        durationMs: Long,
+        totalRecordingMs: Long,
+        totalRecordings: Long,
+        sizeBytes: Long,
+        hasMic: Boolean,
+        hasCamera: Boolean,
+    ): AnalyticsEvent {
+        val safeDurationMs = durationMs.coerceAtLeast(0L)
+        val safeTotalRecordings = totalRecordings.coerceAtLeast(0L)
+        val safeTotalMs = totalRecordingMs.coerceAtLeast(0L)
+        val avgMs = if (safeTotalRecordings > 0L) {
+            safeTotalMs.toDouble() / safeTotalRecordings.toDouble()
+        } else {
+            0.0
+        }
+        return AnalyticsEvent(
+            name = "recording_completed",
+            params = linkedMapOf(
+                "duration_sec" to roundToTwoDecimals(safeDurationMs / 1000.0),
+                "duration_min" to roundToTwoDecimals(safeDurationMs / 60_000.0),
+                "avg_recording_min" to roundToTwoDecimals(avgMs / 60_000.0),
+                "avg_recording_sec" to averageRecordingSeconds(safeTotalMs, safeTotalRecordings),
+                "size_mb" to roundToTwoDecimals(sizeBytes.coerceAtLeast(0L) / (1024.0 * 1024.0)),
+                "has_mic" to hasMic.toString(),
+                "has_camera" to hasCamera.toString(),
+                "recording_count" to safeTotalRecordings,
+            ),
+        )
+    }
+
+    internal fun recordingCanceledEvent(stage: String): AnalyticsEvent =
+        AnalyticsEvent(
+            name = "recording_canceled",
+            params = linkedMapOf("stage" to sanitize(stage, 32).ifBlank { "unknown" }),
+        )
+
+    internal fun exportCompletedEvent(
+        totalExports: Long,
+        sizeBytes: Long,
+        hasCaptions: Boolean,
+        captionSidecarOk: Boolean,
+        meta: ExportMeta,
+    ): AnalyticsEvent {
+        val params = linkedMapOf<String, Any>(
+            "export_count" to totalExports.coerceAtLeast(0L),
+            "size_mb" to roundToTwoDecimals(sizeBytes.coerceAtLeast(0L) / (1024.0 * 1024.0)),
+            "has_captions" to hasCaptions.toString(),
+            "caption_sidecar_ok" to captionSidecarOk.toString(),
+        )
+        meta.exportWidth?.let { params["export_width"] = it.coerceAtLeast(0).toLong() }
+        meta.exportHeight?.let { params["export_height"] = it.coerceAtLeast(0).toLong() }
+        meta.exportFps?.let { params["export_fps"] = it.coerceAtLeast(0).toLong() }
+        meta.exportMode?.takeIf { it.isNotBlank() }?.let {
+            params["export_mode"] = sanitize(it, MAX_MODE_TOKEN)
+        }
+        meta.pipelineModel?.takeIf { it.isNotBlank() }?.let {
+            params["pipeline_model"] = sanitize(it, MAX_MODE_TOKEN)
+        }
+        meta.exportDurationSec?.let {
+            params["export_duration_sec"] = roundToTwoDecimals(it.coerceAtLeast(0.0))
+        }
+        meta.encodeElapsedMs?.let { params["encode_elapsed_ms"] = it.coerceAtLeast(0L) }
+        return AnalyticsEvent("export_completed", params)
+    }
+
+    internal fun recordingAppendedEvent(durationMs: Long): AnalyticsEvent =
+        AnalyticsEvent(
+            name = "recording_appended",
+            params = linkedMapOf(
+                "duration_sec" to roundToTwoDecimals(durationMs.coerceAtLeast(0L) / 1000.0),
+            ),
+        )
+
+    internal fun captionsStartedEvent(
+        modelId: String,
+        language: String?,
+        hasWebcam: Boolean,
+    ): AnalyticsEvent = AnalyticsEvent(
+        name = "auto_captions_started",
+        params = linkedMapOf(
+            "model_id" to sanitize(modelId, 24),
+            "language" to sanitize(language, 16).lowercase(Locale.US).ifBlank { "auto" },
+            "has_webcam" to hasWebcam.toString(),
+        ),
+    )
+
+    internal fun signedOutEvent(): AnalyticsEvent = AnalyticsEvent("auth_signed_out", emptyMap())
+
+    private val EMPTY_PROJECT_STATS = ProjectStats(0, 0, 0, 0, 0, 0.0)
 }
+
+/** Counts and timeline duration distilled from a saved project document. */
+data class ProjectStats(
+    val clipCount: Int,
+    val zoomCount: Int,
+    val annotationCount: Int,
+    val captionCount: Int,
+    val audioRegionCount: Int,
+    val durationSec: Double,
+)
+
+internal data class OpenCounterState(
+    val weekId: String,
+    val weekCount: Int,
+    val monthId: String,
+    val monthCount: Int,
+)
+
+internal data class ExportMeta(
+    val exportWidth: Int? = null,
+    val exportHeight: Int? = null,
+    val exportFps: Int? = null,
+    val exportMode: String? = null,
+    val pipelineModel: String? = null,
+    val exportDurationSec: Double? = null,
+    val encodeElapsedMs: Long? = null,
+)
+
+internal data class AnalyticsEvent(
+    val name: String,
+    val params: Map<String, Any>,
+)

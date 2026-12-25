@@ -1,5 +1,7 @@
 plugins {
     id("com.android.application")
+    id("com.google.gms.google-services")
+    id("com.google.firebase.crashlytics")
 }
 
 import java.util.Properties
@@ -37,19 +39,30 @@ fun localProp(name: String): String {
     return providers.gradleProperty(name).orNull?.trim() ?: ""
 }
 fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+// Firebase's AppMeasurement/Analytics (and Crashlytics) read google_app_id,
+// google_api_key, project_id and gcm_defaultSenderId from string resources.
+// The google-services plugin generates them from app/google-services.json
+// (release: app.tapswoop.android; debug: app/src/debug/google-services.json,
+// which maps package app.tapswoop.android.debug to the production TapSwoop
+// Firebase Android app so both build types report into the TapSwoop stream).
+// The google-services plugin owns those resources; the localProp values below
+// still feed BuildConfig for manual FirebaseHost initialization.
+fun debugFirebaseApplicationId(): String =
+    localProp("tapswoop.firebaseApplicationIdDebug").ifBlank { localProp("tapswoop.firebaseApplicationId") }
 
 android {
     namespace = "app.recordly.android"
-    // compileSdk 36 is build-time only (AI Studio images ship platform 36);
-    // targetSdk stays at canonical's 35 so Android 16 target-gated behavior
-    // changes (orientation-lock ignored on large screens, mandatory 16 KB
-    // page size, dataSync FGS quotas) do not diverge from canonical builds.
+    // compileSdk and targetSdk are both 36 (Android 16): Google Play requires
+    // new phone apps to target API 36. Android 16 behavior changes (edge-to-edge
+    // enforcement, predictive back by default, large-screen orientation/resize
+    // handling, dataSync FGS quotas, 16 KB page sizes) are covered by the
+    // release/device checks in docs/ANDROID.md.
     compileSdk = 36
 
     defaultConfig {
         applicationId = "app.tapswoop.android"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "FIREBASE_API_KEY", buildConfigString(localProp("tapswoop.firebaseApiKey")))
@@ -73,6 +86,8 @@ android {
     buildFeatures {
         // BuildConfig carries the public Firebase client identifiers above.
         buildConfig = true
+        // Kept explicit for the Crashlytics build-id resource generation.
+        resValues = true
     }
 
     // Signing fallback chain (no local.properties required in AI Studio):
@@ -89,6 +104,29 @@ android {
         }
     }
 
+    // Play upload key: local.properties (ignored) or TAPSWOOP_UPLOAD_* env vars.
+    // The keystore and passwords are never committed; fresh checkouts still
+    // build assembleDebug, and release stays unsigned until configured.
+    fun uploadSigningProp(name: String, env: String): String =
+        localProps.getProperty(name, "").trim().ifEmpty { System.getenv(env)?.trim() ?: "" }
+    val uploadStorePath = uploadSigningProp("tapswoop.uploadStoreFile", "TAPSWOOP_UPLOAD_STORE_FILE")
+    val uploadStorePassword = uploadSigningProp("tapswoop.uploadStorePassword", "TAPSWOOP_UPLOAD_STORE_PASSWORD")
+    val uploadKeyAlias = uploadSigningProp("tapswoop.uploadKeyAlias", "TAPSWOOP_UPLOAD_KEY_ALIAS")
+    val uploadKeyPassword = uploadSigningProp("tapswoop.uploadKeyPassword", "TAPSWOOP_UPLOAD_KEY_PASSWORD")
+    if (uploadStorePath.isNotEmpty()) {
+        val uploadStore = rootProject.file(uploadStorePath)
+        require(uploadStore.isFile) { "tapswoop.uploadStoreFile not found: $uploadStorePath" }
+        require(uploadStorePassword.isNotEmpty() && uploadKeyAlias.isNotEmpty() && uploadKeyPassword.isNotEmpty()) {
+            "tapswoop.uploadStorePassword, tapswoop.uploadKeyAlias and tapswoop.uploadKeyPassword are required"
+        }
+        signingConfigs.create("release") {
+            storeFile = uploadStore
+            storePassword = uploadStorePassword
+            keyAlias = uploadKeyAlias
+            keyPassword = uploadKeyPassword
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -96,22 +134,25 @@ android {
 
     buildTypes {
         debug {
+            // Keep the debug package separate so it can sit beside the release
+            // install, but share the release versionName so Crashlytics/GA4
+            // version lists only show 0.1.0 (never "-debug").
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
-            // The debug package is a separate Firebase Android app; prefer its
-            // application id when one is configured (tapswoop.firebaseApplicationIdDebug).
+            // Debug shares the production Firebase Android app by default so
+            // analytics lands in the TapSwoop GA4 stream. The matching client
+            // lives in app/src/debug/google-services.json; an explicit
+            // tapswoop.firebaseApplicationIdDebug override only updates this
+            // BuildConfig field (the resource config comes from that JSON).
             buildConfigField(
                 "String",
                 "FIREBASE_APPLICATION_ID",
-                buildConfigString(
-                    localProp("tapswoop.firebaseApplicationIdDebug")
-                        .ifBlank { localProp("tapswoop.firebaseApplicationId") },
-                ),
+                buildConfigString(debugFirebaseApplicationId()),
             )
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -143,11 +184,14 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.media3:media3-transformer:1.9.4")
-    // Firebase Auth + Analytics (versions managed by the BOM). Initialized
-    // manually from BuildConfig in FirebaseHost; no google-services plugin.
+    // Firebase Auth + Analytics + Crashlytics + Firestore (versions managed by
+    // the BOM). Runtime config comes from BuildConfig in FirebaseHost and the
+    // google-services generated resources; Crashlytics also gets release
+    // deobfuscation mappings uploaded by the Crashlytics Gradle plugin.
     implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-analytics")
+    implementation("com.google.firebase:firebase-crashlytics")
     implementation("com.google.firebase:firebase-firestore")
     // Android Credential Manager: the system Google account picker.
     implementation("androidx.credentials:credentials:1.3.0")

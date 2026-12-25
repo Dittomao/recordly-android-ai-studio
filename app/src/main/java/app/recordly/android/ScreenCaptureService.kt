@@ -891,6 +891,22 @@ class ScreenCaptureService : Service() {
         SileoOverlay.showRecordingHud(this)
         showNotification()
         CaptureSession.onCaptureStarted(microphoneEnabled)
+        AppAnalytics.recordCaptureStarted(
+            context = this,
+            micRequested = intent.getBooleanExtra(EXTRA_MICROPHONE, false),
+            micActive = microphoneEnabled,
+            cameraRequested = store.preferredCameraEnabled(),
+            cameraMode = when {
+                showCameraPreviewWhileRecording -> "overlay"
+                cameraTrackEnabled -> "track"
+                else -> "none"
+            },
+            rawWidth = width,
+            rawHeight = height,
+            encodeWidth = encodeWidth,
+            encodeHeight = encodeHeight,
+            fps = TARGET_FRAME_RATE,
+        )
         Log.i(TAG, "capture started ${width}x$height (encode ${encodeWidth}x$encodeHeight) @ $densityDpi (microphone=$microphoneEnabled)")
     }
 

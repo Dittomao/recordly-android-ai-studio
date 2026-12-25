@@ -70,12 +70,38 @@ try {
 	assert(page, "Open the editor first");
 	page.setDefaultTimeout(60_000);
 	const button = (name) => page.getByRole("button", { name, exact: true });
+	// A reload lands on Home when the surface was launched with startupView=home;
+	// bring the hydrated editor back to the foreground before driving the timeline.
+	const editorActive = () => page.waitForFunction(() => {
+		const editor = document.querySelector(".cut-editor");
+		return editor && editor.getAttribute("data-home-open") !== "true" && !document.querySelector(".cut-dashboard");
+	}, null, { timeout: 4_000 }).then(() => true, () => false);
+	const showEditor = async () => {
+		// The reload hydrates the editor first, then mounts Home on top; wait for
+		// the dashboard to settle before deciding whether to dismiss it.
+		await page.waitForTimeout(1_200);
+		if (await page.locator(".cut-dashboard").isVisible().catch(() => false)) {
+			const studio = page.getByRole("button", { name: /Studio/ }).first();
+			if (await studio.count()) await studio.click({ timeout: 5_000 }).catch(() => {});
+			await page.waitForTimeout(700);
+			if (!(await editorActive())) {
+				const row = page.locator("[data-project-caption] button, .cut-project-row button").first();
+				if (await row.count()) await row.click({ timeout: 5_000 }).catch(() => {});
+				await page.waitForTimeout(900);
+			}
+			await page.waitForFunction(() => {
+				const editor = document.querySelector(".cut-editor");
+				return editor && editor.getAttribute("data-home-open") !== "true" && !document.querySelector(".cut-dashboard");
+			}, null, { timeout: 15_000 });
+		}
+	};
 	await page.evaluate(async (name) => {
 		const api = window.electronAPI;
 		const file = (await api.listRecordings()).value.find((entry) => entry.path.endsWith(`/${name}`));
 		if (!file || !(await api.setCurrentVideoPath(file.path)).success) throw Error("Fixture unavailable");
 	}, name);
 	await page.reload();
+	await showEditor();
 	if (motion) await page.locator('[data-variant="zoom"]').nth(1).waitFor();
 	// The ruler's scrub gesture only accepts touch pointers (a mouse click is
 	// deliberately ignored), so dispatch real touch events through CDP.
@@ -131,11 +157,22 @@ try {
 			if (!(await api.saveProjectFile(project, "", path)).success) throw Error("Could not save fixture");
 		}, name);
 		await page.reload();
+		await showEditor();
 		await page.locator('[data-variant="clip"]').nth(1).waitFor();
 	}
 	await button("Export").click();
+	// The export sheet's destination row is optional: newer Android sheets save
+	// to the device by default and don't render the upstream destination row.
 	const local = page.getByRole("row", { name: "Save to device" });
-	if ((await local.getAttribute("aria-selected")) !== "true") await local.click();
+	if (await local.count() && await local.first().isVisible().catch(() => false)) {
+		if ((await local.first().getAttribute("aria-selected")) !== "true") await local.first().click();
+	}
+	// Read the export sheet's chosen output size (aspect ratio is a persisted
+	// project setting, so a built-in 1:1 crop can be selected instead of the
+	// source aspect); the output must match what the sheet promised.
+	const exportSheet = await page.evaluate(() => document.body.innerText);
+	const sheetMatch = [...exportSheet.matchAll(/(\d+)\s*×\s*(\d+)\s*·\s*(\d+)\s*fps/g)].pop();
+	const expectedSize = sheetMatch ? { width: Number(sheetMatch[1]), height: Number(sheetMatch[2]) } : null;
 	const binding = await page.evaluateHandle(() => {
 		const api = window.electronAPI;
 		const names = ["appendExportDiagnostic", "finalizeExportedVideo", "saveExportedVideo"];
@@ -179,7 +216,12 @@ try {
 	const video = streams.find((stream) => stream.codec_name === "h264");
 	const audio = streams.find((stream) => stream.codec_name === "aac");
 	assert.equal(video?.avg_frame_rate, "60/1");
-	assert.equal(video.width / video.height, 360 / 800, "Lost portrait source dimensions on export");
+	if (expectedSize) {
+		assert.equal(video.width, expectedSize.width, "Export width differs from the sheet");
+		assert.equal(video.height, expectedSize.height, "Export height differs from the sheet");
+	} else {
+		assert.equal(video.width / video.height, 360 / 800, "Lost portrait source dimensions on export");
+	}
 	assert.equal(Number(video.nb_frames), 240);
 	assert(audio, "Missing AAC track");
 	if (!mute && delayed) {

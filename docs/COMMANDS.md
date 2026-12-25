@@ -56,6 +56,18 @@ cd recordly-upstream; .\node_modules\.bin\tsc --noEmit
 `check-parity` compares `electronapi-inventory.csv`, `bridge/bridge.js`, and
 `NativeBridge.kt`, and byte-compares the generated bridge assets.
 
+`node dev/verify-export-frames.mjs --pressure --matrix` exercises the
+packaged Android MP4 exporter in Chrome, repeatedly in one tab. It needs
+FFmpeg and ffprobe on PATH. Run again with `--full-hd` for 864×1920.
+The test clears the WebGL canvas during simulated encoder waits, decodes
+every output frame and checks for blank or missing video, motion, H.264
+dimensions, frame count, timestamps and resource cleanup. The stream sink
+is in memory; this does not time Android publishing. Without `--pressure`
+it measures ordinary exports. Use `--long` for 20 seconds, `--no-cache`
+to compare without composition reuse, or `--soak` for a five-minute
+sparse source with 15 zooms and taps at Fast/60 fps. MP4s are written
+under `dev/verification/export-frames/`, not to the device.
+
 `node dev/verify-cut-room-ui.mjs` checks the built Android renderer in Chrome
 at 360, 390 and 430 px, using fixture media. Run it with
 `--library-deletion` to check a protected recording and confirm a deleted
@@ -251,6 +263,23 @@ rejects offsets or skew above 250 ms and reports a take with too few
 markers as inconclusive. This measures end-to-end sync, including the
 phone player's screen and speaker timing; it does not isolate encoder
 latency. Keep the original take and any verification artifacts local.
+
+## Crashlytics debug checks
+
+Debug builds can trigger the Crashlytics verification hooks with `am start`:
+
+```powershell
+$env:RECORDLY_DEVICE = '<serial>'
+node dev/adb.mjs shell am start -n app.tapswoop.android.debug/app.recordly.android.MainActivity --ez tapswoop.nonFatalTest true
+# or a fatal test crash during onCreate:
+node dev/adb.mjs shell am start -n app.tapswoop.android.debug/app.recordly.android.MainActivity --ez tapswoop.crashTest true
+```
+
+Relaunch normally after a test so Crashlytics finalizes and uploads the
+session; verify with `logcat` (`FirebaseCrashlytics: Initializing Firebase
+Crashlytics 19.0.3 for app.tapswoop.android.debug`, `TRuntime.CctTransportBackend:
+Status Code: 200`). See [docs/ANALYTICS.md](ANALYTICS.md#crashlytics--in-app-diagnostics-2026-12-25)
+for keys, breadcrumbs and the Firestore feedback `bugReport` field.
 
 ## Renderer patches
 
