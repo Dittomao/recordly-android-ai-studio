@@ -229,6 +229,18 @@ test('Back during an active export without a cancel control is swallowed', () =>
     assert.equal(exportNode.events.length, 0);
 });
 
+test('a transient import toast cannot impersonate the export confirmation', () => {
+    const exportNode = new FakeElement('export');
+    const cancel = new FakeElement('cancel');
+    const toast = new FakeElement('toast');
+    toast.closest = selector => selector === '.toast' ? toast : null;
+    const { window } = backHarness({ exportNode, cancel, confirm: toast });
+    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(cancel.clicked, 1);
+    assert.equal(toast.clicked, 0);
+    assert.equal(toast.events.length, 0);
+});
+
 test('Back with the export cancel confirmation open dismisses only it', () => {
     const exportNode = new FakeElement('export');
     const cancel = new FakeElement('cancel');
@@ -311,8 +323,8 @@ test('committing during a cancel animation uses the live animation position', as
     animations.forEach((a) => { a.currentTime = 400; });
     assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
 
-    // Remaining distance is 0.6 (not 0.4): duration = 95 + 0.6 * 110 = 161 ms.
-    const expectedRate = 1000 * 0.6 / 161;
+    // Remaining distance is 0.6 (not 0.4): duration = 60 + 0.6 * 90 = 114 ms.
+    const expectedRate = 1000 * 0.6 / 114;
     for (const animation of animations) {
         assert.ok(Math.abs(animation.playbackRate - expectedRate) < 1e-9, String(animation.playbackRate));
         assert.equal(animation.paused, false);

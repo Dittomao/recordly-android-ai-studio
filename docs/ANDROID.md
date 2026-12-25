@@ -19,19 +19,23 @@ On first setup, run the APK build once without `-Offline` to download AndroidX
 Media3 and the other Gradle dependencies.
 
 ```sh
+# Upstream rebuild, then replace the packaged renderer (drops custom-only UI)
 node scripts/build-renderer.mjs
+# Refresh only the bridge in the committed Android renderer
+node scripts/build-renderer.mjs --bridge-only
 # On Windows, build the APK with:
 powershell.exe -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Offline
 ```
 
 `node scripts/build-renderer.mjs --skip-build` copies an existing renderer
-`dist/` into Android assets. `scripts/build-android.ps1` checks the generated
-renderer and bridge assets first: if they are missing, or older than the
-renderer/bridge sources, it runs the renderer build before Gradle. When the asset
-tree is newer than the debug APK, it also drops the merged-asset and packaging
-outputs, so Gradle cannot report the previous APK up-to-date. Always edit
-`bridge/bridge.js`, then rerun the copy step; edits to the generated asset are
-overwritten.
+`dist/` into Android assets. `--bridge-only` keeps the committed custom UI and
+copies `bridge/bridge.js` and `bridge/android.js` over `bridge-host/`; on
+ai-studio, use it for bridge edits until the customized renderer sources are
+also ready to rebuild. `scripts/build-android.ps1` drops stale merged and
+packaged outputs when assets are newer than the debug APK. Its renderer rebuild
+is opt-in (`-RebuildRenderer` or `RECORDLY_REBUILD_RENDERER=1`) and needs
+`recordly-upstream/`. Always edit `bridge/bridge.js` or `bridge/android.js`,
+then rerun the copy step; edits to `bridge-host/` are overwritten.
 
 The renderer and media are served from `127.0.0.1` over HTTP. WebView needs
 this secure loopback origin for WebCodecs, and media playback needs HTTP Range.
@@ -114,10 +118,11 @@ treating the API level as the gate.
   Tap coordinates use the same fit. Check mixed-orientation takes on the
   intended hardware before relying on continuous camera coverage.
 - A foreground service, bounded wake lock and raised renderer priority protect
-  active exports. Keep the app open. Back and the progress card ask before
+  active exports. Keep the app open. Back and the Export screen ask before
   stopping during rendering. After publishing starts, Back waits for the save
-  result. If saving fails, close the card and reopen Export to use Save Again
-  without rendering twice. Starting a new export replaces the pending copy.
+  result. If saving fails, **Save Again** stays on the full-page Export screen
+  and remains available after closing and reopening it, without rendering
+  twice. Starting a new export replaces the pending copy.
   The pending copy is available in the current editor session only. The
   session requests protection during rendering, optimization and save retries.
   The bridge forwards those changes in order, independently of card visibility.
@@ -131,7 +136,7 @@ treating the API level as the gate.
   segmented pill with live counts. Projects to Recordings uses the same
   shared-surface spring as Library to Studio: one pill travels between the
   labels, both labels compress on press, and the new list settles with a
-  200 ms opacity/translateY fade. Reduced motion changes tabs without travel.
+  140 ms opacity/translateY fade. Reduced motion changes tabs without travel.
   Search and filters move to the Library
   navigation sheet (the header ••• menu) so the tab strip, rows and bottom bar
   match the approved Home layout. Each project row shows its thumbnail and
@@ -142,9 +147,10 @@ treating the API level as the gate.
   unreadable projects simply omit the facts line. The bottom bar holds Library
   and Studio and stays docked at the bottom. Studio opens the editor surface
   (its empty state when no project is loaded). The switch is one shared-surface
-  move: the active pill springs between Library and Studio, then the Home sheet
-  lifts, blurs and dissolves for 380 ms while the editor settles in behind it
-  for 520 ms. Reduced motion changes tabs without travel. Home uses a neutral
+  move: the active pill travels between Library and Studio in 200 ms, then the
+  Home overlay leaves in 140 ms while the editor stays stationary behind it.
+  Home enters in 190 ms. Reduced motion changes tabs without travel and skips
+  the page animation. Home uses a neutral
   gray surface; recording starts from Home's New recording control, not the bar.
   The header holds Library navigation, the account control and Settings.
   The Bencho Tips stack above the bottom bar (MIT, bencho.dev/licence)
@@ -371,15 +377,22 @@ treating the API level as the gate.
   selection first; from the editor it opens Home, and only Home with nothing
   open falls through to the system. A completed export offers **Open export**.
   On Android 14+ with predictive gestures, the editor reveals an inert Home
-  using the library already in memory. Only release invokes the normal Home
-  action (pause, save, refresh). Sheets, menus and inline tools follow Back
-  progress, and the tour previews the preceding page. Unobstructed Home
+  using the library already in memory, fading through over a short 4% travel
+  and scale dip. Only release invokes the normal Home action (pause, save,
+  refresh), without replaying the page transition. Sheets, menus and inline
+  tools follow Back progress with short pixel travel, and the tour previews
+  the preceding page. Unobstructed Home
   releases the callback so Android can render its own task transition.
   The ruler keeps its labels below the playhead timestamp and omits the
   desktop hover guide. Zoom blocks show a complete icon or depth only when
   they fit. The phone's aspect picker fits the standard presets without
-  initial scrolling and preserves the shapes' proportions. Export places
-  its only destination in a compact row without altering the export defaults.
+  initial scrolling and preserves the shapes' proportions. Export uses a
+  full-page layout with MP4/GIF format, FPS, HD/FHD resolution and
+  Fast/Balanced/Quality encoding, a CSS-rendered blue split action without a
+  second WebGL renderer, and an inline player after saving. Preview and
+  completion transitions run only after the previous surface leaves. Opening
+  Export reuses one captured composite on a canvas rather than encoding a
+  poster during navigation.
   The native status and navigation bars match the app theme while their insets
   keep controls in the safe area. This is app chrome, not a change to how
   Android captures System UI. The header drops desktop-only chrome.
@@ -1549,3 +1562,46 @@ Firestore/Auth ended at 0 feedback docs / 0 test users. Gates: JVM units
 clean, patch reverse-check clean, signed AAB `72DAE1C4…A171` rebuilt.
 `authDeleteAccount` is on the bridge's long-timeout list (10 minutes) because
 the recent-login Google picker waits for the user.
+
+### Android interaction motion and export completion (2026-12-25)
+
+- Home keeps the editor stationary while the entering/leaving overlay moves
+  and fades (`cut-home-arrive` 190 ms, `cut-home-leave` 140 ms); only a real
+  Library/Settings section swap replays the 140 ms list settle. Menus use
+  130/100 ms, sheets 180/120 ms, confirmations 150/100 ms, and pressed controls
+  use 100 ms transform feedback. Reduced motion preserves state changes while
+  removing travel and page/list motion.
+- Export is a full-page surface over the stationary editor (210 ms enter,
+  150 ms exit). Its blue split button is CSS-rendered without mounting a
+  second WebGL lens. The stage keeps one captured composite on a canvas
+  instead of running `toBlob`/FileReader during the transition. Export
+  completion derives the player from the export state instead of waiting on
+  the former 1,250 ms timer; hidden live settings unmount when the player
+  appears. Failed saves keep **Save Again** on the page and preserve it across
+  dismiss/reopen. Export Again resets pending state, while a closing page is
+  inert so a late action cannot race its removal.
+- On the Nord 5 Chrome 159 fixture, the Export open animation began 144 ms
+  after tap (baseline 814 ms; the baseline had a 759 ms main-thread task and
+  762 ms frame gap). Completion showed player controls in the same frame as
+  `done` and playback began 135 ms later (baseline 1,282 ms and 1,357 ms).
+  Library cards skip hidden folder measurements until there are multiple
+  folders.
+- Android predictive Back is a reversible fade-through for Home (up to 4%
+  travel and `.95` scale, finishing at 46% progress, with a short settle) and
+  short pixel travel for sheets/menus/inline tools. Commit passes one
+  `data-back-committed` marker so the destination opens without replaying its
+  entrance transition. Toast nodes cannot impersonate an export confirmation;
+  a closing page blocks a second Back.
+- Verification: Focused Vitest 214/214 (15 files), `tsc --noEmit` clean,
+  bridge 37/37, strict parity 137/208 with no drift, JVM 316/316, lint 0
+  errors (71 warnings), `assembleDebug`, signed `assembleRelease` and
+  `bundleRelease`, patch reverse/forward checks. Packaged verifier passed at
+  360/390/430 px including save recovery, inline playback, reversible Back and
+  library deletion; onboarding and Sileo recorder verifiers passed. Signed
+  APK `9BB36DCE…A9628F` and AAB `6EE5171C…B3A528A` contain the tested assets.
+  On the Nord 5 signed release: onboarding, import, actual 864x1920 H.264
+  export to `Movies/TapSwoop`, inline playback/pause and 1.5x speed, native
+  Back from Export to the editor, left-edge preview/cancel and right-edge
+  commit to Home, project menu, deletion review/cancel, and Settings open/Back
+  all rendered and responded; test project and fixture/export were removed and
+  the signed release was reinstalled fresh at the 1/6 first-run screen.

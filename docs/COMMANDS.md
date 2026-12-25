@@ -15,6 +15,8 @@ Everything runs from the repository root on Windows (PowerShell).
 ```powershell
 # Renderer bundle (also runs automatically from build-android.ps1 when stale)
 node scripts/build-renderer.mjs
+# Only refresh bridge assets in the committed Android renderer
+node scripts/build-renderer.mjs --bridge-only
 
 # Debug APK
 powershell.exe -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Offline
@@ -87,17 +89,20 @@ timeline endpoints. It also checks a 320×390 viewport and the Android Back adap
 for nested crop, aspect ratio, rename, and export. Desktop Electron uses
 the upstream layout.
 
-Add `--save-recovery` to the Cut Room verifier to render an MP4 in Chrome at
-360 px. It taps Keep exporting and Stop export, starts again with the same
+Add `--save-recovery` to the Cut Room verifier to render an MP4 in Chrome and
+check the full page at 360, 390 and 430 px. It taps Keep exporting and Stop export, starts again with the same
 button, then simulates a full disk during publication. The check dismisses the
 error via Back, reopens Export, retries the same temp file, and verifies that
-Back during saving cannot cancel publication. It also checks the renderer
+Back during saving cannot cancel publication. It also checks the inline player's
+paused playback speed, seek, play/pause and reversible Back, that the preview
+controls appear without the old post-completion delay, and that hidden settings
+unmount. The renderer
 requests foreground protection only during rendering and saving, and sends the
 first-MP4 review request only after the recovered save's success card closes.
 
 `node dev/verify-onboarding-ui.mjs` runs the packaged renderer against the
-first-run tour at phone widths. It checks the local demo, optional discovery
-response or Skip, Record and Explore Library handoffs, completion, replay from
+first-run tour at phone widths. It checks the local demo, all nine packaged
+discovery options or Skip, Record and Explore Library handoffs, completion, replay from
 Settings → Recording, Back, reduced motion and dark mode.
 
 `node dev/verify-cut-room-chrome.mjs` checks a running debug app with `ffmpeg`

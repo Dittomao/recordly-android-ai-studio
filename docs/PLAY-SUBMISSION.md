@@ -43,10 +43,15 @@ Nord 5 (opens Privacy Policy in Chrome).
 ## Release artifact to upload
 
 - **Upload this:** `app/build/outputs/bundle/release/app-release.aab`
-  (SHA-256 `72DAE1C49111FCAC8EEFEBB002341056E84FF768AF4B2929483486544F01A171`).
+  (SHA-256 `6EE5171CC905FC8E04F2243CC0498C443A44AB42B798DFC3FC7CB5C41B3A528A`).
 - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-  (SHA-256 `652155EE3716DAA0BD60F87FE21DEB2653F0FBE798491C1CD22071A007915F07`).
-  Rebuilt 2026-12-25 after adding the in-app Delete account flow (Settings →
+  (SHA-256 `9BB36DCEB942A87E8DD4B1F414710C9192D68BDBE2C8C51B120C2D6B02A9628F`).
+  Rebuilt 2026-12-25 after the Android interaction motion and export
+  completion pass, and verified installed on a Nord 5. Both outputs contain
+  the tested `EditorWindow-lqCsgZNy.js`, `editor-CxoGn29j.css`, and bridge
+  files; the APK verifies with v2 signing under the upload certificate below.
+  The earlier `72DAE1C4…A171` / `652155EE…15F07` artifacts are superseded.
+  An earlier rebuild after adding the in-app Delete account flow (Settings →
   Account), the updated Firestore owner read/delete rules, and the long
   native-call timeout for the Google re-auth picker; earlier hashes
   `64DCA515…D8BFA` (AAB) / `D743BAE8…95BF` (APK) and the intermediate

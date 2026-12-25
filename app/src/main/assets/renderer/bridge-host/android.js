@@ -111,13 +111,14 @@
 		"input[type='url'], input[type='password'], textarea";
 
 	function backIsVisible(element) {
-		if (!element || !element.getClientRects().length ||
+		// HeroUI also assigns alertdialog to transient status toasts. A toast
+		// must never swallow the first Back press or impersonate a confirmation.
+		if (!element || element.closest(".toast") || !element.getClientRects().length ||
 			element.closest("[data-back-destination], [data-exiting], [data-cut-exiting]")) return false;
 		// Opening overlays fade in from opacity 0, so opacity alone is not
 		// "hidden"; mounted-but-exiting overlays are identified by their state
 		// attribute (and pointer-events) instead.
 		if (element.hasAttribute("data-exiting") || element.hasAttribute("data-cut-exiting")) return false;
-		if (element.getAttribute("data-leaving") === "studio") return false;
 		var style = window.getComputedStyle(element);
 		return style.display !== "none" && style.visibility !== "hidden" &&
 			style.pointerEvents !== "none";
@@ -261,7 +262,8 @@
 			var menuFocus = document.activeElement && menu.contains(document.activeElement)
 				? document.activeElement
 				: menu;
-			return { node: menu, dismiss: function () { if (!backEscape(menuFocus)) backEscape(menu); } };
+			return { node: menu.closest(".cut-menu-popover") || menu,
+				dismiss: function () { if (!backEscape(menuFocus)) backEscape(menu); } };
 		}
 
 		// Tier 1.4: an active export is never aborted by a bare Back. With
@@ -307,8 +309,8 @@
 		}
 
 		var home = backLastVisible(".dashboard-surface.cut-dashboard");
-		// Never exit mid-handoff while Home is sliding away to Studio.
-		if (document.querySelector(".cut-dashboard[data-leaving='studio']")) {
+		// Do not dismiss the editor through a still-closing page.
+		if (document.querySelector(".dashboard-page-overlay[data-exiting], .cut-export-page[data-closing]")) {
 			return { kind: "blocked", dismiss: function () {} };
 		}
 		var overlays = [];
@@ -375,7 +377,7 @@
 		var progress = previewProgress(state);
 		state.progress = progress;
 		var remaining = commit ? 1 - progress : progress;
-		var duration = state.reduce ? 70 : Math.min(195, 95 + remaining * 110);
+		var duration = state.reduce ? 60 : 60 + remaining * 90;
 		state.animations.forEach(function (animation) {
 			animation.playbackRate = (commit ? 1 : -1) * 1000 * remaining / duration;
 			if (remaining) animation.play();
@@ -411,7 +413,7 @@
 			var sign = direction === -1 ? -1 : 1;
 			function track(element, from, to) {
 				if (!element) return;
-				var animation = element.animate([from, to], { duration: 1000, fill: "both" });
+				var animation = element.animate(Array.isArray(from) ? from : [from, to], { duration: 1000, fill: "both" });
 				animation.pause();
 				animation.currentTime = 0;
 				state.animations.push(animation);
@@ -421,25 +423,43 @@
 				mountDestination(target.kind);
 				var destination = document.querySelector("[data-back-destination]");
 				var source = target.kind === "tour" ? node.querySelector(".cut-onboarding-page:not([inert])") : node;
-				track(destination, reduce ? { opacity: 0 } : { translate: -sign * 9 + "% 0", opacity: .72 },
-					{ translate: "0% 0", opacity: 1 });
-				// Keep the moving page opaque so text on the two surfaces never overlaps.
-				if (reduce) track(source, { opacity: 1 }, { opacity: 0 });
-				else track(source, { translate: "0% 0", scale: 1 },
-					{ translate: sign * 100 + "% 0", scale: .96 });
+				if (reduce) {
+					track(destination, { opacity: 0 }, { opacity: 1 });
+					track(source, { opacity: 1 }, { opacity: 0 });
+				} else if (target.kind === "home") {
+					// Keep the gesture reversible, even past the visual handoff.
+					// Short travel and a quick fade-through avoid dragging an entire
+					// translucent video across a second screen of text.
+					track(source, [
+						{ translate: "0% 0", scale: 1, opacity: 1 },
+						{ offset: .48, translate: sign * 4 + "% 0", scale: .95, opacity: 1 },
+						{ translate: sign * 8 + "% 0", scale: .90, opacity: 0 },
+					]);
+					track(destination, [
+						{ translate: -sign * 3 + "% 0", opacity: .65 },
+						{ translate: "0% 0", opacity: 1 },
+					]);
+				} else {
+					track(destination, { translate: -sign * 9 + "% 0", opacity: .72 }, { translate: "0% 0", opacity: 1 });
+					track(source, { translate: "0% 0", scale: 1 }, { translate: sign * 100 + "% 0", scale: .96 });
+				}
 			} else {
 				var panel = node.querySelector(".cut-motion-panel") || node;
 				var drawer = panel.classList.contains("cut-drawer-container");
 				var vertical = panel.matches(".cut-inline-inspector, .cut-motion-panel") && !drawer;
+				var distance = panel.matches(".cut-export-page") ? 24 : 8;
 				track(node, { opacity: 1 }, { opacity: 0 });
 				if (!reduce) track(panel, { translate: "0 0" }, {
-					translate: vertical ? "0 48%" : (drawer ? -42 : sign * 18) + "% 0",
+					translate: vertical ? "0 22px" : (drawer ? -28 : sign * distance) + "px 0",
 				});
 			}
 		},
 		progress: function (progress) {
 			if (!preview || preview.settling) return;
-			preview.progress = Math.min(1, Math.max(0, progress));
+			// Finish the fade-through near mid-swipe. Normalize the animation
+			// clock too, so release never waits on frames that are already still.
+			var end = preview.kind === "home" && !preview.reduce ? .46 : 1;
+			preview.progress = Math.min(1, Math.max(0, progress / end));
 			preview.animations.forEach(function (a) { a.currentTime = preview.progress * 1000; });
 		},
 		cancel: function () {
@@ -490,7 +510,7 @@
 					break;
 				}
 			}).observe(document.body, { childList: true, subtree: true,
-				attributeFilter: ["data-cut-overlay", "aria-expanded", "data-leaving", "data-exiting"] });
+				attributeFilter: ["data-cut-overlay", "aria-expanded", "data-exiting"] });
 			checkRoot();
 		}
 		if (document.body) watchNavigation();

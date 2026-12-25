@@ -1,7 +1,7 @@
 /**
  * Builds the Recordly renderer for Android and installs it into the APK assets.
  *
- *   node scripts/build-renderer.mjs [--skip-build]
+ *   node scripts/build-renderer.mjs [--skip-build | --bridge-only]
  *
  * Upstream ships a renderer-only build mode; we use it rather than forking
  * vite.config.ts, so upstream merges stay clean.
@@ -22,6 +22,8 @@ const HOST_SOURCE = join(PROJECT_ROOT, "bridge", "android.js");
 const STRINGS_SOURCE = join(PROJECT_ROOT, "app", "src", "main", "res", "values", "strings.xml");
 
 const skipBuild = process.argv.includes("--skip-build");
+const bridgeOnly = process.argv.includes("--bridge-only");
+if (bridgeOnly && skipBuild) throw new Error("Choose either --bridge-only or --skip-build.");
 
 function decodeXmlEntities(value) {
 	const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
@@ -56,7 +58,7 @@ function dirSize(dir) {
 	return total;
 }
 
-if (!skipBuild) {
+if (!skipBuild && !bridgeOnly) {
 	// The wrapper lives beside upstream's Vite config so its dependencies resolve
 	// from upstream's node_modules on Windows as well as Unix.
 	run(
@@ -66,15 +68,19 @@ if (!skipBuild) {
 	);
 }
 
-if (!existsSync(DIST)) {
-	console.error(`error: ${DIST} not found — run without --skip-build first.`);
-	process.exit(1);
+if (bridgeOnly) {
+	// The committed Android bundle contains custom UI not in upstream dist.
+	if (!existsSync(join(TARGET, "index.html"))) throw new Error("No packaged renderer to update.");
+} else {
+	if (!existsSync(DIST)) {
+		console.error(`error: ${DIST} not found — run without --skip-build first.`);
+		process.exit(1);
+	}
+	// Replace, never merge: stale hashed chunks would otherwise accumulate forever.
+	rmSync(TARGET, { recursive: true, force: true });
+	mkdirSync(TARGET, { recursive: true });
+	cpSync(DIST, TARGET, { recursive: true });
 }
-
-// Replace, never merge: stale hashed chunks would otherwise accumulate forever.
-rmSync(TARGET, { recursive: true, force: true });
-mkdirSync(TARGET, { recursive: true });
-cpSync(DIST, TARGET, { recursive: true });
 
 // NOT `__bridge`: AAPT silently drops asset entries whose names begin with an
 // underscore, so the folder never reaches the APK and the install step fails.

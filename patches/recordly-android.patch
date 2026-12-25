@@ -3390,18 +3390,19 @@ index 0000000..d7c31c5
 +	</body>
 +</html>
 diff --git a/src/App.tsx b/src/App.tsx
-index d24af90..04749ee 100644
+index d24af90..3ba6235 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
-@@ -5,6 +5,7 @@ import { EditorLoadingSkeleton } from "./components/video-editor/layout/EditorLo
+@@ -5,6 +5,8 @@ import { EditorLoadingSkeleton } from "./components/video-editor/layout/EditorLo
  import { useI18n } from "./contexts/I18nContext";
  import { getStartupView } from "./lib/startupView";
  import { RecordlyMark } from "./components/ui/RecordlyMark";
 +import "./components/video-editor/layout/CutRoom.css";
++import "./components/video-editor/layout/CutRoomControlsMotion.css";
  
  const HudWindow = lazy(() => import("./components/launch/HudWindow"));
  const SourceSelector = lazy(() =>
-@@ -116,7 +117,7 @@ export default function App() {
+@@ -116,7 +118,7 @@ export default function App() {
  			content = (
  				<div className="flex h-full w-full items-center justify-center bg-editor-bg text-foreground">
  					<Card className="flex-row items-center gap-4 px-6 py-5">
@@ -15240,10 +15241,10 @@ index 0000000..3b7fe15
 +});
 diff --git a/src/components/liquid-glass/glass-action-button.tsx b/src/components/liquid-glass/glass-action-button.tsx
 new file mode 100644
-index 0000000..329517d
+index 0000000..165d47a
 --- /dev/null
 +++ b/src/components/liquid-glass/glass-action-button.tsx
-@@ -0,0 +1,392 @@
+@@ -0,0 +1,395 @@
 +'use client'
 +
 +// GlassActionButton — a button for one async action, whose arrow is a separate glass droplet.
@@ -15358,6 +15359,8 @@ index 0000000..329517d
 +   * it does without it, and `change` is still called. One per app, not one per button.
 +   */
 +  sweep?: boolean | GlassActionSweep
++  /** Use the host's CSS surface without starting a second WebGL renderer. */
++  staticSurface?: boolean
 +  material?: GlassMaterial
 +  size?: 'sm' | 'md' | 'lg'
 +  /** Clear glass: how much tint covers the backdrop (0–1). */
@@ -15447,6 +15450,7 @@ index 0000000..329517d
 +  resetKey,
 +  icon,
 +  sweep = false,
++  staticSurface = false,
 +  material = 'clear',
 +  size = 'md',
 +  tint,
@@ -15593,7 +15597,7 @@ index 0000000..329517d
 +      className={`inline-flex shrink-0 cursor-pointer items-center rounded-full font-semibold whitespace-nowrap outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-default ${s.host} ${fallback[material]} ${className}`}
 +      {...rest}
 +    >
-+      <GlassLayer material={material} tint={tint} droplet={state === 'idle' ? 'apart' : 'merged'} pulse={landed} pulseHold={swollen} />
++      {!staticSurface && <GlassLayer material={material} tint={tint} droplet={state === 'idle' ? 'apart' : 'merged'} pulse={landed} pulseHold={swollen} />}
 +      <style href="liquid-glass-letters" precedence="default">
 +        {LETTERS_CSS}
 +      </style>
@@ -22204,7 +22208,7 @@ index 1561418..05c3c96 100644
 +	});
 +});
 diff --git a/src/components/video-editor/ExportSettingsMenu.tsx b/src/components/video-editor/ExportSettingsMenu.tsx
-index 58d2d56..4b53405 100644
+index 58d2d56..4f7bc65 100644
 --- a/src/components/video-editor/ExportSettingsMenu.tsx
 +++ b/src/components/video-editor/ExportSettingsMenu.tsx
 @@ -1,9 +1,10 @@
@@ -22411,7 +22415,7 @@ index 58d2d56..4b53405 100644
  				{exportFormat === "gif" && (
  					<div className="space-y-1 border-t border-foreground/10 pt-3">
  						<GifOptimizeSizeCheckbox
-@@ -376,34 +455,96 @@ export function ExportSettingsMenu({
+@@ -376,34 +455,97 @@ export function ExportSettingsMenu({
  						)}
  					</div>
  				)}
@@ -22442,7 +22446,8 @@ index 58d2d56..4b53405 100644
 +						resetKey={exportResetKey}
  						size="lg"
 +						material="tinted"
-+						className="bg-[#0a6cff] text-white"
++						staticSurface={cutRoom}
++						className={cutRoom ? "cut-export-action text-white" : "bg-[#0a6cff] text-white"}
  						disabled={invalidCustom}
 -						onClick={onExport}
 -						className="w-full"
@@ -22450,7 +22455,7 @@ index 58d2d56..4b53405 100644
 +						successLabel={tSettings("export.exported", "Exported")}
 +						errorLabel={tSettings("export.exportFailed", "Export failed")}
 +						onAction={() => onExport?.()}
-+						sweep={{ from: "center", colors: EXPORT_SWEEP_BLUE }}
++						sweep={!cutRoom && { from: "center", colors: EXPORT_SWEEP_BLUE }}
  					>
 -						<Download />
  						{tSettings("export.exportVideo", undefined, {
@@ -22472,7 +22477,7 @@ index 58d2d56..4b53405 100644
 +								<div
 +									className="export-action-progress-fill"
 +									style={{
-+										width: `${Math.min(100, Math.max(0, exportProgressPercent))}%`,
++										transform: `scaleX(${Math.min(100, Math.max(0, exportProgressPercent)) / 100})`,
 +									}}
 +								/>
 +							</div>
@@ -23584,14 +23589,14 @@ index 0000000..0928a99
 +	});
 +});
 diff --git a/src/components/video-editor/dashboard/Dashboard.tsx b/src/components/video-editor/dashboard/Dashboard.tsx
-index 682d99f..194dbfb 100644
+index 682d99f..36d5570 100644
 --- a/src/components/video-editor/dashboard/Dashboard.tsx
 +++ b/src/components/video-editor/dashboard/Dashboard.tsx
-@@ -1,57 +1,211 @@
+@@ -1,57 +1,172 @@
  import { useI18n as useUiLocale } from "@/contexts/I18nContext";
  import { Card, Modal } from "@heroui/react";
 +import { FunnelSimple, List } from "@phosphor-icons/react";
-+import { useEffect, useRef, useState } from "react";
++import { useEffect, useState } from "react";
 +import { createPortal } from "react-dom";
 +import { useBackPreview } from "../layout/useBackPreview";
  import { RecordlyAccountMenu } from "@/components/auth/RecordlyAccountMenu";
@@ -23634,59 +23639,20 @@ index 682d99f..194dbfb 100644
 +	// tab strip and rows stay identical to the approved Home layout.
 +	const [homeSearchOpen, setHomeSearchOpen] = useState(false);
 +	const [homeFiltersOpen, setHomeFiltersOpen] = useState(false);
-+	// Library ↔ Studio is one shared surface switch: the bar's pill springs to
-+	// Studio, Home lifts and dissolves, and the editor (Studio) settles in
-+	// behind it. The close is delayed just long enough for that move to read.
++	// The modal owns the exit. Do not block navigation on an animation timer.
 +	const [homeTab, setHomeTab] = useState<CutRoomHomeTab>("library");
-+	const [studioLeaving, setStudioLeaving] = useState(false);
-+	const studioTimers = useRef<number[]>([]);
-+	const clearStudioTimers = () => {
-+		for (const timer of studioTimers.current) window.clearTimeout(timer);
-+		studioTimers.current = [];
-+	};
 +	useEffect(() => {
-+		if (props.open) {
-+			document.documentElement.classList.remove("cut-studio-reveal", "cut-studio-enter");
-+			return;
-+		}
-+		clearStudioTimers();
-+		setHomeTab("library");
-+		setStudioLeaving(false);
-+		document.documentElement.classList.remove("cut-studio-reveal", "cut-studio-enter");
++		if (!props.open) setHomeTab("library");
 +	}, [props.open]);
-+	useEffect(() => () => {
-+		clearStudioTimers();
-+		document.documentElement.classList.remove("cut-studio-reveal", "cut-studio-enter");
-+	}, []);
 +	const switchHomeTab = (tab: CutRoomHomeTab) => {
-+		if (tab === "library") {
-+			if (!studioLeaving) setHomeTab("library");
-+			return;
-+		}
-+		if (studioLeaving) return;
++		if (tab === "library" || !props.open) return;
 +		setHomeTab("studio");
 +		try {
 +			navigator.vibrate?.(6);
 +		} catch {
 +			// Haptics are a nicety, not a requirement.
 +		}
-+		const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-+		if (reduce) {
-+			props.onOpenChange(false);
-+			return;
-+		}
-+		setStudioLeaving(true);
-+		// The editor behind comes forward while the Home sheet slides away, so
-+		// the bottom-bar pill, the sheet exit and the editor reveal are one move.
-+		document.documentElement.classList.add("cut-studio-reveal");
-+		studioTimers.current.push(
-+			window.setTimeout(() => {
-+				props.onOpenChange(false);
-+			}, 250),
-+			window.setTimeout(() => {
-+				document.documentElement.classList.remove("cut-studio-reveal");
-+			}, 560),
-+		);
++		props.onOpenChange(false);
 +	};
 +	// The segmented tabs show the totals for both sections. Projects comes from
 +	// the list the native host already resolved; recordings are listed lazily by
@@ -23824,7 +23790,7 @@ index 682d99f..194dbfb 100644
  									{props.editorTitle && (
  										<Button
  											variant="ghost"
-@@ -81,33 +235,156 @@ export function Dashboard(props: DashboardProps) {
+@@ -81,33 +196,155 @@ export function Dashboard(props: DashboardProps) {
  									/>
  									<AppUpdateButton />
  								</div>
@@ -23938,7 +23904,6 @@ index 682d99f..194dbfb 100644
 +					<Modal.Container size="full" className="app-frame-container dashboard-page-container">
 +						<Modal.Dialog
 +							aria-label={uiText("ui.projectsDashboard")}
-+							data-leaving={studioLeaving ? "studio" : undefined}
 +							className={surfaceClass}
 +						>
 +							{content}
@@ -24335,10 +24300,15 @@ index 6fcdda4..3bd1448 100644
  			)}
  		</>
 diff --git a/src/components/video-editor/dashboard/DashboardGrid.tsx b/src/components/video-editor/dashboard/DashboardGrid.tsx
-index f357527..2829d0d 100644
+index f357527..510b50a 100644
 --- a/src/components/video-editor/dashboard/DashboardGrid.tsx
 +++ b/src/components/video-editor/dashboard/DashboardGrid.tsx
-@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
+@@ -1,14 +1,15 @@
+-import { useRef } from "react";
++import { useLayoutEffect, useRef } from "react";
+ import { ErrorReportButton } from "@/components/feedback/ErrorReportButton";
+ import { LocalizedError } from "@/components/feedback/LocalizedError";
+ import { Button } from "@/components/ui/button";
  import { Cloud, ImageSquare } from "@/components/ui/icons";
  import { LoadingTransition } from "@/components/ui/loading-transition";
  import { useI18n as useUiLocale } from "@/contexts/I18nContext";
@@ -24359,7 +24329,7 @@ index f357527..2829d0d 100644
  }: Pick<
  	DashboardProps & DashboardModel,
  	| "loading"
-@@ -100,20 +102,24 @@ export function DashboardGrid({
+@@ -100,20 +102,33 @@ export function DashboardGrid({
  	| "clearFilters"
  	| "deleteEntries"
  	| "run"
@@ -24373,6 +24343,15 @@ index f357527..2829d0d 100644
  	const scrollRef = useRef<HTMLElement>(null);
 -	const scrollFade = useScrollFade(scrollRef, section);
 +	const scrollFade = useScrollFade(scrollRef, section, !cutRoom);
++	// Only a real tab change animates the keyed list. Mounting Home (including
++	// a predictive preview) already has a page transition.
++	const previousSection = useRef(section);
++	useLayoutEffect(() => {
++		if (cutRoom && previousSection.current !== section) {
++			scrollRef.current?.classList.add("cut-section-enter");
++		}
++		previousSection.current = section;
++	}, [cutRoom, section]);
  	return (
  		<>
  			<main
@@ -24385,15 +24364,15 @@ index f357527..2829d0d 100644
 -						: "custom-scrollbar scroll-shadow scroll-shadow--vertical scroll-shadow--fade [--scroll-shadow-size:24px] min-h-0 flex-1 overflow-y-auto px-7 pb-10 lg:px-10"
 -				}
 +				data-scroll-shadow-mode={section === "settings" || cutRoom ? undefined : scrollFade}
-+				className={`${section === "settings"
++				className={section === "settings"
 +					? "dashboard-settings-page flex min-h-0 flex-1 flex-col overflow-hidden px-7 lg:px-10"
 +					: cutRoom
 +						? "min-h-0 flex-1 overflow-y-auto px-7 pb-10 lg:px-10"
-+						: "custom-scrollbar scroll-shadow scroll-shadow--vertical scroll-shadow--fade [--scroll-shadow-size:24px] min-h-0 flex-1 overflow-y-auto px-7 pb-10 lg:px-10"}${cutRoom ? " cut-section-enter" : ""}`}
++						: "custom-scrollbar scroll-shadow scroll-shadow--vertical scroll-shadow--fade [--scroll-shadow-size:24px] min-h-0 flex-1 overflow-y-auto px-7 pb-10 lg:px-10"}
  			>
  				{error && (
  					<div className="mb-4 rounded-xl border border-danger/20 bg-danger/5 p-4 text-sm">
-@@ -180,7 +186,7 @@ export function DashboardGrid({
+@@ -180,7 +195,7 @@ export function DashboardGrid({
  				{section === "projects" &&
  					!hasActiveFilters &&
  					authToken &&
@@ -24402,7 +24381,7 @@ index f357527..2829d0d 100644
  						<RecentSharedVideos
  							key={authToken}
  							token={authToken}
-@@ -189,7 +195,7 @@ export function DashboardGrid({
+@@ -189,7 +204,7 @@ export function DashboardGrid({
  							onViewAll={() => setSection("shared")}
  						/>
  					)}
@@ -24411,7 +24390,7 @@ index f357527..2829d0d 100644
  					<h2 className="mb-4 text-lg font-medium text-foreground">{uiText("ui.all")}</h2>
  				)}
  				{section === "settings" ? (
-@@ -199,7 +205,7 @@ export function DashboardGrid({
+@@ -199,7 +214,7 @@ export function DashboardGrid({
  						onImportFile={onImportFile}
  					/>
  				) : section === "shared" ? (
@@ -24420,7 +24399,7 @@ index f357527..2829d0d 100644
  						<div>
  							<SharedRecordings
  								key={authToken}
-@@ -232,15 +238,17 @@ export function DashboardGrid({
+@@ -232,15 +247,17 @@ export function DashboardGrid({
  						fallback={<LibrarySkeleton />}
  					>
  						{visible.length ? (
@@ -24439,7 +24418,7 @@ index f357527..2829d0d 100644
  										onDelete={() => void deleteEntries([entry.path])}
  										{...{
  											accountLabel,
-@@ -261,6 +269,7 @@ export function DashboardGrid({
+@@ -261,6 +278,7 @@ export function DashboardGrid({
  									/>
  								))}
  							</ul>
@@ -24447,7 +24426,7 @@ index f357527..2829d0d 100644
  						) : (isRaw ? rawError : error || libraryError) ? null : (
  							<div className="flex min-h-64 flex-col items-center justify-center gap-3 py-8 text-center text-sm text-muted-foreground">
  								<ImageSquare
-@@ -295,16 +304,16 @@ export function DashboardGrid({
+@@ -295,16 +313,16 @@ export function DashboardGrid({
  													)}
  								</p>
  								{hasContentFilters ? (
@@ -24467,7 +24446,7 @@ index f357527..2829d0d 100644
  									<div className="mt-2 flex flex-wrap justify-center gap-2">
  										<RecordNewButton busy={busy} run={run} first={!isRaw} />
  										{!isRaw && (
-@@ -317,11 +326,19 @@ export function DashboardGrid({
+@@ -317,11 +335,19 @@ export function DashboardGrid({
  											</Button>
  										)}
  									</div>
@@ -26493,7 +26472,7 @@ index b19468c..c7730b3 100644
  			{showShareLink && shareUrl && (
  				<CloudShareButton
 diff --git a/src/components/video-editor/dashboard/ProjectFolderChips.tsx b/src/components/video-editor/dashboard/ProjectFolderChips.tsx
-index 1ab3ba7..5bbf69d 100644
+index 1ab3ba7..001587d 100644
 --- a/src/components/video-editor/dashboard/ProjectFolderChips.tsx
 +++ b/src/components/video-editor/dashboard/ProjectFolderChips.tsx
 @@ -1,7 +1,7 @@
@@ -26505,7 +26484,60 @@ index 1ab3ba7..5bbf69d 100644
  
  type Folder = { id: string; name: string; color: string };
  export function ProjectFolderChips({
-@@ -62,7 +62,7 @@ export function ProjectFolderChips({
+@@ -17,39 +17,37 @@ export function ProjectFolderChips({
+ 	const host = useRef<HTMLDivElement>(null);
+ 	const measurement = useRef<HTMLDivElement>(null);
+ 	const counter = useRef<HTMLSpanElement>(null);
+-	const [visible, setVisible] = useState(folders.length);
++	// The first chip always fits (it truncates). Most project rows have no
++	// folders, so don't flush layout or subscribe to resizes for either case.
++	const [visible, setVisible] = useState(Math.max(1, folders.length));
+ 	useLayoutEffect(() => {
+-		let active = true;
++		if (folders.length < 2 || !host.current || !measurement.current) return;
+ 		const measure = () => {
+-			if (!active || !host.current || !measurement.current) return;
++			if (!host.current || !measurement.current) return;
+ 			const widths = Array.from(
+ 				measurement.current.children,
+ 				(node) => node.getBoundingClientRect().width,
+ 			);
+ 			const available = host.current.clientWidth;
++			const moreWidth = (counter.current?.getBoundingClientRect().width ?? 20) + 6;
+ 			let count = folders.length;
+ 			while (count > 1) {
+ 				const used =
+ 					widths.slice(0, count).reduce((sum, width) => sum + width, 0) +
+ 					Math.max(0, count - 1) * 6;
+-				const more =
+-					count < widths.length
+-						? (counter.current?.getBoundingClientRect().width ?? 20) + 6
+-						: 0;
++				const more = count < widths.length ? moreWidth : 0;
+ 				if (used + more <= available) break;
+ 				count -= 1;
+ 			}
+ 			setVisible(count);
+ 		};
+-		measure();
++		// The intrinsic row responds to label and font changes, even when
++		// the available space is unchanged. Read both widths after layout.
+ 		const observer = new ResizeObserver(measure);
+-		if (host.current) observer.observe(host.current);
+-		void document.fonts.ready.then(measure);
+-		return () => {
+-			active = false;
+-			observer.disconnect();
+-		};
+-	}, [folders]);
++		observer.observe(host.current);
++		observer.observe(measurement.current);
++		return () => observer.disconnect();
++	}, [folders.length]);
+ 	const chip = (folder: Folder, measuring = false) => (
+ 		<Button
+ 			key={folder.id}
+@@ -62,7 +60,7 @@ export function ProjectFolderChips({
  			})}
  			title={folder.name}
  			onClick={measuring ? undefined : () => onRemove(folder.id)}
@@ -26514,7 +26546,7 @@ index 1ab3ba7..5bbf69d 100644
  		>
  			<FolderSimple
  				weight="fill"
-@@ -70,6 +70,7 @@ export function ProjectFolderChips({
+@@ -70,6 +68,7 @@ export function ProjectFolderChips({
  				style={{ color: folder.color }}
  			/>
  			<span className="truncate">{folder.name}</span>
@@ -29280,10 +29312,10 @@ index 1f72976..feb722b 100644
  									{(["native", "16:10", "10:16"] as const).map((next) =>
 diff --git a/src/components/video-editor/layout/CutRoom.css b/src/components/video-editor/layout/CutRoom.css
 new file mode 100644
-index 0000000..1063be3
+index 0000000..62582ee
 --- /dev/null
 +++ b/src/components/video-editor/layout/CutRoom.css
-@@ -0,0 +1,2976 @@
+@@ -0,0 +1,2959 @@
 +/* Android workbench chrome. The preview canvas and project look are not themed here. */
 +.cut-room {
 +	--cut-ground: #e7eef0;
@@ -29998,46 +30030,34 @@ index 0000000..1063be3
 +	transform: scale(.94);
 +}
 +
-+/* Home ↔ Studio: one layered iOS-style surface handoff.
-+   The Home sheet slides down and fades while the editor behind comes forward;
-+   all movement is GPU transform/opacity only (no full-screen blur). */
-+@keyframes cut-home-surface-in {
-+	from { opacity: 0; transform: translate3d(0, 34px, 0) scale(.982); }
-+	to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
++:root {
++	--cut-ease: cubic-bezier(.2, 0, 0, 1);
++	--cut-ease-out: cubic-bezier(.05, .7, .1, 1);
++	--cut-ease-in: cubic-bezier(.3, 0, .8, .15);
 +}
-+@keyframes cut-home-surface-out {
-+	from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-+	to { opacity: 0; transform: translate3d(0, 42px, 0) scale(.982); }
++
++/* The modal stays mounted through its own exit. Keep the expensive video
++   surface stationary behind it; never transform both full screens at once. */
++@keyframes cut-home-arrive {
++	from { opacity: 0; transform: translateX(-12px); }
++	to { opacity: 1; transform: none; }
 +}
-+.dashboard-page-container[data-entering="true"] .dashboard-surface.cut-dashboard {
-+	animation: cut-home-surface-in 340ms cubic-bezier(.32, .72, 0, 1) both;
-+	will-change: transform, opacity;
++@keyframes cut-home-leave {
++	to { opacity: 0; transform: translateX(-10px); }
 +}
-+.cut-dashboard[data-leaving="studio"] {
-+	animation: cut-home-surface-out 250ms cubic-bezier(.32, .72, 0, 1) forwards;
-+	will-change: transform, opacity;
++@media (prefers-reduced-motion: no-preference) {
++	.dashboard-page-overlay[data-entering="true"]:has(.cut-dashboard) {
++		animation: cut-home-arrive 190ms var(--cut-ease-out) both;
++	}
++	.dashboard-page-overlay[data-exiting="true"]:has(.cut-dashboard) {
++		animation: cut-home-leave 140ms var(--cut-ease-in) both;
++	}
++}
++.dashboard-page-overlay[data-exiting="true"]:has(.cut-dashboard) {
 +	pointer-events: none;
 +}
 +
-+/* The editor sits a step back while Home is over it, then comes forward as
-+   Home leaves. Only transform/opacity animate, so the whole handoff stays on
-+   the GPU compositor (a full-screen border-radius transition would repaint). */
-+.cut-room.cut-editor {
-+	transform-origin: 50% 18%;
-+	transition:
-+		transform 340ms cubic-bezier(.32, .72, 0, 1),
-+		opacity 300ms ease;
-+}
-+.cut-room.cut-editor[data-home-open="true"] {
-+	transform: translate3d(0, -8px, 0) scale(.976);
-+	opacity: .55;
-+}
-+html.cut-studio-reveal .cut-room.cut-editor {
-+	transform: translate3d(0, 0, 0) scale(1);
-+	opacity: 1;
-+}
-+
-+/* The back arrow answers the press before the sheet starts. */
++/* The gesture has already revealed Home. Do not replay a page or list entry. */
 +.cut-dashboard[data-back-destination] {
 +	position: fixed;
 +	inset: 0;
@@ -30049,7 +30069,7 @@ index 0000000..1063be3
 +	z-index: 1;
 +	transition: none;
 +}
-+body:has(.cut-editor[data-back-committed]) .dashboard-page-container .cut-dashboard {
++body:has(.cut-editor[data-back-committed]) .dashboard-page-overlay[data-entering="true"] {
 +	animation: none;
 +}
 +[data-back-committed]:is([data-exiting], [data-cut-exiting]),
@@ -30077,10 +30097,6 @@ index 0000000..1063be3
 +	transform: scale(.9);
 +}
 +@media (prefers-reduced-motion: reduce) {
-+	.dashboard-page-container[data-entering="true"] .dashboard-surface.cut-dashboard,
-+	.cut-dashboard[data-leaving="studio"] { animation: none; }
-+	.cut-room.cut-editor { transition: none; }
-+	.cut-room.cut-editor[data-home-open="true"] { transform: none; opacity: 1; }
 +	.cut-editor .editor-header .cut-icon-button:active { transform: none; }
 +}
 +
@@ -30132,8 +30148,7 @@ index 0000000..1063be3
 +	to { opacity: 1; transform: translate3d(0, 0, 0); }
 +}
 +.cut-section-enter {
-+	animation: cut-section-in 180ms cubic-bezier(.22, 1, .36, 1) both;
-+	will-change: transform, opacity;
++	animation: cut-section-in 140ms var(--cut-ease-out);
 +}
 +@media (prefers-reduced-motion: reduce) {
 +	.cut-section-enter { animation: none; }
@@ -32260,6 +32275,212 @@ index 0000000..1063be3
 +	background: rgb(10 21 25 / .48);
 +	backdrop-filter: none;
 +}
+diff --git a/src/components/video-editor/layout/CutRoomControlsMotion.css b/src/components/video-editor/layout/CutRoomControlsMotion.css
+new file mode 100644
+index 0000000..3c6e44f
+--- /dev/null
++++ b/src/components/video-editor/layout/CutRoomControlsMotion.css
+@@ -0,0 +1,200 @@
++/* A backdrop owns the fade; its panel only travels. Menus have no backdrop. */
++
++@keyframes cut-controls-menu-in {
++	from { opacity: 0; transform: translate3d(0, -3px, 0); }
++	to { opacity: 1; transform: translate3d(0, 0, 0); }
++}
++
++@keyframes cut-controls-panel-in {
++	from { transform: translate3d(var(--cut-travel-x, 0), var(--cut-travel-y, 0), 0); }
++	to { transform: translate3d(0, 0, 0); }
++}
++
++@keyframes cut-controls-fade {
++	from { opacity: 0; }
++	to { opacity: 1; }
++}
++
++@keyframes cut-controls-dialog-in {
++	from { transform: translate3d(0, 6px, 0); }
++	to { transform: translate3d(0, 0, 0); }
++}
++
++@keyframes cut-controls-section-in {
++	from { opacity: 0; transform: translate3d(0, 4px, 0); }
++	to { opacity: 1; transform: translate3d(0, 0, 0); }
++}
++
++@media (prefers-reduced-motion: no-preference) {
++
++	/* ── Popover menus: project options (incl. compact), folder, sort ──
++	   All placements are bottom-origin (ProjectCard, FolderRow,
++	   DashboardFilters, LibraryCleanupDialog), so the surface settles
++	   3px downward from its anchor. 130ms in / 100ms out. */
++	:is(.dropdown__popover, .popover__dialog, .select__popover).cut-menu-popover {
++		transform-origin: 50% 0;
++	}
++	:is(.dropdown__popover, .popover__dialog, .select__popover).cut-menu-popover[data-entering="true"] {
++		animation: cut-controls-menu-in 130ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1)) both;
++	}
++	:is(.dropdown__popover, .popover__dialog, .select__popover).cut-menu-popover[data-exiting="true"] {
++		animation: cut-controls-menu-in 100ms var(--cut-ease-out) reverse both;
++	}
++	.cut-menu-popover :is([role="menuitem"], [role="option"]) {
++		transition: background-color 100ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1));
++	}
++
++	/* ── Bottom sheets (Settings) and library drawer ──────────────────
++	   Retimes the existing --cut-motion-* tokens (180/120ms) and drops
++	   the panel's own opacity fade: the scrim fades, the panel travels
++	   on its existing --cut-travel-x/y. */
++	.modal__backdrop.cut-motion-overlay {
++		--cut-motion-in: 180ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1));
++		--cut-motion-out: 120ms var(--cut-ease-out);
++	}
++	.cut-motion-panel[data-entering="true"] {
++		animation: cut-controls-panel-in 180ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1)) both;
++	}
++	.cut-motion-panel[data-exiting="true"] {
++		animation: cut-controls-panel-in var(--cut-motion-out) reverse both;
++	}
++
++	/* ── Confirmations: project delete review, cleanup dialog ─────────
++	   Scrim fades (150/100ms); the dialog itself only settles 6px. */
++	.modal__backdrop.cut-dialog-backdrop[data-entering="true"] {
++		animation: cut-controls-fade 150ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1)) both;
++	}
++	.modal__backdrop.cut-dialog-backdrop[data-exiting="true"] {
++		animation: cut-controls-fade 100ms var(--cut-ease-out) reverse both;
++	}
++	:is(.modal__backdrop.cut-dialog-backdrop, .modal__container)[data-entering="true"] :is(.cut-confirm-dialog, .cut-cleanup-dialog) {
++		animation: cut-controls-dialog-in 150ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1)) both;
++	}
++	:is(.modal__backdrop.cut-dialog-backdrop, .modal__container)[data-exiting="true"] :is(.cut-confirm-dialog, .cut-cleanup-dialog) {
++		animation: cut-controls-dialog-in 100ms var(--cut-ease-out) reverse both;
++	}
++
++	/* ── Inline section/panel swaps ───────────────────────────────────
++	   Editor tool detail + inspector, Settings tab panels, Home search
++	   reveal, project-list section swaps, selection bar, rename form:
++	   one quiet 4px settle-in on mount/replace, 140ms (120ms rename). */
++	.cut-inspector-scroll > *,
++	.cut-tool-detail > div,
++	.cut-settings-sheet [role="tabpanel"]:not([hidden]),
++	.cut-home-search,
++	.cut-dashboard .cut-selection-bar {
++		animation: cut-controls-section-in 140ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1)) both;
++	}
++	.cut-dashboard .cut-rename-form,
++	.cut-drawer .cut-rename-form {
++		animation: cut-controls-section-in 120ms var(--cut-ease-out, cubic-bezier(.05, .7, .1, 1)) both;
++	}
++
++	/* ── Sliding pills / tab indicators (timing only) ─────────────────
++	   Values of the existing transforms are unchanged; the overshoot
++	   curves become the standard token so state changes are calm and
++	   retargetable mid-flight. */
++	.cut-home-nav-pill {
++		transition: transform 200ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-home-tab-pill {
++		transition: transform 200ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-room.cut-settings-sheet .cut-settings-tab-pill {
++		transition: transform 180ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-settings-sheet .cut-theme-check {
++		transition: opacity 120ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-dashboard .cut-library-tabs button {
++		transition: color 120ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++
++	/* ── Tiny presses (~100ms, transform only, values unchanged at rest)
++	   Icon-size targets get the slightly deeper press; text/chip
++	   controls keep background/colour transitions at the same tempo. */
++	.cut-dashboard .cut-row-options,
++	.cut-dashboard .cut-icon-button,
++	.cut-editor .editor-header .cut-icon-button,
++	.cut-panel-close,
++	.cut-rename-button {
++		transition:
++			transform 100ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1)),
++			background-color 100ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1)),
++			color 100ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-dashboard .cut-row-options:active,
++	.cut-dashboard .cut-icon-button:active,
++	.cut-editor .editor-header .cut-icon-button:active,
++	.cut-panel-close:active,
++	.cut-rename-button:active {
++		transform: scale(.92);
++	}
++
++	.cut-dashboard .cut-sort-trigger,
++	.cut-dashboard .cut-sort-direction,
++	.cut-dashboard .cut-filter-action,
++	.cut-dashboard .cut-period-segment,
++	.cut-dashboard .cut-library-tabs button,
++	.cut-dashboard .folder-row button,
++	.cut-dashboard .cut-selection-toggle,
++	.cut-dashboard .cut-selection-cancel,
++	.cut-dashboard .cut-selection-delete,
++	.cut-room:is(.cut-cleanup-dialog, .cut-confirm-dialog) :is(.cut-dialog-primary, .cut-dialog-cancel, .cut-dialog-danger) {
++		transition:
++			transform 100ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1)),
++			background-color 120ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1)),
++			color 120ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-dashboard .cut-sort-trigger:active,
++	.cut-dashboard .cut-sort-direction:active,
++	.cut-dashboard .cut-filter-action:active,
++	.cut-dashboard .cut-period-segment:active,
++	.cut-dashboard .folder-row button:active,
++	.cut-dashboard .cut-selection-toggle:active,
++	.cut-dashboard .cut-selection-cancel:active,
++	.cut-dashboard .cut-selection-delete:active,
++	.cut-room:is(.cut-cleanup-dialog, .cut-confirm-dialog) :is(.cut-dialog-primary, .cut-dialog-cancel, .cut-dialog-danger):active {
++		transform: scale(.97);
++	}
++
++	/* Project row open target: barely-there dip so the tap reads before
++	   navigation begins; layout is untouched (transform only). */
++	.cut-dashboard .cut-project-row > button {
++		transition: transform 100ms var(--cut-ease, cubic-bezier(.2, 0, 0, 1));
++	}
++	.cut-dashboard .cut-project-row > button:active {
++		transform: scale(.985);
++	}
++}
++
++/* Preserve the blue split action without starting a WebGL lens and page
++   sweep beside the video renderer. The button still owns its async states. */
++.cut-export-action {
++	position: relative;
++	isolation: isolate;
++	background: transparent;
++}
++.cut-export-action::before,
++.cut-export-action[data-state="idle"] [data-glass-drop] {
++	border-radius: 999px;
++	corner-shape: round;
++	background: #0a6cff;
++	box-shadow: inset 0 1px 4px #ffffff73, inset 0 -2px 5px #00308b52;
++}
++.cut-export-action::before {
++	content: "";
++	position: absolute;
++	inset: 0;
++	z-index: -1;
++}
++.cut-export-action[data-state="idle"]::before { right: 60px; }
++.cut-export-action [data-glass-fallback] { display: none; }
++.cut-export-action > span { transition: none; }
++.cut-export-action [data-glass-letter] { animation: none; }
++@media (prefers-reduced-motion: no-preference) {
++	.cut-export-action [data-glass-spin] { animation: cut-export-spin .8s linear infinite; }
++	.cut-export-action, .cut-export-button { transition: transform 100ms var(--cut-ease); }
++	.cut-export-action:active, .cut-export-button:active { transform: scale(.97); }
++}
++@keyframes cut-export-spin { to { transform: rotate(1turn); } }
 diff --git a/src/components/video-editor/layout/CutRoomEditorTools.tsx b/src/components/video-editor/layout/CutRoomEditorTools.tsx
 new file mode 100644
 index 0000000..04ae2b1
@@ -32998,10 +33219,10 @@ index fe1facb..b55d628 100644
  	);
  }
 diff --git a/src/components/video-editor/layout/EditorExportMenu.css b/src/components/video-editor/layout/EditorExportMenu.css
-index 16d0736..c8cd0ad 100644
+index 16d0736..f8f2229 100644
 --- a/src/components/video-editor/layout/EditorExportMenu.css
 +++ b/src/components/video-editor/layout/EditorExportMenu.css
-@@ -4,19 +4,71 @@
+@@ -4,19 +4,72 @@
  }
  
  .publish-menu > .contents {
@@ -33067,7 +33288,8 @@ index 16d0736..c8cd0ad 100644
 +	height: 100%;
 +	border-radius: inherit;
 +	background: #0a6cff;
-+	transition: width 180ms ease-out;
++	transform-origin: left;
++	transition: transform 160ms ease-out;
 +}
 +
 +.export-action-result-row {

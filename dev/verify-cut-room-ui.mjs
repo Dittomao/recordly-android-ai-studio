@@ -140,12 +140,14 @@ async function verifyHomeControls(page, home, back, width) {
 		await page.screenshot({ path: join(out, `filters-${colorScheme}-${width}.png`), animations: "disabled" });
 		await options.tap();
 		await compact.getByRole("menuitem", { name: "Delete project", exact: true }).waitFor();
+		await compact.evaluate((node) => Promise.allSettled(node.getAnimations().map((a) => a.finished)));
 		await withinViewport(page, compact, "Compact project menu");
 		const box = await compact.boundingBox();
 		assert(box.width <= 206, `Project menu should be compact (got ${box.width}px)`);
 		assert(box.height <= 240, `Project menu should have compact spacing (got ${box.height}px)`);
 		for (const item of await compact.getByRole("menuitem").all()) {
-			assert((await item.boundingBox()).height >= 44, "Project menu items need a full-height target");
+			const { height } = await item.boundingBox();
+			assert(height >= 44, `Project menu items need a full-height target (got ${height}px)`);
 		}
 		await page.screenshot({ path: join(out, `project-menu-${colorScheme}-${width}.png`), animations: "disabled" });
 		assert(await back(), "Android Back must close the compact project menu");
@@ -238,6 +240,10 @@ async function verifySaveRecovery(page, editor, back) {
 		};
 		api.writeExportStreamChunk = async () => ({ success: true });
 		api.closeExportStream = async () => ({ success: true, tempPath: "/tmp/video.mp4" });
+		const originalUrl = api.getLocalMediaUrl;
+		api.getLocalMediaUrl = (path, ...args) => path === "/Movies/video.mp4"
+			? Promise.resolve({ success: true, url: location.origin + "/fixtures/filmstrip.mp4?preview" })
+			: originalUrl(path, ...args);
 		api.finalizeExportedVideo = async ({ tempPath }) => {
 			state.saved.push(tempPath);
 			if (state.saved.length === 1) return { success: false, message: "Disk full" };
@@ -247,18 +253,15 @@ async function verifySaveRecovery(page, editor, back) {
 		};
 	});
 	const open = editor.getByRole("button", { name: "Export", exact: true });
-	const card = page.locator(".cut-export-card");
-	const saveAgain = page.getByRole("button", { name: "Save Again" });
-	// Phase 1's button belongs to the card; the closing popover can still be
-	// exiting with its own Save Again when the card appears.
-	const cardSaveAgain = card.getByRole("button", { name: "Save Again" });
+	// The Android export page owns progress, recovery and the inline player.
+	// The desktop-only activity card is deliberately not mounted.
+	const card = page.locator(".cut-export-page");
+	const saveAgain = card.getByRole("button", { name: "Save Again" });
 	await open.tap();
 	const start = page.getByRole("button", { name: "Export Video" });
 	await start.tap();
 	await page.waitForFunction(() => Boolean(window.__cutRoomTest.releaseStream), null, { timeout: 60000 });
-	// The editor header Back drill also carries data-export-cancel; the
-	// export card's own Cancel (last in the DOM) is the one that stops rendering.
-	const cancel = page.locator("[data-export-cancel]").last();
+	const cancel = card.locator(".export-action-status [data-export-cancel]");
 	await cancel.waitFor({ timeout: 30000 });
 	assert(await back());
 	await page.getByRole("button", { name: "Keep exporting" }).tap();
@@ -270,18 +273,55 @@ async function verifySaveRecovery(page, editor, back) {
 	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.saved), []);
 	// Same mounted button must be usable after Stop.
 	await start.tap();
-	await card.locator("[data-export-error-details]").waitFor({ timeout: 90000 });
-	assert.match(await card.innerText(), /Disk full/);
-	await cardSaveAgain.waitFor();
+	await page.waitForFunction(() => window.__cutRoomTest.saved.length === 1, null, { timeout: 90000 });
+	await saveAgain.waitFor();
+	assert.match(await card.getByRole("alert").innerText(), /Disk full/);
 	assert(await back());
 	await card.waitFor({ state: "detached" });
 	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
 	await open.tap();
 	await saveAgain.tap();
-	await card.getByText("Saving…").waitFor();
+	await page.waitForFunction(() => Boolean(window.__cutRoomTest.finishSave));
+	assert.equal(await card.getAttribute("data-export-active"), "true");
+	assert.equal(await card.locator(".cut-export-page-back").isDisabled(), true);
 	assert(await back());
-	await page.evaluate(() => window.__cutRoomTest.finishSave());
-	await card.getByText("Open export").waitFor();
+	assert.equal(await page.getByRole("alertdialog").count(), 0, "Saving cannot be cancelled");
+	await page.evaluate(() => {
+		const state = window.__cutRoomTest;
+		const page = document.querySelector(".cut-export-page");
+		const observer = new MutationObserver(() => {
+			if (page.dataset.phase === "done" && !state.doneAt) state.doneAt = performance.now();
+			if (page.querySelector(".ts-vp-controls")) {
+				state.controlsAt = performance.now();
+				observer.disconnect();
+			}
+		});
+		observer.observe(page, { childList: true, subtree: true, attributeFilter: ["data-phase"] });
+		state.finishSave();
+	});
+	await card.locator(".ts-exp-controls-done").getByText("Open export").waitFor();
+	const video = card.locator("video.ts-vp-media");
+	await page.waitForFunction(() => document.querySelector("video.ts-vp-media")?.currentTime > 0);
+	const handoffMs = await page.evaluate(() => window.__cutRoomTest.controlsAt - window.__cutRoomTest.doneAt);
+	assert(handoffMs >= 0 && handoffMs < 300, `Saved video controls delayed ${handoffMs} ms`);
+	assert.equal(await card.locator(".ts-exp-controls-live").count(), 0, "Do not animate hidden settings under the player");
+	const player = card.locator(".ts-vp-controls");
+	await player.getByRole("button", { name: "Pause", exact: true }).tap();
+	await page.waitForFunction(() => document.querySelector("video.ts-vp-media")?.paused);
+	await player.getByRole("button", { name: "1.5x playback speed" }).tap();
+	assert(await video.evaluate((node) => node.paused && node.playbackRate === 1.5));
+	const seek = player.getByRole("slider", { name: "Seek exported video" });
+	await seek.press("Home");
+	await seek.press("ArrowRight");
+	await page.waitForFunction(() => {
+		const video = document.querySelector("video.ts-vp-media");
+		return video.paused && Math.abs(video.currentTime / video.duration - .05) < .01;
+	});
+	await player.getByRole("button", { name: "Play", exact: true }).tap();
+	await page.waitForFunction(() => !document.querySelector("video.ts-vp-media")?.paused);
+	await page.screenshot({ path: join(out, "saved-player.png") });
+	const prompt = page.getByRole("button", { name: "Dismiss feedback prompt" });
+	await prompt.tap();
 	await page.waitForFunction(() => window.__cutRoomTest.activity.at(-1) === false);
 	const result = await page.evaluate(() => {
 		const { streams, saved, activity } = window.__cutRoomTest;
@@ -289,18 +329,30 @@ async function verifySaveRecovery(page, editor, back) {
 	});
 	assert.deepEqual(result, { streams: 2, saved: ["/tmp/video.mp4", "/tmp/video.mp4"], activity: [true, false, true, false, true, false] });
 	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
+	await page.evaluate(() => {
+		window.__recordlyBackPreview.start(-1);
+		window.__recordlyBackPreview.progress(.6);
+		window.__recordlyBackPreview.cancel();
+	});
+	await card.locator("xpath=self::*[@data-back-source]").waitFor({ state: "detached" });
+	assert(await video.evaluate((node) => !node.paused), "Cancelled Back keeps the player live");
+	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
+	await page.evaluate(() => {
+		window.__recordlyBackPreview.start(1);
+		window.__recordlyBackPreview.progress(.6);
+	});
 	assert(await back());
 	await card.waitFor({ state: "detached" });
 	await open.waitFor();
 	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), ["first-video"]);
-	console.log("Export recovery passed", result);
+	console.log("Export recovery, inline playback and Back passed", { ...result, handoffMs });
 }
 
 async function watchOverlays(page) {
 	await page.evaluate(() => {
 		window.__cutRoomTest.animations = [];
 		document.addEventListener("animationstart", (event) => {
-			if (!["cut-overlay-fade", "cut-panel-arrive"].includes(event.animationName)) return;
+			if (!["cut-overlay-fade", "cut-controls-panel-in"].includes(event.animationName)) return;
 			const animation = event.target.getAnimations().find(({ animationName }) => animationName === event.animationName);
 			if (!animation) return;
 			window.__cutRoomTest.animations.push({
@@ -436,9 +488,9 @@ try {
 			await settings.waitFor({ state: "detached" });
 			assert.equal(await search.inputValue(), "Settings");
 			const animations = await page.evaluate(() => window.__cutRoomTest.animations);
-			assert(animations.some(({ name, duration }) => name === "cut-overlay-fade" && duration === (reduced ? 100 : 220)));
-			assert(animations.some(({ name, duration, direction }) => name === "cut-overlay-fade" && direction === "reverse" && duration === (reduced ? 80 : 150)));
-			assert.equal(animations.some(({ name, direction }) => name === "cut-panel-arrive" && direction === "reverse"), !reduced);
+			assert(animations.some(({ name, duration }) => name === "cut-overlay-fade" && duration === (reduced ? 100 : 180)));
+			assert(animations.some(({ name, duration, direction }) => name === "cut-overlay-fade" && direction === "reverse" && duration === (reduced ? 80 : 120)));
+			assert.equal(animations.some(({ name, direction }) => name === "cut-controls-panel-in" && direction === "reverse"), !reduced);
 			assert(animations.every(({ properties }) => properties.every((property) => property === "opacity" || property === "transform")));
 			if (reduced) await page.emulateMedia({ reducedMotion: "no-preference" });
 			await search.fill("");
@@ -564,7 +616,7 @@ try {
 			await importButton.tap();
 			await home.waitFor({ state: "hidden" });
 			assert.equal(await page.evaluate(() => window.__cutRoomTest.picker), 1);
-			const editor = page.locator(".cut-editor");
+			const editor = page.locator(".cut-editor:not(.cut-export-page)");
 			const screen = editor.locator('[data-timeline-row="row-clip"]');
 			await screen.waitFor();
 			// The Home → Editor handoff settles the editor's surface transform;
@@ -614,7 +666,7 @@ try {
 				format.getByRole("button", { name: "Aspect ratio: Auto" }).boundingBox(),
 				format.getByRole("button", { name: "Crop", exact: true }).boundingBox(),
 			]);
-			assert(formatRow && aspectButton && cropButton && Math.abs(aspectButton.x - formatRow.x - 4) <= 1 &&
+			assert(formatRow && aspectButton && cropButton && Math.abs(aspectButton.x - formatRow.x - 2) <= 1 &&
 				cropButton.x > aspectButton.x + aspectButton.width && cropButton.x < formatRow.x + formatRow.width / 2,
 				"Aspect ratio and Crop should sit together at the start of the preview toolbar");
 			const railButtons = await editor.locator(".cut-tool-rail button").all();
@@ -966,16 +1018,25 @@ try {
 			assert.equal(await editor.getByRole("button", { name: /Upgrade/ }).count(), 0,
 				"Editor header must not offer an Upgrade option");
 			await editor.getByRole("button", { name: "Export", exact: true }).tap();
-			await page.getByRole("row", { name: "Save to device" }).waitFor();
-			const destinationHeight = await page.getByRole("row", { name: "Save to device" }).evaluate((node) => node.offsetHeight);
+			const menu = page.locator(".cut-export-page.publish-menu");
+			await menu.waitFor();
+			const action = menu.getByRole("button", { name: "Export Video" });
+			const destinationHeight = await action.evaluate((node) => node.offsetHeight);
 			assert(destinationHeight >= 44 && destinationHeight <= 56,
-				`Expected a compact, touchable local-save row; got ${destinationHeight}px`);
+				`Expected a compact, touchable local export action; got ${destinationHeight}px`);
 			assert.equal(await page.getByRole("row", { name: "Create share link" }).count(), 0);
-			const menu = page.locator(".publish-menu");
 			assert.notEqual(await menu.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)",
 				"Export menu must have an opaque surface");
-			await withinViewport(page, page.getByRole("button", { name: "Export Video" }), "Export Video");
-			assert.match(await menu.locator("[data-touch-mp4]").innerText(), /FHD.*60 fps.*Quality/s);
+			await action.scrollIntoViewIfNeeded();
+			await withinViewport(page, action, "Export Video");
+			assert.match(await menu.locator("[data-touch-mp4]").innerText(), /MP4.*60 fps.*FHD.*Quality/s);
+			const poster = menu.locator("canvas.gen-print").first();
+			await poster.waitFor();
+			assert(await poster.evaluate((canvas) => {
+				const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+				return pixels.some((channel, i) => i % 4 !== 3 && channel > 16);
+			}), "Export must show a nonblank composite preview");
+			assert.equal(await menu.locator("[data-glass-ready]").count(), 0, "No second WebGL renderer for a button");
 			assert.doesNotMatch(await menu.innerText(), /4K|QHD|Custom|Advanced/);
 			const exportText = await page.evaluate(() => document.body.innerText);
 			assert(!exportText.includes("Upgrade"), "Export settings must not offer an Upgrade option");
@@ -1003,7 +1064,9 @@ try {
 			const homePeek = page.locator(".cut-dashboard[data-back-destination]");
 			await homePeek.waitFor();
 			assert(await homePeek.evaluate((node) => node.inert), "Preview must not capture input");
-			assert((await editor.boundingBox()).x > width * .35, "The outgoing editor follows the swipe");
+			const peek = await editor.boundingBox();
+			assert(peek.x > 0 && peek.x < width * .15 && Math.abs(peek.width / width - .9) < .01,
+				"The editor follows the swipe without travelling a whole page");
 			assert.equal(await editor.getAttribute("data-home-open"), null, "Home must not open until release");
 			await page.screenshot({ path: join(out, `peek-${width}.png`) });
 			await page.evaluate(() => window.__recordlyBackPreview.cancel());
@@ -1014,7 +1077,8 @@ try {
 				window.__recordlyBackPreview.start(-1);
 				window.__recordlyBackPreview.progress(.6);
 			});
-			assert((await editor.boundingBox()).x < -width * .45);
+			const fromRight = await editor.boundingBox();
+			assert(fromRight.x < 0 && fromRight.x > -width * .1);
 			assert(await back());
 			await page.locator(".cut-editor[data-home-open]").waitFor();
 			await homePeek.waitFor({ state: "detached" });

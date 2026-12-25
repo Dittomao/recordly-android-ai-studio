@@ -125,10 +125,12 @@ never commit its media.
 
 ## Hard rules
 
-1. **Edit `bridge/bridge.js`, never the generated copy.** Then rerun
-   `node scripts/build-renderer.mjs` (or `--skip-build`) so
-   `app/src/main/assets/renderer/bridge-host/` matches. The parity
-   gate byte-compares them.
+1. **Edit `bridge/bridge.js` and `bridge/android.js`, never the generated copy.**
+   Then rerun `node scripts/build-renderer.mjs --bridge-only` so
+   `app/src/main/assets/renderer/bridge-host/` matches without replacing the
+   custom UI. A full `node scripts/build-renderer.mjs` rebuild replaces the
+   packaged renderer from `upstream/dist`. The parity gate byte-compares both
+   bridge files.
 2. **Renderer edits belong in `recordly-upstream/`.** Export them to
    `patches/recordly-android.patch` following `patches/README.md`, and keep the
    reverse check passing. Do not commit the upstream checkout.

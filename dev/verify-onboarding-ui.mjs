@@ -1,4 +1,4 @@
-/** Verify the merged five-page TapSwoop tour in the packaged Android renderer. */
+/** Verify the TapSwoop tour, with and without discovery, in the packaged Android renderer. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
@@ -14,8 +14,10 @@ const origin = `http://127.0.0.1:${port}`;
 const seenKey = "recordly.tapswoop.onboarding.v1.seen";
 const screenConfirmedKey = "recordly.tapswoop.onboarding.v1.screenConfirmed";
 const acquisitionSubmittedKey = "recordly.tapswoop.onboarding.v1.acquisitionSubmitted";
-const acquisitionSources = ["play_store", "search", "social", "friends", "other"];
-const acquisitionLabels = ["Google Play", "Search", "Social media", "Friend or family", "Other"];
+// The packaged discovery grid distinguishes individual channels. The source
+// checkout's older five-option list isn't the UI users see in the APK.
+const acquisitionSources = ["play_store", "google_search", "reddit", "instagram", "whatsapp", "youtube", "x", "friends", "other"];
+const acquisitionLabels = ["Google Play", "Google Search", "Reddit", "Instagram", "WhatsApp", "YouTube", "X", "Friend or family", "Other"];
 const compareBeforeVideo = "/onboarding/compare-before.mp4";
 const compareAfterVideo = "/onboarding/compare-after.mp4";
 const compareBeforePoster = "/onboarding/compare-before.webp";
@@ -337,9 +339,9 @@ async function assertAcquireSlide(page, tour, label) {
 	const group = tour.getByRole("radiogroup", { name: "Where did you hear about TapSwoop?", exact: true });
 	await group.waitFor({ state: "visible" });
 	const radios = group.getByRole("radio");
-	assert.equal(await radios.count(), 5, `${label}: five native radio inputs`);
+	assert.equal(await radios.count(), acquisitionSources.length, `${label}: native radio inputs`);
 	const cards = group.locator(".cut-onboarding-acquire-option");
-	assert.equal(await cards.count(), 5, `${label}: five option cards`);
+	assert.equal(await cards.count(), acquisitionSources.length, `${label}: option cards`);
 	for (let index = 0; index < acquisitionLabels.length; index += 1) {
 		const radio = group.getByRole("radio", { name: acquisitionLabels[index], exact: true });
 		assert.equal(await radio.count(), 1, `${label}: radio for ${acquisitionLabels[index]}`);
@@ -366,15 +368,15 @@ async function assertAcquireSlide(page, tour, label) {
 	assert.deepEqual(cardInfo.map((card) => card.text), acquisitionLabels, `${label}: card labels`);
 	assert.deepEqual(cardInfo.map((card) => card.slugs), acquisitionSources, `${label}: card sources`);
 	for (const card of cardInfo) {
-		assert.ok(card.height >= 56 - 0.5, `${label}: card touch target is ${card.height}px tall`);
+		assert.ok(card.height >= 48 - 0.5, `${label}: card touch target is ${card.height}px tall`);
 		assert.ok(card.width > 0, `${label}: card has width`);
 		assert.equal(card.iconSvgs, 1, `${label}: each card has one icon svg`);
 		assert.equal(card.checkSvgs, 1, `${label}: each card has one check svg`);
-		assert.ok(card.tile && Math.abs(card.tile.width - 48) < 0.5 && Math.abs(card.tile.height - 48) < 0.5,
-			`${label}: icon tile is ${JSON.stringify(card.tile)}, expected 48×48`);
-		assert.ok(card.mark && Math.abs(card.mark.width - 28) < 0.5 && Math.abs(card.mark.height - 28) < 0.5,
-			`${label}: radio ring is ${JSON.stringify(card.mark)}, expected 28×28`);
-		assert.equal(card.fontSize, "16px", `${label}: card label size`);
+		assert.ok(card.tile && Math.abs(card.tile.width - 28) < 0.5 && Math.abs(card.tile.height - 28) < 0.5,
+			`${label}: icon tile is ${JSON.stringify(card.tile)}, expected 28×28`);
+		assert.ok(card.mark && Math.abs(card.mark.width - 18) < 0.5 && Math.abs(card.mark.height - 18) < 0.5,
+			`${label}: radio ring is ${JSON.stringify(card.mark)}, expected 18×18`);
+		assert.equal(card.fontSize, "13px", `${label}: card label size`);
 		assert.equal(card.fontWeight, "600", `${label}: card label weight`);
 	}
 	assert.equal(await tour.locator("[data-cut-back]").count(), 1, `${label}: one visible Back control`);
@@ -397,8 +399,8 @@ async function assertAcquireBackDestination(destination, label, { selectedSource
 		`${label}: destination title`);
 	await destination.getByText("Choose one, or skip.", { exact: true }).waitFor();
 	const cards = destination.locator(".cut-onboarding-acquire-option.is-static");
-	assert.equal(await cards.count(), 5, `${label}: five inert static cards`);
-	assert.equal(await destination.locator(".cut-onboarding-acquire-option.is-static .cut-onboarding-acquire-icon svg").count(), 5,
+	assert.equal(await cards.count(), acquisitionSources.length, `${label}: inert static cards`);
+	assert.equal(await destination.locator(".cut-onboarding-acquire-option.is-static .cut-onboarding-acquire-icon svg").count(), acquisitionSources.length,
 		`${label}: static cards keep their icon svgs`);
 	const labels = await destination.locator(".cut-onboarding-acquire-label").allTextContents();
 	assert.deepEqual(labels.map((text) => text.trim()), acquisitionLabels, `${label}: static card labels`);
@@ -560,19 +562,19 @@ try {
 				await page.keyboard.press("ArrowDown");
 				await page.waitForFunction(() =>
 					!document.querySelector("[data-tapswoop-onboarding] button.cut-onboarding-primary")?.disabled);
-				assert(await tour.getByRole("radio", { name: "Search", exact: true }).isChecked(),
+				assert(await tour.getByRole("radio", { name: "Google Search", exact: true }).isChecked(),
 					`${width} acquire: ArrowDown selects the next radio`);
 				// Tap Google Play: selection styling and Continue unlock.
 				await tour.locator('.cut-onboarding-acquire-option[data-source="play_store"]').tap();
 				assert(await tour.getByRole("radio", { name: "Google Play", exact: true }).isChecked(),
 					`${width} acquire: Google Play is selected`);
-				assert(!(await tour.getByRole("radio", { name: "Search", exact: true }).isChecked()),
+				assert(!(await tour.getByRole("radio", { name: "Google Search", exact: true }).isChecked()),
 					`${width} acquire: selection stays single`);
 				await page.waitForTimeout(260);
 				const selectedStyles = await page.evaluate(() => {
 					const root = document.querySelector("[data-tapswoop-onboarding]");
 					const selected = root?.querySelector('.cut-onboarding-acquire-option[data-source="play_store"]');
-					const unselected = root?.querySelector('.cut-onboarding-acquire-option[data-source="search"]');
+					const unselected = root?.querySelector('.cut-onboarding-acquire-option[data-source="google_search"]');
 					const mark = selected?.querySelector(".cut-onboarding-acquire-mark");
 					const tile = selected?.querySelector(".cut-onboarding-acquire-icon");
 					const otherTile = unselected?.querySelector(".cut-onboarding-acquire-icon");
@@ -607,8 +609,8 @@ try {
 					`${width} acquire: unselected border stays neutral`);
 				assert.notEqual(selectedStyles.unselectedBackground, selectedStyles.selection,
 					`${width} acquire: unselected background stays on sheet`);
-				assert.notEqual(selectedStyles.selectedTile, selectedStyles.unselectedTile,
-					`${width} acquire: selected icon tile tint strengthens`);
+				assert.equal(selectedStyles.selectedTile, selectedStyles.unselectedTile,
+					`${width} acquire: selection does not tint either Google brand tile`);
 				assert(!(await continueButton.isDisabled()), `${width} acquire: Continue enables after selection`);
 				await assertActionInViewport(page, continueButton, `${width} acquire Continue`);
 				await page.screenshot({ path: join(out, `tour-2-${width}.png`), animations: "disabled" });
@@ -885,7 +887,7 @@ try {
 				[...document.querySelectorAll("[data-tapswoop-onboarding] .cut-onboarding-acquire-option")]
 					.map((node) => getComputedStyle(node).animationName),
 			);
-			assert.deepEqual(acquireAnimations, ["none", "none", "none", "none", "none"],
+			assert.deepEqual(acquireAnimations, acquisitionSources.map(() => "none"),
 				"reduced motion must stop acquire card entrance animations");
 			// Skip advances without a selection.
 			await tour.getByRole("button", { name: "Skip", exact: true }).tap();
