@@ -69,3 +69,13 @@ recordly-upstream/src/assets/
 # Local agent harness config (not project code)
 .opencode/
 .agents/
+
+# Local-only secrets/caches when scanning without .gitignore (renderer checkout).
+local.properties
+*.keystore
+*.jks
+*.aab
+*.apkm
+.build-signing/
+.firebase/
+**/.git/
