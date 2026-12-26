@@ -956,7 +956,7 @@ The Windows reference's core look is a captured window inset on a wallpaper,
 with the camera zooming the composition around interactions. Android's defaults
 had the wallpaper but zero padding/radius, so exports were full-frame.
 
-New takes now default to: wallpaper `/wallpapers/sonoma-dark.jpg`, linked
+New takes now default to: wallpaper `/wallpapers/midnight-gradient.jpg`, linked
 padding 75, radius 3%, shadow 0.6. The values ship in the editor-preferences
 seed and a one-time v2 migration for existing installs; user changes after the
 migration win. Existing projects with zero padding/radius are migrated on first

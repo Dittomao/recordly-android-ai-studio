@@ -87,22 +87,25 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 brand-removal artifacts:**
+- **2026-12-26 final artifacts (brand removal + wallpaper replacement):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`65,350,201` bytes, SHA-256
-    `F8EBF45053648BDD599E2A817883A13EBDD1BEC8FAD541119BB403ABCE19B2DF`)
+    (`23,184,829` bytes, SHA-256
+    `96BF1B4EF72E0F31BE9CE9B7E0224C25D570E2BB4605198B69FF27AA5B4EFCDE`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`70,182,004` bytes, SHA-256
-    `A60C01276D836AD78C712C8962AB6383EE982278A9AF6E09009A1CD58D37B6F0`)
+    (`26,826,312` bytes, SHA-256
+    `F9EC9A8E91E7BDC6F2CF459EEAD5E6034127048053E41A2EACD2410BC3791730`)
   - Built with `.\gradlew.bat :app:assembleDebug :app:assembleRelease :app:bundleRelease`
     (`BUILD SUCCESSFUL`); release APK verified signed with the upload
     certificate (CN=TapSwoop; apksigner SHA-256
     `b84128898e8c6dac74b73b2066bee0b8642467a86708244b4eb8e69e6361c913`).
-    This pass was verified on the API 37 emulator: debug APK installed and
-    launched on the TapSwoop Home screen with no legacy branding in the WebView
-    DOM outside the bridge storage-migration script; packaged renderer UI
-    verifiers passed. The Nord 5 was not attached during this pass, so install
-    the new release APK there before repeating the phone smoke test. Merged
+    Removing the 43 old wallpapers cut the APK from ~70 MB to ~26.8 MB and
+    the AAB from ~65 MB to ~23.2 MB. Packaged renderer UI verifiers passed
+    (Cut Room, onboarding, recorder); 56/56 wallpaper-by-aspect-ratio export
+    checks filled the frame cleanly.
+  - Device: debug APK verified on the API 37 emulator earlier in the brand
+    pass. The signed release APK installed successfully over the previous
+    release on the Nord 5 (`b4ba93a8`); the phone screen was locked at the
+    check, so unlock and re-open the app for a visual smoke test. Merged
     release manifest re-checked: `targetSdkVersion=36`, AD_ID/AdServices
     removed, `dataExtractionRules` present, `READ_GSERVICES` and
     `BIND_GET_INSTALL_REFERRER_SERVICE` retained; AAB/APK package the updated
@@ -362,16 +365,16 @@ payment marks), `social/*` logos (testimonials), `announcements/placeholder-*`
 onboarding compare media, `rec-button.png` (Electron tray). **Not touched:**
 large referenced assets (wallpapers, demo video 7.4 MB, `first-boot.m4a`
 2.9 MB) — re-encoding is not lossless, so they are reported in the handoff
-instead. **Product decision pending:** 20 non-curated wallpapers
-(26,016,261 bytes) are not in `BUILT_IN_WALLPAPERS` and never appear in the
-picker, but older saved projects may reference some of them
-(e.g. `wallpaper1.jpg`/`wallpaper2.jpg` appear in tests/fixtures, and
-`resolveAvailableWallpaperPath` falls back to the default when a file is
-missing); several filenames also evoke Apple/Microsoft/Google branding
-(`macos-hello-black`, `windows-11-bloom`, `golden-gate`, Tahoe/Sequoia/
-Sonoma/Ventura/iPad names). Decide before submission whether to drop the
-non-curated files and/or rename/replace branded wallpapers; do not delete
-curated (picker-referenced) wallpapers in this pass.
+**Wallpaper replacement (2026-12-26):** all 43 old bundled wallpapers,
+including the macOS/Windows-branded and non-curated Apple/Microsoft names,
+were removed from both the packaged renderer and upstream
+`public/wallpapers`. The picker now ships only eight curated abstract
+wallpapers (`aurora-mesh.png`, `lavender-waves.png`, `ember-grain.jpg`,
+`iris-grain.jpg`, `violet-haze.jpg`, `midnight-gradient.jpg`,
+`emerald-nebula.jpg`, `blue-glass.jpg`); `/wallpapers/midnight-gradient.jpg`
+is the default and Touch-frame wallpaper. See `docs/WALLPAPERS.md` for
+provenance/licence notes. Cover rendering was export-verified for all 8
+wallpapers at 7 aspect ratios (56/56 exports, no bars).
 
 ## Remaining before pressing Submit
 
@@ -386,8 +389,7 @@ curated (picker-referenced) wallpapers in this pass.
    lanes land, record its SHA-256 in "Release artifact" above (placeholder
    until then), re-check the **final merged manifest** against Data safety
    (AD_ID/AdServices/Install-Referrer), and re-run the signed-release smoke
-   test on the new artifact. Decide the non-curated/branded wallpaper
-   question in "Asset cleanup" above.
+   test on the new artifact.
 3. Record the Accessibility declaration demo video; create feature graphic and
    phone screenshots.
 4. In-app Delete account: **implemented and verified 2026-12-25** on Nord 5 —

@@ -880,3 +880,14 @@ top.
   `docs/PLAY-SUBMISSION.md`); phone not attached this pass. Local `hosting/`
   edits (repository URLs) still need `firebase deploy --only hosting --project
   tapswoop-android`.
+
+- Wallpapers (2026-12-26): all old bundled wallpapers (macOS/Windows/legacy)
+  were removed from `app/src/main/assets/renderer/wallpapers` and
+  `tapswoop-upstream/public/wallpapers`; eight curated backgrounds
+  (`aurora-mesh.png`, `lavender-waves.png`, `ember-grain.jpg`,
+  `iris-grain.jpg`, `violet-haze.jpg`, `midnight-gradient.jpg`,
+  `emerald-nebula.jpg`, `blue-glass.jpg`) ship instead. Default and
+  `TouchPresentation` wallpaper is `/wallpapers/midnight-gradient.jpg`.
+  Preview uses `bg-cover bg-center` and export uses the shared cover helpers;
+  56 export checks (8 wallpapers x 7 aspect ratios) confirmed no bars. See
+  `docs/WALLPAPERS.md`.

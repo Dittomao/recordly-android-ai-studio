@@ -55,7 +55,7 @@ object TouchPresentation {
      */
     const val LOOK_MIGRATION_KEY = "tapswoop.android.touchFrameMigrated.v3"
 
-    private const val TOUCH_WALLPAPER = "/wallpapers/sonoma-dark.jpg"
+    private const val TOUCH_WALLPAPER = "/wallpapers/midnight-gradient.jpg"
     // 35 on TapSwoop's 0-100 padding scale is 7% per side, so the captured
     // screen occupies ~86% of the frame. That is the measured width of the
     // Windows reference composition (132..1787 of 1920).

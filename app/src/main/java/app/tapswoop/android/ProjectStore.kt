@@ -1287,7 +1287,7 @@ class ProjectStore(
         const val MOTION_MIGRATION_FLAG = "touchMotionMigratedV1"
         const val PREVIOUS_LOOK_FLAG = "touchFrameMigratedV2"
         const val PREVIOUS_TOUCH_RADIUS = 3.0
-        const val DEFAULT_WALLPAPER_PATH = "/wallpapers/tahoe-light.jpg"
+        const val DEFAULT_WALLPAPER_PATH = "/wallpapers/midnight-gradient.jpg"
         val PADDING_SIDES = arrayOf("top", "bottom", "left", "right")
 
         /**

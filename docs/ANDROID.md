@@ -1019,7 +1019,7 @@ was missing.
 
 New takes now start with a floating-frame composition:
 
-- wallpaper `/wallpapers/sonoma-dark.jpg`
+- wallpaper `/wallpapers/midnight-gradient.jpg`
 - linked padding `35` — 7% per side, so the captured screen occupies ~86% of
   the frame width. That is the measured width of the Windows reference
   (`analysis/bounds_keyframes.json`: 132..1787 of 1920).
