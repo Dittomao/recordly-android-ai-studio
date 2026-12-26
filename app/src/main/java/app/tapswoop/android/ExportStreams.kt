@@ -69,6 +69,39 @@ object ExportStreams {
 
     fun activeStreamCount(): Int = sessions.size
 
+    /** Only consume a closed plan sent over the authenticated byte channel. */
+    internal fun surfacePlan(raw: String): SurfacePlan {
+        val file = requireNotNull(withinTemp(requireNotNull(appContext), raw))
+        require(file.extension == "plan" && file.length() in 1..40_000_000L)
+        require(closedSizes[file.path] == file.length())
+        return SurfacePlan.read(file)
+    }
+
+    /** Give MediaMuxer an exclusive, fresh file with the same publication,
+     * storage, wake-lock, retry and cancellation rules as a streamed MP4. */
+    internal fun renderSurface(source: File, plan: SurfacePlan,
+        cancelled: () -> Boolean, progress: (Int) -> Unit): JSONObject {
+        val output = open("mp4", plan.bitrate.toLong() * plan.frameCount / (8L * plan.fps))
+        check(output.optBoolean("success")) { output.optString("error") }
+        val id = output.getString("streamId")
+        try {
+            val session = checkNotNull(sessions[id])
+            session.handle?.close()
+            session.handle = null
+            val encoder = SurfaceTranscoder.run(source, session.file, plan, cancelled) {
+                refreshExportProtectionThrottled()
+                progress(it)
+            }
+            check(!cancelled() && session.file.length() > 0)
+            session.watermark = session.file.length()
+            val result = close(id, false)
+            return JSONObject().put("path", result.getString("tempPath")).put("encoder", encoder)
+        } catch (error: Throwable) {
+            close(id, true)
+            throw error
+        }
+    }
+
     /**
      * Mirrors [sessions] into the export keep-alive (foreground service +
      * wake lock), so a backgrounded renderer is not frozen mid-export.

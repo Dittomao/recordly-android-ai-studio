@@ -176,6 +176,84 @@ index 54fa796..b860564 100644
 +and the Google Play prism note above. The per-file provenance text removed from
 +the runtime asset tree in the 2026-12-26 cleanup is consolidated in this
 +section and on the hosted licenses page.
+diff --git a/androidDemuxRead.mjs b/androidDemuxRead.mjs
+new file mode 100644
+index 0000000..d8e4b8c
+--- /dev/null
++++ b/androidDemuxRead.mjs
+@@ -0,0 +1,72 @@
++// web-demuxer 4.0.0 embeds its worker as base64. Its FFmpeg WORKERFS
++// callback issues a synchronous XHR per read, even for a few header bytes.
++// Only the local Android server guarantees exact single-range responses.
++// Keep the other transports (including File and blob:) unchanged.
++export function createMediaReader(readOriginal, origin) {
++	const blockSize = 1024 * 1024;
++	const blocks = new Map();
++	let source, size, local;
++
++	function fetchBlock(url, start, end) {
++		const xhr = new XMLHttpRequest();
++		xhr.open("GET", url, false);
++		xhr.setRequestHeader("Range", "bytes=" + start + "-" + end);
++		xhr.responseType = "arraybuffer";
++		xhr.send();
++		if (xhr.status !== 206 || xhr.response?.byteLength !== end - start + 1 ||
++			xhr.getResponseHeader("Content-Range") !== "bytes " + start + "-" + end + "/" + size) {
++			throw new Error("Incomplete local media range");
++		}
++		return new Uint8Array(xhr.response);
++	}
++
++	return function read(url, position, length, fileSize) {
++		if (url !== source || fileSize !== size) {
++			blocks.clear();
++			const parsed = new URL(url);
++			local = parsed.origin === origin && parsed.hostname === "127.0.0.1" &&
++				parsed.pathname.startsWith("/media/") && Number.isSafeInteger(fileSize);
++			source = url;
++			size = fileSize;
++		}
++		if (!local) return readOriginal(url, position, length);
++		const limit = Math.min(position + length, size);
++		const result = new Uint8Array(Math.max(0, limit - position));
++		for (let offset = position; offset < limit;) {
++			const start = Math.floor(offset / blockSize) * blockSize;
++			const end = Math.min(start + blockSize, size);
++			let bytes = blocks.get(start);
++			if (bytes) {
++				blocks.delete(start);
++			} else {
++				// Keep RAM bounded even for multi-gigabyte recordings.
++				if (blocks.size >= 8) blocks.delete(blocks.keys().next().value);
++				bytes = fetchBlock(url, start, end - 1);
++			}
++			blocks.set(start, bytes);
++			const next = Math.min(limit, end);
++			result.set(bytes.subarray(offset - start, next - start), offset - position);
++			offset = next;
++		}
++		return result.buffer;
++	};
++}
++
++export function patchDemuxWorker(code) {
++	const match = code.match(/"(KGZ1bmN0aW9u[A-Za-z0-9+/=]+)"/g);
++	if (match?.length !== 1) throw new Error("Expected one embedded web-demuxer worker");
++	const worker = Buffer.from(JSON.parse(match[0]), "base64").toString("utf8");
++	const mount = "class pe{constructor(r){";
++	const call = "at(()=>Ta(c,u,l))";
++	if (worker.split(mount).length !== 2 || worker.split(call).length !== 2 ||
++		!worker.includes("function Ta(e,r,t){const n=new XMLHttpRequest") ||
++		!worker.includes("u>=a.node.size")) {
++		throw new Error("Recheck web-demuxer WORKERFS after upgrading");
++	}
++	// One worker per decoder, terminated on destroy. Keep the cache across
++	// FFmpeg's repeated mounts for metadata, decoder config, video and AAC.
++	const patched = worker.replace(call, "at(()=>readMedia(c,u,l,a.node.size))")
++		.replace(mount, () => "const readMedia=(" + createMediaReader.toString() +
++			")(Ta,self.location.origin);" + mount);
++	return code.replace(match[0], JSON.stringify(Buffer.from(patched).toString("base64")));
++}
 diff --git a/electron/authCallback.ts b/electron/authCallback.ts
 index 612847c..f52670a 100644
 --- a/electron/authCallback.ts
@@ -172985,16 +173063,58 @@ index 5ca23e1..656f8c5 100644
  			setEntries((previous) => previous.filter((entry) => !paths.includes(entry.path)));
  			setSelected(new Set());
  		} catch (error) {
+diff --git a/src/components/video-editor/mp4ExportRouting.test.ts b/src/components/video-editor/mp4ExportRouting.test.ts
+index 72f943c..5432114 100644
+--- a/src/components/video-editor/mp4ExportRouting.test.ts
++++ b/src/components/video-editor/mp4ExportRouting.test.ts
+@@ -1,7 +1,11 @@
+-import { describe, expect, it } from "vitest";
++import { afterEach, describe, expect, it, vi } from "vitest";
+ 
+ import { resolveMp4ExportRouting } from "./mp4ExportRouting";
+ 
++afterEach(() => {
++	vi.unstubAllEnvs();
++});
++
+ const baseOptions = {
+ 	smokeExportConfig: {
+ 		enabled: false,
+@@ -70,6 +74,16 @@ describe("resolveMp4ExportRouting", () => {
+ 		});
+ 	});
+ 
++	it("disables desktop native export and forces WebCodecs on Android", () => {
++		vi.stubEnv("VITE_ANDROID_DISPLAY_NAME", "TapSwoop");
++		expect(resolveMp4ExportRouting(baseOptions)).toEqual({
++			pipelineModel: "modern",
++			useExperimentalNativeExport: false,
++			useExperimentalNvidiaCudaExport: false,
++			backendPreference: "webcodecs",
++		});
++	});
++
+ 	it("only enables NVIDIA CUDA when native export is active and the device is available", () => {
+ 		expect(
+ 			resolveMp4ExportRouting({
 diff --git a/src/components/video-editor/mp4ExportRouting.ts b/src/components/video-editor/mp4ExportRouting.ts
-index 506e2b0..3d97011 100644
+index 506e2b0..9388091 100644
 --- a/src/components/video-editor/mp4ExportRouting.ts
 +++ b/src/components/video-editor/mp4ExportRouting.ts
-@@ -35,7 +35,7 @@ export function resolveMp4ExportRouting({
+@@ -29,13 +29,15 @@ export function resolveMp4ExportRouting({
+ 	const pipelineModel = smokeExportConfig.enabled
+ 		? (smokeExportConfig.pipelineModel ?? "modern")
+ 		: (settings.pipelineModel ?? exportPipelineModel);
++	const isAndroid = Boolean(import.meta.env.VITE_ANDROID_DISPLAY_NAME);
+ 	const useExperimentalNativeExport =
++		!isAndroid &&
+ 		pipelineModel === "modern" &&
+ 		(smokeExportConfig.enabled ? smokeExportConfig.useNativeExport : true);
  	const useExperimentalNvidiaCudaExport =
  		useExperimentalNativeExport && experimentalNvidiaCudaExport && nvidiaCudaExportAvailable;
  	const backendPreference =
 -		pipelineModel === "legacy"
-+		pipelineModel === "legacy" || import.meta.env.VITE_ANDROID_DISPLAY_NAME
++		pipelineModel === "legacy" || isAndroid
  			? "webcodecs"
  			: smokeExportConfig.enabled
  				? (smokeExportConfig.backendPreference ??
@@ -183842,7 +183962,7 @@ index 0401171..7c4bd4a 100644
  
  	if (zoomBlurFilter) {
 diff --git a/src/components/video-editor/videoPlayback/cursorClickEffects.ts b/src/components/video-editor/videoPlayback/cursorClickEffects.ts
-index 3b82d16..3d94624 100644
+index 3b82d16..51d546d 100644
 --- a/src/components/video-editor/videoPlayback/cursorClickEffects.ts
 +++ b/src/components/video-editor/videoPlayback/cursorClickEffects.ts
 @@ -1,4 +1,6 @@
@@ -183852,15 +183972,22 @@ index 3b82d16..3d94624 100644
  import {
  	type CursorClickEffectStyle,
  	DEFAULT_CURSOR_CLICK_EFFECT_COLOR,
-@@ -10,6 +12,35 @@ export function getClickEffectColor(clickEffectColor: string) {
+@@ -10,6 +12,42 @@ export function getClickEffectColor(clickEffectColor: string) {
  	return Number.parseInt(normalized.slice(1), 16);
  }
  
 +// A touch has no moving pointer to lead the eye. Quietly close a single
 +// outline on the target; only the recorded press launches the two waves.
 +// All dimensions are relative to the recording, including the keyline.
++export interface TouchEchoTarget {
++	circle(x: number, y: number, radius: number): {
++		stroke(options: { width: number; color: number; alpha: number }): void;
++		fill(options: { color: number; alpha: number }): void;
++	};
++}
++
 +export function drawTouchEcho(
-+	graphics: Graphics,
++	graphics: TouchEchoTarget,
 +	x: number,
 +	y: number,
 +	size: number,
@@ -184176,7 +184303,7 @@ index c1ee847..2d0650b 100644
 -	overlayEl.style.pointerEvents = isPlaying ? "none" : "auto";
  }
 diff --git a/src/components/video-editor/videoPlayback/pixiCursorOverlay.ts b/src/components/video-editor/videoPlayback/pixiCursorOverlay.ts
-index 6af10c1..e05ff52 100644
+index 6af10c1..96bb22a 100644
 --- a/src/components/video-editor/videoPlayback/pixiCursorOverlay.ts
 +++ b/src/components/video-editor/videoPlayback/pixiCursorOverlay.ts
 @@ -15,7 +15,9 @@ import {
@@ -184184,7 +184311,7 @@ index 6af10c1..e05ff52 100644
  	getStatefulCursorAsset,
  } from "./cursorAssetRegistry";
 -import { drawClickEffectGraphics } from "./cursorClickEffects";
-+import { drawClickEffectGraphics, drawTouchEcho } from "./cursorClickEffects";
++import { drawClickEffectGraphics, drawTouchEcho, type TouchEchoTarget } from "./cursorClickEffects";
 +import { activeTouchPulses, type TouchTimeline } from "./cursorPress";
 +import { isTouchHost } from "../touchZoomPolicy";
  import {
@@ -184200,15 +184327,16 @@ index 6af10c1..e05ff52 100644
  		this.container = this.visuals.container;
  
  		this.setMotionBlur(this.config.motionBlur);
-@@ -182,6 +187,7 @@ export class PixiCursorOverlay {
+@@ -182,6 +187,8 @@ export class PixiCursorOverlay {
  		visible: boolean,
  		freeze = false,
  		previousFrameTimeMs?: number | null,
 +		touchTimeline?: TouchTimeline,
++		echoTarget?: TouchEchoTarget,
  	): void {
  		if (samples.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
  			this.visuals.container.visible = false;
-@@ -203,6 +209,42 @@ export class PixiCursorOverlay {
+@@ -203,6 +210,42 @@ export class PixiCursorOverlay {
  			return;
  		}
  
@@ -184235,7 +184363,7 @@ index 6af10c1..e05ff52 100644
 +				if (!point.visible) continue;
 +				container.visible = true;
 +				drawTouchEcho(
-+					clickRingGraphics,
++					echoTarget ?? clickRingGraphics,
 +					viewport.x + point.cx * viewport.width,
 +					viewport.y + point.cy * viewport.height,
 +					size * this.config.clickEffectScale,
@@ -198246,6 +198374,261 @@ index 0000000..fd6eeaf
 +	);
 +	expect(addAudioChunk).not.toHaveBeenCalled();
 +});
+diff --git a/src/lib/exporter/androidSurfaceExport.test.ts b/src/lib/exporter/androidSurfaceExport.test.ts
+new file mode 100644
+index 0000000..d1ee085
+--- /dev/null
++++ b/src/lib/exporter/androidSurfaceExport.test.ts
+@@ -0,0 +1,47 @@
++import { describe, expect, it } from "vitest";
++import { supportsSurfaceExport } from "./androidSurfaceExport";
++import type { VideoExporterConfig } from "./modernVideoExporterConfig";
++import type { DecodedVideoInfo } from "./streamingDecoderSupport";
++
++const clip = { id: "one", startMs: 0, endMs: 30000, sourceStartMs: 0, speed: 1 };
++const config = {
++	width: 870, height: 1920, showCursor: false, cursorClickEffect: "echo",
++	cursorTelemetry: [{ timeMs: 1000, cx: .2, cy: .5 }],
++	clipRegions: [clip],
++} as VideoExporterConfig;
++const info = {
++	width: 870, height: 1920, duration: 30, codec: "avc1.640033",
++	hasAudio: true, audioCodec: "mp4a.40.2", embeddedAudioDelaySec: .315,
++} as DecodedVideoInfo;
++
++describe("Android surface export routing", () => {
++	it("allows a delayed embedded track, silent video and adjacent untouched splits", () => {
++		expect(supportsSurfaceExport(config, info)).toBe(true);
++		expect(supportsSurfaceExport(config, { ...info, hasAudio: false, audioCodec: undefined })).toBe(true);
++		expect(supportsSurfaceExport({ ...config, clipRegions: [
++			{ ...clip, endMs: 15000 },
++			{ ...clip, id: "two", startMs: 15000, sourceStartMs: 15000 },
++		] }, info)).toBe(true);
++	});
++	it.each([
++		{ sourceStartMs: 10 }, { startMs: 10 }, { endMs: 29700 }, { speed: 2 }, { muted: true },
++	])("keeps retiming and mutes on the timeline renderer %o", change => {
++		expect(supportsSurfaceExport({ ...config, clipRegions: [{ ...clip, ...change }] }, info)).toBe(false);
++	});
++	it.each([
++		{ sourceAudioFallbackPaths: ["external.aac"] },
++		{ sourceAudioTrackSettings: { mixed: { volume: 0, normalize: false } } },
++		{ sourceAudioTrackSettingsByClip: { one: { mic: { volume: 1, normalize: true } } } },
++		{ webcamUrl: "webcam.mp4" }, { showCursor: true }, { cursorClickEffect: "ring" },
++		{ annotationRegions: [{}] }, { autoCaptions: [{}] }, { audioRegions: [{}] },
++		{ trimRegions: [{}] }, { speedRegions: [{}] }, { forceSoftwareEncoding: true },
++	])("never skips extra layers, mixing or recovery %o", change => {
++		expect(supportsSurfaceExport({ ...config, ...change } as VideoExporterConfig, info)).toBe(false);
++	});
++	it.each([
++		{ codec: "hvc1" }, { audioCodec: "opus" }, { streamStartTime: .15 },
++		{ width: 3840 }, { duration: Number.NaN },
++	])("keeps unsupported sources on WebCodecs %o", change => {
++		expect(supportsSurfaceExport(config, { ...info, ...change })).toBe(false);
++	});
++});
+diff --git a/src/lib/exporter/androidSurfaceExport.ts b/src/lib/exporter/androidSurfaceExport.ts
+new file mode 100644
+index 0000000..f32333a
+--- /dev/null
++++ b/src/lib/exporter/androidSurfaceExport.ts
+@@ -0,0 +1,196 @@
++import type { Sprite } from "pixi.js";
++import type { scalePreviewBorderRadius } from "@/components/video-editor/videoPlayback/layoutUtils";
++import type { TouchEchoTarget } from "@/components/video-editor/videoPlayback/cursorClickEffects";
++import type { ModernExportSession } from "./modernExportSession";
++import type { FrameRenderer } from "./modernFrameRenderer";
++import type { VideoExporterConfig } from "./modernVideoExporterConfig";
++import type { DecodedVideoInfo } from "./streamingDecoderSupport";
++import type { ExportResult } from "./types";
++
++type Session = Pick<ModernExportSession, "config" | "browser" | "metrics" | "cancelled" | "flow" | "progress">;
++
++interface SurfaceHost {
++	startSurfaceExport(video: string, plan: string): string;
++	surfaceExportStatus(id: string, cancel: boolean): string;
++}
++
++// Only a continuous, unmodified source can use the hardware audio copy.
++// All timeline edits, timed extra layers and unrecognised formats retain
++// the regular compositor and its audio mixer, including muted clips.
++export function supportsSurfaceExport(c: VideoExporterConfig, info: DecodedVideoInfo) {
++	// Android forces backendPreference="webcodecs" and has no desktop Breeze
++	// native exporter, even if older packaged UI still forwards
++	// experimentalNativeExport=true from desktop routing defaults.
++	if (c.forceSoftwareEncoding || c.deliveryProfile ||
++		c.webcamUrl || c.annotationRegions?.length || c.autoCaptions?.length ||
++		c.audioRegions?.length || c.sourceAudioFallbackPaths?.length ||
++		c.trimRegions?.length || c.speedRegions?.length || c.showCursor !== false ||
++		(c.cursorTelemetry?.length && c.cursorClickEffect !== "echo") ||
++		!/^avc[13]\./i.test(info.codec) || (info.hasAudio && !/^(aac|mp4a\.40\.2)$/i.test(info.audioCodec ?? "")) ||
++		Math.abs((info.streamStartTime ?? 0) - (info.mediaStartTime ?? 0)) > .00001 ||
++		Math.max(c.width, c.height, info.width, info.height) > 1920 ||
++		!Number.isFinite(info.duration) || info.duration <= 0) return false;
++	if ([c.sourceAudioTrackSettings, ...Object.values(c.sourceAudioTrackSettingsByClip ?? {})]
++		.some(group => Object.values(group ?? {}).some(track => track?.normalize || (track?.volume ?? 1) !== 1))) return false;
++	if (c.clipRegions) {
++		let end = 0;
++		for (const clip of c.clipRegions) {
++			if (clip.startMs !== end || (clip.sourceStartMs ?? clip.startMs) !== end ||
++				clip.endMs <= end || clip.speed !== 1 || clip.muted) return false;
++			end = clip.endMs;
++		}
++		if (!end || Math.abs(end - info.duration * 1000) > 1) return false;
++	}
++	return true;
++}
++
++function png(canvas: HTMLCanvasElement): Promise<Blob> {
++	return new Promise((resolve, reject) => {
++		canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Missing layer")), "image/png");
++	});
++}
++
++async function buildPlan(session: Session, info: DecodedVideoInfo, count: number,
++	SpriteClass: typeof Sprite, radius: typeof scalePreviewBorderRadius) {
++	const { config: c, browser } = session;
++	const renderer = browser.renderer!;
++	const { scene, geometry, background, motion, shadows } = renderer;
++	const backdrop = background.backgroundSprite?.texture.source.resource;
++	if (!(backdrop instanceof HTMLCanvasElement)) throw new Error("Missing wallpaper");
++	// Layout uses the same sprite transform and masks as normal Pixi export.
++	const placeholder = new SpriteClass();
++	scene.videoSprite = placeholder;
++	try {
++		geometry.updateLayout();
++	} finally {
++		scene.videoSprite = null;
++		placeholder.destroy();
++	}
++	const layout = geometry.layoutCache!;
++	const { x, y, width, height } = layout.maskRect;
++	const layers = shadows.videoShadowLayers.filter(layer => layer.container.visible);
++	const pictures = await Promise.all([png(backdrop), ...layers.map(layer => png(layer.canvas!))]);
++
++	// SurfacePlan v1: nine floats per frame, seven per circle. Drive both
++	// filters and the exact echo drawing code with the regular timeline clock.
++	const poses = new Float32Array(count * 9);
++	const circles: number[] = [];
++	let index = 0;
++	const target: TouchEchoTarget = {
++		circle(cx, cy, r) {
++			return {
++				stroke({ width, color, alpha }) { circles.push(index, cx, cy, r, width, color, alpha); },
++				fill({ color, alpha }) { circles.push(index, cx, cy, r, 0, color, alpha); },
++			};
++		},
++	};
++	const samples = c.cursorTelemetry ?? [];
++	let lastYield = performance.now();
++	for (; index < count; index++) {
++		if (session.cancelled) throw new Error("Export cancelled");
++		const ms = index * 1000 / c.frameRate;
++		scene.cursorOverlay?.update(samples, ms, layout.maskRect, false, false, undefined,
++			{ clips: c.clipRegions, timeMs: ms }, target);
++		if (circles.length > 7 * 200000) throw new Error("Too many touch marks");
++		motion.updateAnimationState(ms, ms);
++		renderer.applyCamera(ms, layout);
++		const camera = scene.cameraContainer!;
++		const move = scene.motionBlurFilter;
++		const zoom = scene.zoomBlurFilter;
++		poses.set([camera.scale.x, camera.x, camera.y, move?.velocity.x ?? 0, move?.velocity.y ?? 0,
++			move?.offset ?? 0, zoom?.strength ?? 0, zoom?.center.x ?? 0, zoom?.center.y ?? 0], index * 9);
++		if (performance.now() - lastYield > 15) {
++			await new Promise(resolve => setTimeout(resolve, 0));
++			lastYield = performance.now();
++		}
++	}
++	const header = new TextEncoder().encode(JSON.stringify({
++		version: 1, width: c.width, height: c.height, fps: c.frameRate, bitrate: Math.round(c.bitrate),
++		sourceWidth: info.width, sourceHeight: info.height, frameCount: count,
++		keyInterval: Math.max(1, session.flow.keyFrameInterval), audio: info.hasAudio,
++		audioDelayUs: Math.trunc((info.embeddedAudioDelaySec ?? 0) * 1e6),
++		mask: [x, y, width, height], radius: radius(width, height, c.borderRadius, c),
++		video: [layout.baseOffset.x, layout.baseOffset.y, info.width * layout.baseScale, info.height * layout.baseScale],
++		shadows: layers.map(layer => [layer.sprite!.x, layer.sprite!.y, layer.canvas!.width, layer.canvas!.height]),
++		lengths: pictures.map(blob => blob.size), circles: circles.length / 7,
++	}));
++	return new Blob([new Uint32Array([header.length]), header, poses, new Float32Array(circles), ...pictures]);
++}
++
++async function uploadPlan(plan: Blob, session: Session) {
++	const api = window.electronAPI;
++	const { streamId } = await api.openExportStream({ extension: "plan" });
++	if (!streamId) throw new Error("Plan stream unavailable");
++	try {
++		const block = 2 * 1024 * 1024;
++		for (let pos = 0; pos < plan.size; pos += block) {
++			if (session.cancelled) throw new Error("Export cancelled");
++			const bytes = new Uint8Array(await plan.slice(pos, pos + block).arrayBuffer());
++			if (!(await api.writeExportStreamChunk(streamId, pos, bytes)).success) throw new Error("Plan write failed");
++		}
++		const result = await api.closeExportStream(streamId);
++		if (!result.success || !result.tempPath) throw new Error("Plan close failed");
++		return result.tempPath;
++	} catch (error) {
++		await api.closeExportStream(streamId, { abort: true });
++		throw error;
++	}
++}
++
++export async function trySurfaceExport(session: Session, info: DecodedVideoInfo, count: number, hasAudio: boolean,
++	SpriteClass: typeof Sprite, radius: typeof scalePreviewBorderRadius, Renderer: typeof FrameRenderer,
++): Promise<ExportResult | null> {
++	const host = (globalThis as { __tapswoopHost?: SurfaceHost }).__tapswoopHost;
++	const { browser, config, metrics, progress } = session;
++	const renderer = browser.renderer!;
++	if (!host?.startSurfaceExport || !host.surfaceExportStatus || count < 1 || count > 216000 ||
++		!supportsSurfaceExport(config, info) || hasAudio !== info.hasAudio || !renderer.canReuseComposite() ||
++		(config.cursorTelemetry?.length && !renderer.scene.cursorOverlay)) return null;
++	let id = "", path = "";
++	const start = performance.now();
++	try {
++		const plan = await buildPlan(session, info, count, SpriteClass, radius);
++		path = await uploadPlan(plan, session);
++		if (session.cancelled) throw new Error("Export cancelled");
++		id = host.startSurfaceExport(config.videoUrl, path);
++		if (!id) throw new Error("Unsupported recording");
++		const began = performance.now();
++		metrics.nativeSessionStartTimeMs = began - start;
++		progress.exportStartTimeMs = progress.lastProgressSampleTimeMs = start;
++		for (;;) {
++			await new Promise(resolve => setTimeout(resolve, 100));
++			const status = JSON.parse(host.surfaceExportStatus(id, session.cancelled));
++			if (status.done) {
++				id = "";
++				if (session.cancelled) {
++					if (status.path) await window.electronAPI.discardExportedTemp(status.path);
++					return { success: false, error: "Export cancelled" };
++				}
++				if (!status.path) throw new Error(status.error || "Surface unavailable");
++				metrics.processedFrameCount = count;
++				metrics.decodeLoopTimeMs = performance.now() - began;
++				metrics.encodeBackend = "mediacodec";
++				metrics.encoderName = status.encoder;
++				metrics.renderBackend = null;
++				metrics.diagnosticEncoder = { api: "mediacodec", codec: "avc", hardwareEncoder: status.encoder };
++				metrics.diagnosticMuxer = "media-muxer";
++				progress.reportFinalizingProgress(count, 99);
++				return { success: true, tempFilePath: status.path, metrics: metrics.buildExportMetrics() };
++			}
++			if (!session.cancelled) progress.reportProgress(status.frame, count);
++		}
++	} catch (error) {
++		if (session.cancelled) return { success: false, error: "Export cancelled" };
++		console.warn("[SurfaceExport] Retrying with WebCodecs", error);
++		// Planning advanced the springs, masks and touch history. Never let
++		// the fallback inherit the final pose of an unsuccessful attempt.
++		renderer.destroy();
++		browser.renderer = new Renderer(renderer.config);
++		await browser.renderer.initialize();
++		progress.reset();
++		return null;
++	} finally {
++		if (id) host.surfaceExportStatus(id, true);
++		if (path) await window.electronAPI.discardExportedTemp(path).catch(() => {});
++	}
++}
 diff --git a/src/lib/exporter/audioEncoder.ts b/src/lib/exporter/audioEncoder.ts
 index 82afbb6..914def2 100644
 --- a/src/lib/exporter/audioEncoder.ts
@@ -199073,17 +199456,64 @@ index 17bb89f..3c0c732 100644
  				return {
  					success: false,
 diff --git a/src/lib/exporter/modernExportPrepare.ts b/src/lib/exporter/modernExportPrepare.ts
-index fdd8395..9a75c5b 100644
+index fdd8395..1932bc2 100644
 --- a/src/lib/exporter/modernExportPrepare.ts
 +++ b/src/lib/exporter/modernExportPrepare.ts
-@@ -1,4 +1,5 @@
+@@ -1,11 +1,15 @@
 -import { isAacAudioEncodingSupported } from "./audioEncoder";
 +import { AudioProcessor, needsFfmpegAudio, resolveAudioClipRegions } from "./audioEncoder";
 +import { androidDisplayName } from "@/lib/appDisplayName";
++import { Sprite } from "pixi.js";
++import { scalePreviewBorderRadius } from "@/components/video-editor/videoPlayback/layoutUtils";
++import { trySurfaceExport } from "./androidSurfaceExport";
  import {
  	getDefaultLightningRenderBackend,
  	shouldPreferNativeAutoBackend,
-@@ -213,6 +214,7 @@ export async function prepareExportAttempt(
+ 	shouldPreferNativeStaticLayoutBeforeBreeze,
+ } from "./backendPolicy";
+ import { requiresClipTimelineRendering } from "./clipTimeline";
+-import { getExportBackpressureProfile } from "./exportTuning";
++import { getExportBackpressureProfile, getWebCodecsKeyFrameInterval } from "./exportTuning";
+ import type { ModernExportAttempt, ModernExportFramePlan } from "./modernExportAttemptTypes";
+ import { getNowMs, NATIVE_EXPORT_ENGINE_NAME } from "./modernExportConstants";
+ import type { ModernExportHooks } from "./modernExportHooks";
+@@ -32,6 +36,7 @@ type Session = Pick<
+ 	ModernExportSession,
+ 	| "backpressureProfile"
+ 	| "browser"
++	| "cancelled"
+ 	| "config"
+ 	| "effectiveDurationSec"
+ 	| "flow"
+@@ -62,6 +67,13 @@ export async function prepareExportAttempt(
+ 			? "webcodecs"
+ 			: (session.config.backendPreference ?? "auto");
+ 	const runtimePlatform = hooks.getRuntimePlatform();
++	const deferAndroidEncoder = Boolean(
++		androidDisplayName &&
++			!control.nativeFailure &&
++			!session.config.forceSoftwareEncoding &&
++			(globalThis as { __tapswoopHost?: { startSurfaceExport?: unknown } }).__tapswoopHost
++				?.startSurfaceExport,
++	);
+ 	let useNativeEncoder = false;
+ 	let triedNativeStaticLayoutWithProbe = false;
+ 	const prefersNativeStaticLayoutBeforeBreeze = shouldPreferNativeStaticLayoutBeforeBreeze(
+@@ -115,6 +127,13 @@ export async function prepareExportAttempt(
+ 			stageStartedAt = getNowMs();
+ 			await hooks.initializeEncoder();
+ 		}
++	} else if (deferAndroidEncoder) {
++		// Avoid opening a second hardware AVC encoder before the surface path
++		// has been tried; initialize WebCodecs only if it falls back.
++		session.flow.keyFrameInterval = getWebCodecsKeyFrameInterval(
++			session.config.frameRate,
++			session.config.encodingMode,
++		);
+ 	} else {
+ 		try {
+ 			const configuredWebCodecsPath = await hooks.initializeEncoder();
+@@ -213,6 +232,7 @@ export async function prepareExportAttempt(
  		useFallbackMediaSource: control.useFallbackMediaSource,
  	});
  	session.sourceVideoInfo = videoInfo;
@@ -199091,7 +199521,7 @@ index fdd8395..9a75c5b 100644
  	session.metrics.metadataLoadTimeMs = getNowMs() - stageStartedAt;
  	const nativeAudioPlan = hooks.buildNativeAudioPlan(videoInfo);
  	const shouldUsePitchPreservingFfmpegAudio =
-@@ -221,10 +223,10 @@ export async function prepareExportAttempt(
+@@ -221,10 +241,10 @@ export async function prepareExportAttempt(
  	const shouldUseFfmpegAudioFallback =
  		!useNativeEncoder &&
  		nativeAudioPlan.audioMode !== "none" &&
@@ -199106,7 +199536,7 @@ index fdd8395..9a75c5b 100644
  	const effectiveDuration = session.browser.streamingDecoder.getEffectiveDuration(
  		session.config.trimRegions,
  		session.config.speedRegions,
-@@ -283,6 +285,7 @@ export async function prepareExportAttempt(
+@@ -283,6 +303,7 @@ export async function prepareExportAttempt(
  	control.inRendererStage = true;
  	session.browser.renderer = new ModernFrameRenderer({
  		timelineEffects: session.config.clipRegions !== undefined,
@@ -199114,7 +199544,20 @@ index fdd8395..9a75c5b 100644
  		width: session.config.width,
  		height: session.config.height,
  		preferredRenderBackend: control.retryWithWebgl
-@@ -354,6 +357,37 @@ export async function prepareExportAttempt(
+@@ -349,11 +370,50 @@ export async function prepareExportAttempt(
+ 
+ 	if (!useNativeEncoder) {
+ 		const hasAudio = nativeAudioPlan.audioMode !== "none";
++		if (androidDisplayName && !shouldUseFfmpegAudioFallback) {
++			const result = await trySurfaceExport(session, videoInfo, totalFrames, hasAudio,
++				Sprite, scalePreviewBorderRadius, ModernFrameRenderer);
++			if (result) return { kind: "complete", result };
++		}
++		if (deferAndroidEncoder) {
++			await hooks.initializeEncoder();
++		}
+ 		session.browser.muxer = new VideoMuxer(
+ 			session.config,
  			hasAudio && !shouldUseFfmpegAudioFallback,
  		);
  		await session.browser.muxer.initialize();
@@ -199278,7 +199721,7 @@ index 012f305..888bae1 100644
  		const renderer = createRenderer();
  		const sceneCanvas = createMockCanvas();
 diff --git a/src/lib/exporter/modernFrameRenderer.ts b/src/lib/exporter/modernFrameRenderer.ts
-index da549a4..e80deb8 100644
+index da549a4..43c48f2 100644
 --- a/src/lib/exporter/modernFrameRenderer.ts
 +++ b/src/lib/exporter/modernFrameRenderer.ts
 @@ -1,4 +1,5 @@
@@ -199436,7 +199879,7 @@ index da549a4..e80deb8 100644
 +
 +	}
 +
-+	private applyCamera(timeMs: number, layoutCache: NonNullable<FrameGeometry["layoutCache"]>) {
++	applyCamera(timeMs: number, layoutCache: NonNullable<FrameGeometry["layoutCache"]>) {
  		applyZoomTransform({
 -			cameraContainer: this.scene.cameraContainer,
 +			cameraContainer: this.scene.cameraContainer!,
@@ -200764,6 +201207,35 @@ index 80b6a07..963a943 100644
  }
  
  export interface VideoDecodeFailureContext {
+diff --git a/src/lib/exporter/types.ts b/src/lib/exporter/types.ts
+index e85b802..24d24e3 100644
+--- a/src/lib/exporter/types.ts
++++ b/src/lib/exporter/types.ts
+@@ -19,7 +19,7 @@ export interface ExportConfig {
+ }
+ 
+ export type ExportRenderBackend = "webgpu" | "webgl";
+-export type ExportEncodeBackend = "ffmpeg" | "webcodecs";
++export type ExportEncodeBackend = "ffmpeg" | "webcodecs" | "mediacodec";
+ export type ExportBackendPreference = "auto" | "webcodecs" | "breeze";
+ export type ExportPipelineModel = "modern" | "legacy";
+ 
+@@ -138,13 +138,13 @@ export interface ExportDiagnosticSnapshot {
+ 				hardwareEncoder: "not-exposed-by-webcodecs";
+ 		  }
+ 		| {
+-				api: "ffmpeg";
++				api: "ffmpeg" | "mediacodec";
+ 				codec: string;
+ 				hardwareEncoder: string;
+ 				hardwareAcceleration?: undefined;
+ 				latencyMode?: undefined;
+ 		  };
+-	muxer?: "ffmpeg-stream-copy" | "ffmpeg-rawvideo" | "mediabunny" | "native-static-layout";
++	muxer?: "ffmpeg-stream-copy" | "ffmpeg-rawvideo" | "mediabunny" | "native-static-layout" | "media-muxer";
+ 	attempts: ExportBackendAttempt[];
+ 	environment: {
+ 		runtimeInfoStatus?: "available" | "unavailable" | "timed-out";
 diff --git a/src/lib/exporter/webcamFrameSource.test.ts b/src/lib/exporter/webcamFrameSource.test.ts
 new file mode 100644
 index 0000000..df92fe4
@@ -202803,10 +203275,10 @@ index 8e28319..ba86967 100644
  	await expect(remove).toHaveCSS("opacity", "1");
 diff --git a/vite.android.config.mjs b/vite.android.config.mjs
 new file mode 100644
-index 0000000..180fe57
+index 0000000..7f85f1e
 --- /dev/null
 +++ b/vite.android.config.mjs
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,94 @@
 +/**
 + * Android renderer build. Upstream's production recorder requires a cloud
 + * session, which this sideloaded offline app cannot obtain. That gate is now
@@ -202819,6 +203291,7 @@ index 0000000..180fe57
 + * PROD=true) are what shipped code must see.
 + */
 +import { fileURLToPath } from "node:url";
++import { patchDemuxWorker } from "./androidDemuxRead.mjs";
 +
 +// The Vite module runner leaves CommonJS's __dirname undefined in the
 +// upstream config. Give it the directory esbuild's default config loader
@@ -202850,6 +203323,14 @@ index 0000000..180fe57
 +		},
 +		plugins: [
 +			...(config.plugins ?? []),
++			{
++				name: "android-media-read-ahead",
++				enforce: "pre",
++				transform(code, id) {
++					if (!id.endsWith("/web-demuxer/dist/web-demuxer.js")) return null;
++					return { code: patchDemuxWorker(code), map: null };
++				},
++			},
 +			{
 +				name: "android-pixi-batch-ownership",
 +				enforce: "pre",

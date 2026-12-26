@@ -100,6 +100,18 @@ class NativeBridge(
     // Direct host surface (NOT electronAPI dispatch — parity stays clean) //
     // ------------------------------------------------------------------ //
 
+    private val surfaceExport by lazy { SurfaceExportJob(worker) }
+
+    @JavascriptInterface
+    fun startSurfaceExport(video: String, plan: String): String {
+        if (closed.get() || video.length > 8192 || plan.length > 1024) return ""
+        return surfaceExport.start(resolveMediaArg(video) ?: return "", plan)
+    }
+
+    @JavascriptInterface
+    fun surfaceExportStatus(id: String, cancel: Boolean): String =
+        surfaceExport.status(id, cancel).toString()
+
     /**
      * Tier 1.1: the durable `localStorage` mirror. The loopback port is
      * ephemeral, so each cold start is a new origin whose `localStorage`
@@ -341,6 +353,7 @@ class NativeBridge(
      */
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        surfaceExport.close()
         activeImportCancel?.set(true)
         authScope.cancel()
         autoCaptions.release()

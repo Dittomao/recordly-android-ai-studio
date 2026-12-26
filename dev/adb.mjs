@@ -41,13 +41,22 @@ class Connection {
         this.buffer = this.buffer.subarray(count);
         return data;
     }
-    async all() {
-        while (!this.ended) {
+    async all(onChunk) {
+        // Drain as we go. Otherwise every socket packet copies the entire
+        // accumulated MP4, making long export checks quadratic.
+        const parts = [];
+        const consume = onChunk ?? (chunk => parts.push(chunk));
+        for (;;) {
             if (this.error) throw this.error;
+            if (this.buffer.length) {
+                const chunk = this.buffer;
+                this.buffer = Buffer.alloc(0);
+                consume(chunk);
+            }
+            if (this.ended) return onChunk ? undefined : Buffer.concat(parts);
             await new Promise(resolve => { this.wake = resolve; });
             this.wake = null;
         }
-        return this.buffer;
     }
     async command(service) {
         const bytes = Buffer.from(service);
@@ -121,11 +130,11 @@ export async function shell(args) {
     } finally { connection.close(); }
 }
 
-export async function execOut(args) {
+export async function execOut(args, onChunk) {
     const connection = await transport();
     try {
         await connection.command(`exec:${args.map(quote).join(' ')}`);
-        return await connection.all();
+        return await connection.all(onChunk);
     } finally { connection.close(); }
 }
 

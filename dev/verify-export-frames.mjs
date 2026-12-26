@@ -19,6 +19,7 @@ assert(moduleName);
 const pressure = process.argv.includes("--pressure");
 const noCache = process.argv.includes("--no-cache");
 const fullHd = process.argv.includes("--full-hd");
+const surfaceFallback = process.argv.includes("--surface-fallback");
 const soak = process.argv.includes("--soak");
 const duration = soak ? 300 : process.argv.includes("--long") ? 20 : 4;
 const sourceRate = soak ? 3 : 12;
@@ -46,12 +47,12 @@ try {
 			(fullHd ? 8e6 : 5e6) * Math.sqrt(Math.max(1, frameRate / 30)) * { fast: 0.5, balanced: 0.8, quality: 1 }[encodingMode],
 			encodingMode === "quality" ? width * height * frameRate * 0.3 : 0,
 		));
-		const result = await page.evaluate(async ({ moduleName, source, pressure, encodingMode, frameRate, width, height, bitrate, noCache, soak }) => {
+		const result = await page.evaluate(async ({ moduleName, source, pressure, encodingMode, frameRate, width, height, bitrate, noCache, soak, surfaceFallback }) => {
 			const { ModernVideoExporter } = await import(`/assets/${moduleName}`);
 			const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(source), c => c.charCodeAt(0))], { type: "video/mp4" }));
 			const api = window.electronAPI;
 			const original = { openExportStream: api.openExportStream, writeExportStreamChunk: api.writeExportStreamChunk,
-				closeExportStream: api.closeExportStream };
+				closeExportStream: api.closeExportStream, discardExportedTemp: api.discardExportedTemp };
 			let bytes = new Uint8Array();
 			let size = 0;
 			const sink = { success: true, streamId: "test", tempPath: "fixture.mp4" };
@@ -67,6 +68,23 @@ try {
 				return { success: true };
 			};
 			api.closeExportStream = async () => ({ ...sink, bytesWritten: size });
+			let plan;
+			if (surfaceFallback) {
+				// Inspect the same binary plan the phone would receive, then force a
+				// device error. The fallback must start at the first camera pose.
+				window.__tapswoopHost.startSurfaceExport = () => {
+					const length = new DataView(bytes.buffer).getUint32(0, true);
+					plan = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length)));
+					const poses = new Float32Array(bytes.buffer.slice(4 + length, 4 + length + plan.frameCount * 36));
+					plan.peak = Math.max(...poses.filter((_, i) => i % 9 === 0));
+					plan.first = poses[0];
+					plan.last = poses.at(-9);
+					size = 0;
+					return "test";
+				};
+				window.__tapswoopHost.surfaceExportStatus = () => '{"done":true,"error":"forced fallback"}';
+				api.discardExportedTemp = async () => ({ success: true });
+			}
 			try {
 				const visits = Array.from({ length: soak ? 15 : 1 }, (_, i) => i * 20_000);
 				const exporter = new ModernVideoExporter({
@@ -109,6 +127,10 @@ try {
 					};
 				}
 				const result = await exporter.export();
+				if (surfaceFallback && (!plan?.circles || plan.frameCount !== result.metrics?.frameCount ||
+					plan.peak < 1.45 || plan.first !== 1 || plan.last !== 1)) {
+					throw Error("Invalid Android export plan " + JSON.stringify(plan));
+				}
 				if (!result.success || !size) throw Error(result.error || "No output");
 				if (browser.renderer || browser.encoder || browser.heldComposite || browser.streamingDecoder || browser.muxer) {
 					throw Error("Export resources still live");
@@ -125,7 +147,7 @@ try {
 				Object.assign(api, original);
 				URL.revokeObjectURL(url);
 			}
-		}, { moduleName, source, pressure, encodingMode, frameRate, width, height, bitrate, noCache, soak });
+		}, { moduleName, source, pressure, encodingMode, frameRate, width, height, bitrate, noCache, soak, surfaceFallback });
 		const { data, ...stats } = result;
 		const output = join(out, `${encodingMode}-${frameRate}${soak ? "-soak" : duration > 4 ? "-long" : ""}${fullHd ? "-fhd" : ""}${pressure ? "-pressure" : ""}${noCache ? "-uncached" : ""}.mp4`);
 		await writeFile(output, Buffer.from(data, "base64"));

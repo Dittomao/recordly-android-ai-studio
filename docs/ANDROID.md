@@ -1718,3 +1718,17 @@ the recent-login Google picker waits for the user.
   arm64-only APK no longer installs on x86_64 emulators; a CSP for
   `TapSwoopServer` needs a WebView harness; the rare single-encoder rotation
   fallback still awaits under `captureLock`.
+
+## Hardware GPU export pipeline (2026-12-27)
+
+- Continuous, unedited SDR H.264/AAC recordings (`<= 1920 px`, no webcam/captions/annotations/trims/speed edits/muted clips/volume changes) now export natively through `SurfaceExportJob.kt`, `SurfacePlan.kt`, `ExportEgl.kt`, `SurfaceCompositor.kt`, `SurfaceTranscoder.kt`, and `SurfaceTranscoderPolicy.kt` (keeping `androidDemuxRead.mjs` buffered 1 MiB reads for the WebCodecs fallback and edited clips).
+- SM8635 codec research (`dev/verification/codec-probe/ll-check/report.md`) showed: `KEY_PRIORITY=1` masked Qualcomm's `vendor.qti-ext-enc-low-latency.enable=1` speedup and capped multi-instance throughput at `~232 fps`; setting `KEY_PRIORITY=0` + `low-latency=1` (API 31+, guarded by `supportedVendorParameters` + configure fallback) raised 1× encoding from `134 → 258 fps` and 2× concurrent encoding to `436 fps` (`3×`/`4×` flatten at `443`/`439 fps`). Quality matched default (`0.999634` SSIM / `56.44 dB` PSNR at 30 Mbps, `183/360` identical frames; identical SPS/PPS and `pc / bt709 / bt709 / bt709`).
+- Correctness fixes included: unblocking real app exports (`mp4ExportRouting.ts` disables desktop `experimentalNativeExport` on Android; `androidSurfaceExport.ts` no longer rejects legacy packaged `experimentalNativeExport: true`), deferring WebCodecs `VideoEncoder` init until fallback (`modernExportPrepare.ts` + `scripts/update-exporter.mjs` with `surfaceExportHooks`), Annex A H.264 High level selection (`1920×1920@60` → Level 5.1), integer `KEY_I_FRAME_INTERVAL`, clamped `KEY_OPERATING_RATE` (`240`), prompt `ExportEgl.latchFrame` cancel polling (50 ms), and clearing `SurfaceExportJob.active` after single-poll cancel teardown.
+- **Nord 5 (`b4ba93a8`, `870×1920`, `60 fps` CFR, H.264 High @ 5.2, `pc / bt709`, exact AAC packet hashes):**
+  - 30 s Quality (`1,800f`, `30 Mbps`, 2-chunk `split=900`): **114.9 s** original (**65.8 s** isolated) → **18.6 s** (`16.5 s` encode, `109 fps`), **0.991009 SSIM** vs stock, true IDR at frame `900`, min seam SSIM `0.9866` (`895–905`).
+  - 30 s Fast (`1,800f`, `5.66 Mbps`, 2-chunk `split=960`): **18.0 s** (`16.1 s` encode, `112 fps`).
+  - 6 s Quality (`360f`, single-chunk): **34.8 s** → **6.4 s** (`4.7 s` encode, `76 fps`); `experimentalNativeExport: true` verified routing to `mediacodec` / `c2.qti.avc.encoder`.
+  - 5-min Quality (`18,000f`, `30 Mbps`, 2-chunk `split=9000`): **115.0 s** (`112.5 s` encode, `160 fps`), `100` keyframes incl. IDR at `9000`, skin `44.8 → 45.8°C`.
+  - Gates: `update-exporter.mjs --check` OK; bridge + demux `63/63`; parity `--strict` `137/208`; `tsc` clean; Vitest `166/166`; JVM `392/392`; `lintDebug` `0` errors / `75` warnings; `verify-export-frames.mjs --surface-fallback` exit `0`; `patches/tapswoop-android.patch` regenerated (UTF-8 LF, reverse-check exit `0`).
+  - Signed release artifacts built (not yet installed over release on Nord 5): see `docs/PLAY-SUBMISSION.md`.
+  - Follow-up headroom if needed: `appendSpool` currently allocates a `ByteArray(size)` per frame (`merge=13.9 s` on 5-min); reusing a scratch buffer and balancing chunk 0's direct muxing cost would trim a few more seconds on multi-minute takes.

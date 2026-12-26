@@ -87,22 +87,21 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX fixes + smaller HUD counter + internal audio with volume scaling, live mic mute, Quick Settings tile, YouTube hydration-tap guard):**
+- **2026-12-27 final artifacts (adds hardware GPU SurfaceTranscoder export with QTI low-latency, priority=0, and GOP-aligned 2-chunk parallel encoding + buffered web-demuxer reads + deferred WebCodecs fallback init):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`23,205,913` bytes, SHA-256
-    `34B7D5A2CE337065E84239CF176C7E3C632349ED47137A0A8A9C3745C7140939`)
+    (`23,264,060` bytes, SHA-256
+    `BD5D2AF66568EFBD75668BF212128ECCBEF9EC9279DE41AEE510040AF1752174`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`26,847,200` bytes, SHA-256
-    `4A5A7788E4C41C1FB150C4794FC69DF4E20EE3A2F9B7AC57975177A125112B91`)
+    (`26,900,196` bytes, SHA-256
+    `BCA50AA492DEE194C01A43806FB6170CD900F09949DACD8423FDBC242A4D5E76`)
   - Built with `.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:bundleRelease -x :app:uploadCrashlyticsMappingFileRelease`
-    (`BUILD SUCCESSFUL`; `384/384` JVM tests, `lintDebug` `0` errors / `70` warnings;
-    bridge `53/53`; strict parity `137/208`; `verify-recorder-ui.mjs` passed;
-    patch reverse-check `exit 0`; `apksigner` v2 and `jarsigner` valid).
-  - Device: signed release APK installed over the previous release on the
-    Nord 5 (`b4ba93a8`, `lastUpdateTime 2026-12-26 21:16:39`). Fixes smooth
-    `STREAM_MUSIC` volume ramping on `AudioPlaybackCapture`, dual-mode jitter
-    buffer/fade-out/thread priority, and `ToggleStateGuard` blocking YouTube
-    `Like`/`Dislike` async hydration phantom taps.
+    (`BUILD SUCCESSFUL in 1m 27s`; `392/392` JVM tests, `lintDebug` `0` errors / `75` warnings;
+    bridge + demux tests `63/63`; strict parity `137/208`; `tsc --noEmit` clean;
+    Vitest `166/166`; `update-exporter.mjs --check` and patch reverse-check `exit 0`;
+    `apksigner` v2 and `jarsigner` valid). Verified on Nord 5 (`b4ba93a8`) via
+    debug package; release APK built and signed, awaiting user install/commit.
+- Supersedes 2026-12-26 artifacts (`app-release.aab` `34B7D5A2…0939` /
+  `app-release.apk` `4A5A7788…2B91`).
 - Signed with the TapSwoop upload key:
   - SHA-1 `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`
   - SHA-256 `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`
