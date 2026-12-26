@@ -737,8 +737,8 @@ object CameraBubble {
         return handle
     }
 
-    /** Stops a segment recorder and rebuilds the session preview-only. */
-    fun stopTrackSegment(handle: TrackHandle) {
+    /** Stops a segment recorder and optionally rebuilds the session preview-only. */
+    fun stopTrackSegment(handle: TrackHandle, reconfigurePreview: Boolean = true) {
         val generation: Long
         val handler: Handler?
         synchronized(lock) {
@@ -775,8 +775,20 @@ object CameraBubble {
                         trackActive = false
                     }
                 }
-                runCatching { configureSession() }
-                    .onFailure { Log.w(TAG, "camera session reconfigure failed", it) }
+                val shouldReconfigure = reconfigurePreview &&
+                    (previewSurface != null || synchronized(lock) { trackActive })
+                if (shouldReconfigure) {
+                    runCatching { configureSession() }
+                        .onFailure { Log.w(TAG, "camera session reconfigure failed", it) }
+                } else {
+                    // Close the session and device cleanly on pause/stop so the
+                    // HAL never keeps a stale session referencing the released
+                    // MediaRecorder surface (OnePlus/Qualcomm rejects reusing
+                    // that device on resume with "Unsupported set of
+                    // inputs/outputs provided"), and the privacy dot turns off
+                    // while paused.
+                    closeCamera()
+                }
                 handle.stopped.countDown()
             }
         }

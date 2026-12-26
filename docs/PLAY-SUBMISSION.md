@@ -15,8 +15,8 @@ Existing installs migrate old preferences, projects and recordings through
 `recordly*` identifiers remain only in those migration paths. The GitHub
 repositories are now `Dittomao/tapswoop-android` and
 `Dittomao/tapswoop-android-ai-studio` (old URLs redirect), and the in-app /
-`hosting/` source links were updated to the new repository. The local
-`hosting/` edits still need a Firebase deploy to refresh the live pages.
+`hosting/` source links were updated to the new repository. `hosting/` edits were redeployed to Firebase Hosting on 2026-12-26 (all 7
+routes verified HTTP 200).
 
 2026-12-26 pre-Play fix pass shipped and deployed: legal/support pages in
 `hosting/` refreshed and **deployed to Firebase Hosting** (developer identity
@@ -87,13 +87,13 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 final artifacts (brand removal + wallpaper replacement):**
+- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX reliability fixes):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`23,184,829` bytes, SHA-256
-    `96BF1B4EF72E0F31BE9CE9B7E0224C25D570E2BB4605198B69FF27AA5B4EFCDE`)
+    (`23,186,574` bytes, SHA-256
+    `CDB42FBC1F4258AA9E3EA69A8DEB16D0E36ACDAF991252117B62D6FC3B01A46E`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`26,826,312` bytes, SHA-256
-    `F9EC9A8E91E7BDC6F2CF459EEAD5E6034127048053E41A2EACD2410BC3791730`)
+    (`26,826,388` bytes, SHA-256
+    `F06450B3A6A004CCE1FFA25F81CA0E3EE61481FCE471C5BF7324E79C30ADF896`)
   - Built with `.\gradlew.bat :app:assembleDebug :app:assembleRelease :app:bundleRelease`
     (`BUILD SUCCESSFUL`); release APK verified signed with the upload
     certificate (CN=TapSwoop; apksigner SHA-256

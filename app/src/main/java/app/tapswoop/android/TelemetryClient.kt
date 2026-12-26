@@ -348,3 +348,40 @@ object TelemetryClient {
     fun currentPausedTotalMs(context: Context? = AppHost.applicationContext()): Long =
         currentPausedTotalMsOrNull(context) ?: 0L
 }
+
+/**
+ * Brief grace window for UI status polling (never used by capture logic).
+ *
+ * OxygenOS/Android can momentarily report `enabled=true, connected=false`
+ * while binding or reconnecting the separate `:telemetry` process on app
+ * launch or resume. Waiting [DISCONNECT_GRACE_MS] before showing the warning
+ * avoids a false flash while still surfacing real disconnects promptly.
+ */
+object TapFocusUiGrace {
+    const val DISCONNECT_GRACE_MS = 3_000L
+
+    @Volatile
+    private var disconnectedSinceMs: Long = -1L
+
+    @Synchronized
+    fun smooth(status: TelemetryStatus, nowMs: Long = SystemClock.uptimeMillis()): TelemetryStatus {
+        if (!status.enabled || status.connected) {
+            disconnectedSinceMs = -1L
+            return status
+        }
+        val since = disconnectedSinceMs
+        if (since < 0L || nowMs < since) {
+            disconnectedSinceMs = nowMs
+            return status.copy(connected = true)
+        }
+        return if (nowMs - since < DISCONNECT_GRACE_MS) {
+            status.copy(connected = true)
+        } else {
+            status
+        }
+    }
+
+    fun reset() {
+        disconnectedSinceMs = -1L
+    }
+}

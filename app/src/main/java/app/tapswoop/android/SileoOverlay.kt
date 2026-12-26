@@ -1188,7 +1188,9 @@ object SileoOverlay {
 
         @JavascriptInterface
         fun tapFocusStatus(): String {
-            val status = TelemetryClient.status(entry.root.context.applicationContext)
+            val status = TapFocusUiGrace.smooth(
+                TelemetryClient.status(entry.root.context.applicationContext),
+            )
             return JSONObject().apply {
                 put("success", true)
                 put("trusted", status.enabled && status.connected)
@@ -1252,6 +1254,7 @@ object SileoOverlay {
                     emitRecorderSync()
                     return@post
                 }
+                val wasExpanded = entry.expanded
                 val request = CaptureSession.requestCameraPermissionNow()
                 if (request == null) {
                     store.mergeRecordingPreference(SettingsStore.KEY_CAMERA_ENABLED, false)
@@ -1292,6 +1295,14 @@ object SileoOverlay {
                                 CameraPermissionNotice.message(rationale),
                                 Toast.LENGTH_LONG,
                             ).show()
+                        }
+                        // If the setup card auto-folded during Android's
+                        // permission dialog, re-open it so the user stays in
+                        // the flow right where they toggled Camera.
+                        if (wasExpanded && !entry.expanded) {
+                            entry.webView?.evaluate(
+                                "window.dispatchEvent(new Event('tapswoop-recorder-open'))",
+                            )
                         }
                     }
                 }

@@ -2191,7 +2191,7 @@ class NativeBridge(
     private fun accessibilityPermissionJson(prompted: Boolean): JSONObject {
         // Bound and enabled is a prerequisite. Only the capture session
         // knows whether an app actually reported any usable taps.
-        val status = TelemetryClient.status(appContext)
+        val status = TapFocusUiGrace.smooth(TelemetryClient.status(appContext))
         AppAnalytics.updateTapFocusStatus(appContext, status.enabled && status.connected)
         return JSONObject().apply {
             put("success", true)

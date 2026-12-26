@@ -312,6 +312,26 @@ object CaptureFailureNotice {
     const val CAMERA_UNAVAILABLE_MESSAGE =
         "Camera unavailable during recording — recording saved without camera video."
 
+    /**
+     * Slow phone HALs (e.g. OnePlus Nord 5) can take ~5 s to reopen the front
+     * camera after resume. A segment stopped by the user within this window
+     * before the recorder started — with no device error — is not a failure.
+     */
+    const val CAMERA_OPEN_GRACE_MS = 8_000L
+
+    fun isBenignUnstartedCameraSegment(
+        stopped: Boolean,
+        failed: Boolean,
+        startedMonoUs: Long,
+        segmentDurationMs: Long,
+        endedByUser: Boolean,
+    ): Boolean =
+        endedByUser &&
+            stopped &&
+            !failed &&
+            startedMonoUs < 0L &&
+            segmentDurationMs in 0L..CAMERA_OPEN_GRACE_MS
+
     fun microphoneNotice(interrupted: Boolean): String? =
         if (interrupted) MICROPHONE_INTERRUPTED_MESSAGE else null
 
@@ -1298,19 +1318,22 @@ class ScreenCaptureService : Service() {
             tapSession = TelemetryClient.stopSession(this)
             runCatching { virtualDisplay?.surface = null }
             pending = requestEndOfPendingSegments(endMonoUs)
-            // The camera is done the moment the last segment ends: stop the
-            // bubble NOW, before the (potentially long) canvas fit /
-            // transcode and joins, instead of holding the camera device open
-            // through finalize. In Mode B this also takes the burned-in
-            // preview off screen at the true end of the take. stop() is
-            // idempotent; the later calls on the success/failure paths are
-            // harmless no-ops.
-            CameraBubble.stop()
+            // In Mode B (or camera off) no track recorder is draining, so take
+            // the burned-in preview off screen right at the end of the take.
+            // In separate-track mode, wait until awaitPendingSegmentOutcomes
+            // finishes so stop() cannot race stopTrackSegment and fail the
+            // final camera segment with "Camera closed" before it flushes.
+            if (!cameraTrackEnabled) {
+                CameraBubble.stop()
+            }
         }
         // Phase 2, outside the lock: wait out the segment drains, then take
         // ownership of the taps before dropping the projection. A failed
         // provider read must not masquerade as a take with no taps.
         awaitPendingSegmentOutcomes(pending)
+        // Every segment's camera recorder has flushed and closed its device;
+        // shut down the camera thread now before any long fit/join work.
+        CameraBubble.stop()
         val taps = if (tapSession == null || tapSession.sampleCount == 0) JSONArray() else {
             // samplesOrNull distinguishes a failed provider read (retry once,
             // then report the mismatch) from a confirmed quiet take.
@@ -1600,7 +1623,9 @@ class ScreenCaptureService : Service() {
         // drops anything past the final frame as before.
         segment.microphone?.requestStop(segment.endedMonoUs)
         segment.cameraTrack?.let { handle ->
-            CameraBubble.stopTrackSegment(handle)
+            // Skip preview reconfiguration when stopping/pausing so the front
+            // camera does not briefly reopen right as the take ends.
+            CameraBubble.stopTrackSegment(handle, reconfigurePreview = !stopping && !paused)
         }
     }
 
@@ -1646,7 +1671,13 @@ class ScreenCaptureService : Service() {
             if (!segment.cameraOutcomeRecorded) {
                 segment.cameraOutcomeRecorded = true
                 val stopped = handle.stopped.await(SEGMENT_DRAIN_TIMEOUT_S, TimeUnit.SECONDS)
-                recordCameraTrackOutcome(segment.index, handle, stopped)
+                recordCameraTrackOutcome(
+                    index = segment.index,
+                    handle = handle,
+                    stopped = stopped,
+                    segmentDurationMs = segment.activeDurationMs(),
+                    endedByUser = stopping || paused,
+                )
             }
         }
     }
@@ -1663,7 +1694,25 @@ class ScreenCaptureService : Service() {
         index: Int,
         handle: CameraBubble.TrackHandle,
         stopped: Boolean,
+        segmentDurationMs: Long = Long.MAX_VALUE,
+        endedByUser: Boolean = false,
     ) {
+        if (
+            CaptureFailureNotice.isBenignUnstartedCameraSegment(
+                stopped = stopped,
+                failed = handle.failed,
+                startedMonoUs = handle.startedMonoUs,
+                segmentDurationMs = segmentDurationMs,
+                endedByUser = endedByUser,
+            )
+        ) {
+            Log.i(
+                TAG,
+                "camera segment $index ended after ${segmentDurationMs}ms before recorder " +
+                    "finished opening; treating as benign stop/pause",
+            )
+            return
+        }
         val reason = when {
             !stopped -> "recorder did not stop within ${SEGMENT_DRAIN_TIMEOUT_S}s"
             handle.failed -> handle.failureReason ?: "camera recorder reported a failure"
@@ -2752,7 +2801,7 @@ class ScreenCaptureService : Service() {
      * was still 3 KB short and ffprobe could not open it. This polls briefly
      * instead of trusting the file length alone.
      */
-    private fun awaitFinalizedCameraFile(file: File, timeoutMs: Long = 3_000L): Boolean {
+    private fun awaitFinalizedCameraFile(file: File, timeoutMs: Long = 10_000L): Boolean {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < deadline) {
             if (file.isFile && file.length() > 0L) {
@@ -3522,11 +3571,19 @@ class ScreenCaptureService : Service() {
             paused -> "Paused"
             else -> "Recording"
         }
+        if (starting) {
+            // Clear any leftover "Recording saved" notification so OxygenOS
+            // never groups the new take's Pause/Stop controls underneath it.
+            runCatching {
+                getSystemService(NotificationManager::class.java)?.cancel(SAVED_NOTIFICATION_ID)
+            }
+        }
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_recording)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setCategory(Notification.CATEGORY_SERVICE)
+            .setGroup(CAPTURE_NOTIFICATION_GROUP)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent())
@@ -3622,6 +3679,7 @@ class ScreenCaptureService : Service() {
             .setSmallIcon(R.drawable.ic_recording)
             .setContentTitle("Recording saved")
             .setContentText(notice ?: file.name)
+            .setGroup(SAVED_NOTIFICATION_GROUP)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent())
         runCatching { manager.notify(SAVED_NOTIFICATION_ID, builder.build()) }
@@ -3672,6 +3730,8 @@ class ScreenCaptureService : Service() {
         private const val LEGACY_CHANNEL_ID = "tapswoop-capture"
         private const val CHANNEL_ID = "tapswoop-capture-controls"
         private const val SAVED_CHANNEL_ID = "tapswoop-saved"
+        private const val CAPTURE_NOTIFICATION_GROUP = "tapswoop-capture-controls"
+        private const val SAVED_NOTIFICATION_GROUP = "tapswoop-saved"
         private const val NOTIFICATION_ID = 0x5245
         private const val SAVED_NOTIFICATION_ID = 0x5246
 

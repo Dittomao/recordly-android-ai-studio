@@ -237,4 +237,81 @@ class CaptureFailureNoticeTest {
         assertTrue(message.contains("Camera permission denied"))
         assertTrue(message.contains("App Settings"))
     }
+
+    // --- benign unstarted camera segment on quick stop/pause ------------- //
+
+    @Test
+    fun benignUnstartedCameraSegmentIgnoredOnlyOnShortUserStop() {
+        assertTrue(
+            CaptureFailureNotice.isBenignUnstartedCameraSegment(
+                stopped = true,
+                failed = false,
+                startedMonoUs = -1L,
+                segmentDurationMs = 4_200L,
+                endedByUser = true,
+            ),
+        )
+        // A real device error always counts.
+        assertFalse(
+            CaptureFailureNotice.isBenignUnstartedCameraSegment(
+                stopped = true,
+                failed = true,
+                startedMonoUs = -1L,
+                segmentDurationMs = 4_200L,
+                endedByUser = true,
+            ),
+        )
+        // A camera that never opened across a long segment always counts.
+        assertFalse(
+            CaptureFailureNotice.isBenignUnstartedCameraSegment(
+                stopped = true,
+                failed = false,
+                startedMonoUs = -1L,
+                segmentDurationMs = CaptureFailureNotice.CAMERA_OPEN_GRACE_MS + 1L,
+                endedByUser = true,
+            ),
+        )
+        // Non-user boundary or timed-out drain always counts.
+        assertFalse(
+            CaptureFailureNotice.isBenignUnstartedCameraSegment(
+                stopped = true,
+                failed = false,
+                startedMonoUs = -1L,
+                segmentDurationMs = 1_000L,
+                endedByUser = false,
+            ),
+        )
+        assertFalse(
+            CaptureFailureNotice.isBenignUnstartedCameraSegment(
+                stopped = false,
+                failed = false,
+                startedMonoUs = -1L,
+                segmentDurationMs = 1_000L,
+                endedByUser = true,
+            ),
+        )
+    }
+
+    // --- Tap focus UI reconnect grace window ----------------------------- //
+
+    @Test
+    fun tapFocusUiGraceSmoothsTransientDropAndReportsRealDisconnect() {
+        TapFocusUiGrace.reset()
+        val dropped = TelemetryStatus(enabled = true, connected = false, activeSession = false)
+        // Transient drop within grace window reports connected.
+        assertTrue(TapFocusUiGrace.smooth(dropped, nowMs = 10_000L).connected)
+        assertTrue(TapFocusUiGrace.smooth(dropped, nowMs = 12_999L).connected)
+        // Persistent disconnect past grace window reports disconnected honestly.
+        assertFalse(TapFocusUiGrace.smooth(dropped, nowMs = 13_000L).connected)
+        // Reconnecting resets the window.
+        val healthy = TelemetryStatus(enabled = true, connected = true, activeSession = false)
+        assertTrue(TapFocusUiGrace.smooth(healthy, nowMs = 14_000L).connected)
+        assertTrue(TapFocusUiGrace.smooth(dropped, nowMs = 15_000L).connected)
+        // Disabled is always reported immediately as disabled/disconnected.
+        val off = TelemetryStatus(enabled = false, connected = false, activeSession = false)
+        val smoothedOff = TapFocusUiGrace.smooth(off, nowMs = 15_100L)
+        assertFalse(smoothedOff.enabled)
+        assertFalse(smoothedOff.connected)
+        TapFocusUiGrace.reset()
+    }
 }
