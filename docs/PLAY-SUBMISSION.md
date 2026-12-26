@@ -87,13 +87,13 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX reliability fixes):**
+- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX fixes + smaller HUD counter):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`23,186,574` bytes, SHA-256
-    `CDB42FBC1F4258AA9E3EA69A8DEB16D0E36ACDAF991252117B62D6FC3B01A46E`)
+    (`23,186,552` bytes, SHA-256
+    `FBBDF6030742A704EEC9D85BFEE5844140061B17B3A3AB57F7D2D620235267EB`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
     (`26,826,388` bytes, SHA-256
-    `F06450B3A6A004CCE1FFA25F81CA0E3EE61481FCE471C5BF7324E79C30ADF896`)
+    `187C85D70CCCBDED328E6F9495E1E70C12A1034AB7968240C46FA91561A5ED15`)
   - Built with `.\gradlew.bat :app:assembleDebug :app:assembleRelease :app:bundleRelease`
     (`BUILD SUCCESSFUL`); release APK verified signed with the upload
     certificate (CN=TapSwoop; apksigner SHA-256

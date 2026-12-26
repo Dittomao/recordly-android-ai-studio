@@ -98,7 +98,9 @@ object SileoOverlay {
 
     /** Compact pill width including horizontal shadow/padding margin. */
     private const val COMPACT_DP = 182
-    private const val HUD_COMPACT_WIDTH_DP = 118
+    private const val HUD_COMPACT_WIDTH_DP = 92
+    private const val HUD_COMPACT_HEIGHT_DP = 48
+    private const val HUD_PILL_HEIGHT_DP = 30
     private const val HUD_PANEL_WIDTH_DP = 268
     private const val HUD_PANEL_HEIGHT_DP = 64
 
@@ -581,7 +583,7 @@ object SileoOverlay {
     private fun createNativeHudHostLocked(app: Context) {
         val wm = app.getSystemService(WindowManager::class.java) ?: return
         val hudWidth = dp(app, HUD_COMPACT_WIDTH_DP)
-        val hudHeight = dp(app, 64)
+        val hudHeight = dp(app, HUD_COMPACT_HEIGHT_DP)
 
         val timer = HalogenTimerView(app).apply {
             isClickable = true
@@ -607,7 +609,7 @@ object SileoOverlay {
                 timer,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(app, 40),
+                    dp(app, HUD_PILL_HEIGHT_DP),
                     Gravity.CENTER,
                 ),
             )
@@ -713,7 +715,7 @@ object SileoOverlay {
         // a separate panel window, so nothing resizes this window during a
         // take (that resize was the source of the expand jump/wiggle).
         val width = dp(context, HUD_COMPACT_WIDTH_DP)
-        val height = dp(context, 64)
+        val height = dp(context, HUD_COMPACT_HEIGHT_DP)
         val margin = dp(context, 8)
         val desiredX = if (entry.windowX == Int.MIN_VALUE) {
             bounds.width / 2 - width / 2
@@ -761,7 +763,7 @@ object SileoOverlay {
         entry.displayInsets = bounds.insets
         val saved = SettingsStore(app).hudCenter() ?: return
         val width = dp(app, HUD_COMPACT_WIDTH_DP)
-        val height = dp(app, 64)
+        val height = dp(app, HUD_COMPACT_HEIGHT_DP)
         // Fractions saved in the other orientation resolve against the
         // current bounds and clamp inside its safe area.
         val start = OverlayBounds.positionForCenterFractions(
@@ -782,7 +784,7 @@ object SileoOverlay {
         val density = app.resources.displayMetrics.density
         entry.root.configureDrag(
             enabled = true,
-            zoneHeightPx = dp(app, 64),
+            zoneHeightPx = dp(app, HUD_COMPACT_HEIGHT_DP),
             slopPx = 10f * density,
             onStart = {
                 // Dragging the pill dismisses the controls panel; it would
