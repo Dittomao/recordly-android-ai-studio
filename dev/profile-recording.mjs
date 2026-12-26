@@ -103,7 +103,7 @@ console.log(JSON.stringify({
 	end: after,
 	displayRenderHz: {
 		internal: renderHz(displayLines.find((line) => line.includes("type INTERNAL"))),
-		capture: renderHz(displayLines.find((line) => line.includes('"recordly-capture"') && line.includes(app))),
+		capture: renderHz(displayLines.find((line) => line.includes('"tapswoop-capture"') && line.includes(app))),
 	},
 	deviceMemoryActivity: {
 		swapPagesIn: end.swapIn - start.swapIn,

@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 import { appProcessId, execOut, forward, shell } from "./adb.mjs";
 
 const pkg = "app.tapswoop.android.debug";
-assert.match(process.env.RECORDLY_DEVICE || "emulator-5554", /^emulator-/, "Use a test emulator");
+assert.match(process.env.TAPSWOOP_DEVICE || "emulator-5554", /^emulator-/, "Use a test emulator");
 const pid = await appProcessId(pkg);
-assert.ok(pid, "Open Recordly on the test emulator first");
+assert.ok(pid, "Open TapSwoop on the test emulator first");
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
 const output = new URL("./verification/android-motion-parity.mp4", import.meta.url);
 try {
@@ -32,7 +32,7 @@ try {
 		let mp4FrameRate = project?.editor?.mp4FrameRate;
 		try {
 			const preferences = JSON.parse(
-				window.localStorage.getItem("recordly.editor.preferences") ?? "{}",
+				window.localStorage.getItem("tapswoop.editor.preferences") ?? "{}",
 			);
 			if (typeof preferences.mp4FrameRate === "number") mp4FrameRate = preferences.mp4FrameRate;
 		} catch { /* keep the project value */ }

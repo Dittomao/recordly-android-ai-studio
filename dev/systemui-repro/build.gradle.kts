@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "app.recordly.systemuirepro"
+    namespace = "app.tapswoop.systemuirepro"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.recordly.systemuirepro"
+        applicationId = "app.tapswoop.systemuirepro"
         minSdk = 34
         targetSdk = 36
         versionCode = 1

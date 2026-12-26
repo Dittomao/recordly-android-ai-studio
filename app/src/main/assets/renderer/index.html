@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/app-icons/recordly-32.png" />
+    <link rel="icon" type="image/png" href="/app-icons/tapswoop-32.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>TapSwoop</title>
     <script>
@@ -32,12 +32,12 @@
         let startupView = new URLSearchParams(location.search).get("startupView");
         try { startupView = window.electronAPI?.getEditorStartupView?.() || startupView; }
         catch { /* Fall back to the explicit destination if the bridge is unavailable. */ }
-        try { if (localStorage.getItem("recordly.open-dashboard")) startupView = "home"; }
+        try { if (localStorage.getItem("tapswoop.open-dashboard")) startupView = "home"; }
         catch { /* Home metadata can still be resolved through the desktop bridge. */ }
         document.documentElement.dataset.startupView = startupView === "home" ? "home" : "editor";
         if (document.documentElement.dataset.startupView === "home" && typeof window.electronAPI?.getAppSetting === "function") {
           try {
-            const seen = window.electronAPI.getAppSetting("recordly.tapswoop.onboarding.v1.seen");
+            const seen = window.electronAPI.getAppSetting("tapswoop.onboarding.v1.seen");
             if (seen !== true && seen !== "true") {
               document.documentElement.dataset.bootOnboarding = "true";
             }
@@ -47,8 +47,8 @@
       if (windowType === "editor" || windowType === "onboarding") {
         let preference = "system";
         try {
-          preference = window.electronAPI?.getAppSetting("recordly.theme") ||
-            localStorage.getItem("recordly.theme") || "system";
+          preference = window.electronAPI?.getAppSetting("tapswoop.theme") ||
+            localStorage.getItem("tapswoop.theme") || "system";
         } catch { /* Use the system theme when persisted settings are unavailable. */ }
         document.documentElement.dataset.theme =
           preference === "dark" ||
@@ -152,10 +152,10 @@
       .loading-preview { container-type: inline-size; }
       .loading-preview-stage { position: relative; container-type: size; display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; min-height: 0; }
       .loading-preview-stage .loading-preview-frame { width: min(100cqw, calc(100cqh * 16 / 9)); height: min(100cqh, calc(100cqw * 9 / 16)); max-width: 100%; flex: none; }
-      .loading-recordly-mark { position: absolute; inset: 0; margin: auto; width: min(64px, 20cqw, 40cqh); height: min(64px, 20cqw, 40cqh); background: var(--foreground, #252527); mask: url('/app-icons/recordly-mark.svg') center / contain no-repeat; -webkit-mask: url('/app-icons/recordly-mark.svg') center / contain no-repeat; animation: loading-recordly-rotate 2.4s linear infinite; pointer-events: none; }
-      html[data-theme="dark"] .loading-recordly-mark { background: var(--foreground, #eeeef0); }
-      @keyframes loading-recordly-rotate { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) { .loading-recordly-mark { animation: none; } }
+      .loading-tapswoop-mark { position: absolute; inset: 0; margin: auto; width: min(64px, 20cqw, 40cqh); height: min(64px, 20cqw, 40cqh); background: var(--foreground, #252527); mask: url('/app-icons/tapswoop-mark.svg') center / contain no-repeat; -webkit-mask: url('/app-icons/tapswoop-mark.svg') center / contain no-repeat; animation: loading-tapswoop-rotate 2.4s linear infinite; pointer-events: none; }
+      html[data-theme="dark"] .loading-tapswoop-mark { background: var(--foreground, #eeeef0); }
+      @keyframes loading-tapswoop-rotate { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .loading-tapswoop-mark { animation: none; } }
       .loading-playback { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; min-height: 56px; flex-shrink: 0; padding: 0 16px; }
       .loading-playback-tools, .loading-playback-center { width: 192px; height: 36px; }
       .loading-playback-volume { width: 36px; height: 36px; justify-self: end; }
@@ -184,12 +184,12 @@
         <div class="boot-body" aria-hidden="true">
           <div class="boot-rail"><i></i><i></i><i></i><i></i></div>
           <div class="boot-settings"><div class="boot-settings-header"><i></i><i></i></div><div class="boot-settings-body"><i></i><div class="boot-background-tabs"><i></i><i></i><i></i><i></i></div><div class="boot-swatches"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="boot-frame-heading"></i><div class="boot-setting-slider"><i></i><i></i></div><div class="boot-setting-slider"><i></i><i></i></div><div class="boot-setting-slider"><i></i><i></i></div></div></div>
-          <div class="boot-preview loading-preview"><div class="boot-preview-tools"><i></i><i></i></div><div class="boot-canvas"><div class="loading-preview-stage"><i class="loading-preview-frame"></i><span class="loading-recordly-mark"></span></div></div><div class="loading-playback"><i class="loading-playback-tools"></i><i class="loading-playback-center"></i><i class="loading-playback-volume"></i></div></div>
+          <div class="boot-preview loading-preview"><div class="boot-preview-tools"><i></i><i></i></div><div class="boot-canvas"><div class="loading-preview-stage"><i class="loading-preview-frame"></i><span class="loading-tapswoop-mark"></span></div></div><div class="loading-playback"><i class="loading-playback-tools"></i><i class="loading-playback-center"></i><i class="loading-playback-volume"></i></div></div>
         </div>
         <div class="boot-timeline" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       </div>
       <div class="boot-shell boot-onboarding" role="status" aria-label="Loading TapSwoop" aria-busy="true">
-        <span class="loading-recordly-mark boot-onboarding-mark" aria-hidden="true"></span>
+        <span class="loading-tapswoop-mark boot-onboarding-mark" aria-hidden="true"></span>
       </div>
       <div class="boot-shell boot-home" role="status" aria-label="Loading home" aria-busy="true">
         <div class="boot-header" aria-hidden="true"><div class="boot-header-start"><i></i><i></i></div><div class="boot-header-end"><i></i><i></i></div></div>

@@ -20,7 +20,7 @@ app/src/main/assets/renderer/
 # Verification artifacts, captured media and logs
 dev/verification/
 dev/*.log
-dev/recordly-screen.png
+dev/tapswoop-screen.png
 
 # Large binary design kit and generated exports
 M3/
@@ -55,16 +55,16 @@ M3/
 # Nested upstream checkout: index the renderer source, Electron/bridge
 # reference, docs, scripts and configs. Skip generated assets, its cloud
 # backend, standalone test fixtures and CI metadata (all external to TapSwoop).
-recordly-upstream/node_modules/
-recordly-upstream/dist/
-recordly-upstream/build/
-recordly-upstream/public/
-recordly-upstream/branding/
-recordly-upstream/icons/
-recordly-upstream/.github/
-recordly-upstream/services/
-recordly-upstream/tests/
-recordly-upstream/src/assets/
+tapswoop-upstream/node_modules/
+tapswoop-upstream/dist/
+tapswoop-upstream/build/
+tapswoop-upstream/public/
+tapswoop-upstream/branding/
+tapswoop-upstream/icons/
+tapswoop-upstream/.github/
+tapswoop-upstream/services/
+tapswoop-upstream/tests/
+tapswoop-upstream/src/assets/
 
 # Local agent harness config (not project code)
 .opencode/

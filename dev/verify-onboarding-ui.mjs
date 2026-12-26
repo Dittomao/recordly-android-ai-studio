@@ -8,12 +8,12 @@ import { join } from "node:path";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = join(root, "dev", "verification", "onboarding");
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const port = Number(process.env.ONBOARDING_TEST_PORT || 4488);
 const origin = `http://127.0.0.1:${port}`;
-const seenKey = "recordly.tapswoop.onboarding.v1.seen";
-const screenConfirmedKey = "recordly.tapswoop.onboarding.v1.screenConfirmed";
-const acquisitionSubmittedKey = "recordly.tapswoop.onboarding.v1.acquisitionSubmitted";
+const seenKey = "tapswoop.onboarding.v1.seen";
+const screenConfirmedKey = "tapswoop.onboarding.v1.screenConfirmed";
+const acquisitionSubmittedKey = "tapswoop.onboarding.v1.acquisitionSubmitted";
 // The packaged discovery grid distinguishes individual channels. The source
 // checkout's older five-option list isn't the UI users see in the APK.
 const acquisitionSources = ["play_store", "google_search", "reddit", "instagram", "whatsapp", "youtube", "x", "friends", "other"];
@@ -27,10 +27,10 @@ const testHost = `
 const api = window.electronAPI;
 const now = Date.now();
 window.__tourTest = { hud: 0, openedSettings: 0, trusted: false, microphone: false, events: [] };
-window.__recordlyHost = {};
+window.__tapswoopHost = {};
 api.getCurrentVideoPath = async () => ({ success: true, path: null });
 api.listProjectFiles = async () => ({ success: true, entries: [{
-  name: "Metro walkthrough", path: "/projects/Metro.recordly", createdAt: now, updatedAt: now,
+  name: "Metro walkthrough", path: "/projects/Metro.tapswoop", createdAt: now, updatedAt: now,
   thumbnailPath: location.origin + "/fixtures/recording-thumbnail.jpg",
   isCurrent: false, isInProjectsDirectory: true,
 }] });
@@ -74,7 +74,7 @@ async function openPage(browser, {
 			}
 			sessionStorage.setItem("onboarding-cleared", "1");
 		}
-		if (themeName) localStorage.setItem("setting:recordly.theme", themeName);
+		if (themeName) localStorage.setItem("setting:tapswoop.theme", themeName);
 	}, { themeName: theme });
 	await page.route(new RegExp(`^https?://(?!127\\.0\\.0\\.1:${port}(?:/|$))`), (route) => {
 		external.add(route.request().url());
@@ -434,8 +434,8 @@ async function assertAcquireBackDestination(destination, label, { selectedSource
 }
 async function startBackPreview(page) {
 	await page.evaluate(() => {
-		window.__recordlyBackPreview.start(1);
-		window.__recordlyBackPreview.progress(0.55);
+		window.__tapswoopBackPreview.start(1);
+		window.__tapswoopBackPreview.progress(0.55);
 	});
 }
 const stageScenes = {
@@ -521,7 +521,7 @@ try {
 				await page.keyboard.press("Escape");
 				await page.waitForTimeout(250);
 				await assertPage(page, tour, 0);
-				assert.equal(await page.evaluate(() => window.__recordlyDismissCutRoomOverlay()), true);
+				assert.equal(await page.evaluate(() => window.__tapswoopDismissCutRoomOverlay()), true);
 				await page.waitForTimeout(150);
 				await assertPage(page, tour, 0);
 				await getStarted.tap();
@@ -543,12 +543,12 @@ try {
 				await assertBackDestination(destination, `${width} acquire Back preview`, { comparePoster: true });
 				await assertPage(page, tour, 1);
 				await page.screenshot({ path: join(out, `tour-back-preview-${width}.png`), animations: "disabled" });
-				await page.evaluate(() => window.__recordlyBackPreview.cancel());
+				await page.evaluate(() => window.__tapswoopBackPreview.cancel());
 				await destination.waitFor({ state: "hidden" });
 				await assertPage(page, tour, 1);
 				await startBackPreview(page);
 				await assertBackDestination(destination, `${width} acquire Back commit`, { comparePoster: true });
-				assert.equal(await page.evaluate(() => window.__recordlyDismissCutRoomOverlay()), true,
+				assert.equal(await page.evaluate(() => window.__tapswoopDismissCutRoomOverlay()), true,
 					"Android Back steps back one tour page");
 				await assertPage(page, tour, 0);
 				await destination.waitFor({ state: "hidden" });
@@ -638,12 +638,12 @@ try {
 				await assertAcquireBackDestination(destination, `${width} Focus Back preview`, { selectedSource: "play_store" });
 				await assertPage(page, tour, 2);
 				await page.screenshot({ path: join(out, `tour-back-preview-acquire-${width}.png`), animations: "disabled" });
-				await page.evaluate(() => window.__recordlyBackPreview.cancel());
+				await page.evaluate(() => window.__tapswoopBackPreview.cancel());
 				await destination.waitFor({ state: "hidden" });
 				await assertPage(page, tour, 2);
 				await startBackPreview(page);
 				await assertAcquireBackDestination(destination, `${width} Focus Back commit`, { selectedSource: "play_store" });
-				assert.equal(await page.evaluate(() => window.__recordlyDismissCutRoomOverlay()), true,
+				assert.equal(await page.evaluate(() => window.__tapswoopDismissCutRoomOverlay()), true,
 					"Android Back steps from Focus to Acquire");
 				await assertPage(page, tour, 1);
 				await destination.waitFor({ state: "hidden" });
@@ -759,7 +759,7 @@ try {
 				assert.equal(await page.locator("[data-tapswoop-onboarding]").count(), 0,
 					"seen tour must not repeat on reload");
 				// The onboarding event replays the tour from page 0 and re-includes Acquire.
-				await page.evaluate(() => window.dispatchEvent(new Event("recordly:tapswoop-onboarding")));
+				await page.evaluate(() => window.dispatchEvent(new Event("tapswoop:tapswoop-onboarding")));
 				await assertPage(page, tour, 0);
 				assert.equal(await tour.getByRole("button", { name: "Skip", exact: true }).count(), 0);
 				await tour.getByRole("button", { name: "Get started", exact: true }).tap();

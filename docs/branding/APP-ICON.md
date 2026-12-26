@@ -90,14 +90,14 @@ corners.
 
 ### In-app mark
 
-`recordly-upstream/public/app-icons/recordly-mark.svg` is the same mark with
+`tapswoop-upstream/public/app-icons/tapswoop-mark.svg` is the same mark with
 its background removed: a tightly framed white alpha mask (background-free)
-consumed by `RecordlyMark` through CSS `mask-image`, so it paints in
+consumed by `TapSwoopMark` through CSS `mask-image`, so it paints in
 `currentColor` — Cut Room's ink token (near-black in light mode, near-white
 in dark mode). It is also masked by the `index.html` boot loader and
 `EditorLoadingSkeleton`. The web favicon
-`recordly-upstream/public/app-icons/recordly-32.png` is the 32 px white-ground
-rounded-square icon. The renderer patch (`patches/recordly-android.patch`)
+`tapswoop-upstream/public/app-icons/tapswoop-32.png` is the 32 px white-ground
+rounded-square icon. The renderer patch (`patches/tapswoop-android.patch`)
 carries these upstream changes. After editing the upstream files, rebuild the
 renderer (`node scripts/build-renderer.mjs`) and regenerate the patch with the
 commands in [`patches/README.md`](../../patches/README.md).
@@ -107,7 +107,7 @@ commands in [`patches/README.md`](../../patches/README.md).
 - **Single source of truth:** the supplied logo image. The canonical geometry
   is the cubic Bézier silhouette shared by `source/ic_launcher_foreground.svg`,
   both Android VectorDrawables, `source/tapswoop-app-icon.svg`, and the
-  tightened `recordly-mark.svg`. Adaptive layers are scaled on the 108 unit
+  tightened `tapswoop-mark.svg`. Adaptive layers are scaled on the 108 unit
   grid so the farthest point is exactly 33 dp from centre; standalone icons
   use the 63.2% square window.
 - **Themed icons:** `ic_launcher_monochrome.xml` carries the whole mark as one
@@ -121,7 +121,7 @@ commands in [`patches/README.md`](../../patches/README.md).
 - **If the artwork changes:** re-trace it, re-render `play-store-icon-512.png`
   and `tapswoop-app-icon-1024.png` from the new image, regenerate the brand
   board, the five legacy mipmap pairs, and mirror the path data into the
-  VectorDrawables and `recordly-mark.svg`; then rebuild the renderer and APK.
+  VectorDrawables and `tapswoop-mark.svg`; then rebuild the renderer and APK.
 
 ## References used during design
 

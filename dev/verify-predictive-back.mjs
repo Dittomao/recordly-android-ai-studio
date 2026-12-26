@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
 import { appProcessId, execOut, forward, shell } from "./adb.mjs";
 
-const serial = process.env.RECORDLY_DEVICE || "emulator-5554";
+const serial = process.env.TAPSWOOP_DEVICE || "emulator-5554";
 assert(
 	process.argv.includes("--phone") || /^emulator-/.test(serial),
 	"Use an emulator, or pass --phone to run the touch gesture on a physical device",
@@ -20,7 +20,7 @@ const motion = async (action, x) => {
 	assert.equal(result.code, 0, result.stderr);
 };
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
 try {
 	const page = browser.contexts().flatMap((context) => context.pages())

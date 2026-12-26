@@ -1,7 +1,7 @@
 # TapSwoop analytics
 
 TapSwoop writes product analytics through Firebase Analytics (Google Analytics 4).
-All reporting code lives in `app/src/main/java/app/recordly/android/AppAnalytics.kt`
+All reporting code lives in `app/src/main/java/app/tapswoop/android/AppAnalytics.kt`
 plus a few renderer events that go through the existing `logAnalyticsEvent` bridge.
 
 ## One stream: TapSwoop
@@ -236,7 +236,7 @@ package). `isolatedProcess` telemetry stays outside Crashlytics.
   run on the next launch, and the handler still chains to the previous
   (Crashlytics) handler.
 - **Verification hooks (debug and release):** launch either package with
-  `am start -n <package>/app.recordly.android.MainActivity --ez tapswoop.nonFatalTest true`
+  `am start -n <package>/app.tapswoop.android.MainActivity --ez tapswoop.nonFatalTest true`
   to record the non-fatal test exception, or `--ez tapswoop.crashTest true` to
   throw `RuntimeException("TapSwoop Crashlytics fatal test crash")` during
   `onCreate`. Relaunch normally afterwards so Crashlytics finalizes/uploads the
@@ -272,12 +272,12 @@ Debug logging (do not ship with the debug property set permanently; set
 `.none.` when done):
 
 ```powershell
-$env:RECORDLY_DEVICE = '<serial>'
+$env:TAPSWOOP_DEVICE = '<serial>'
 node dev/adb.mjs shell setprop debug.firebase.analytics.app app.tapswoop.android.debug
 node dev/adb.mjs shell setprop log.tag.FA VERBOSE
 node dev/adb.mjs shell setprop log.tag.FA-SVC VERBOSE
 node dev/adb.mjs shell logcat -c
-node dev/adb.mjs shell am start -W -n app.tapswoop.android.debug/app.recordly.android.MainActivity
+node dev/adb.mjs shell am start -W -n app.tapswoop.android.debug/app.tapswoop.android.MainActivity
 node dev/adb.mjs shell logcat -d -v brief -s FA FA-SVC
 ```
 

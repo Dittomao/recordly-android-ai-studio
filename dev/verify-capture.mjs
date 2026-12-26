@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { appProcessId, shell, execOut, forward } from './adb.mjs';
 
 const packageName = 'app.tapswoop.android.debug';
-const probePackage = 'app.recordly.systemuirepro';
+const probePackage = 'app.tapswoop.systemuirepro';
 const interrupt = process.argv.includes('--interrupt');
-assert.match(process.env.RECORDLY_DEVICE || 'emulator-5554', /^emulator-/, 'Use a test emulator');
-const { chromium } = createRequire(import.meta.url)('../recordly-upstream/node_modules/playwright');
+assert.match(process.env.TAPSWOOP_DEVICE || 'emulator-5554', /^emulator-/, 'Use a test emulator');
+const { chromium } = createRequire(import.meta.url)('../tapswoop-upstream/node_modules/playwright');
 const outputDir = new URL('./verification/', import.meta.url);
 await mkdir(outputDir, { recursive: true });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -18,8 +18,8 @@ const decode = text => text.replaceAll('&quot;', '"').replaceAll('&amp;', '&')
     .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&apos;', "'");
 
 async function androidNodes() {
-    await shell(['uiautomator', 'dump', '/sdcard/recordly-window.xml']);
-    const xml = (await execOut(['cat', '/sdcard/recordly-window.xml'])).toString();
+    await shell(['uiautomator', 'dump', '/sdcard/tapswoop-window.xml']);
+    const xml = (await execOut(['cat', '/sdcard/tapswoop-window.xml'])).toString();
     return [...xml.matchAll(/<node\b([^>]*)>/g)].map(match =>
         Object.fromEntries([...match[1].matchAll(/([\w:-]+)="([^"]*)"/g)]
             .map(attribute => [attribute[1], decode(attribute[2])])));
@@ -59,7 +59,7 @@ async function notificationAction(page, label, method) {
         await tapText(label);
         return true;
     } catch {
-        // The shade may present the Recordly card collapsed, hiding its action
+        // The shade may present the TapSwoop card collapsed, hiding its action
         // buttons. The bridge is the same control the renderer uses.
         await shell(['cmd', 'statusbar', 'collapse']);
         await page.evaluate(name => window.electronAPI[name](), method);
@@ -82,7 +82,7 @@ async function openHud(page) {
     // When overlay permission is denied, showRecordingHud opens system settings
     // over MainActivity while switching the WebView to hud-overlay; bring the
     // fallback HUD back to the foreground just as a user backing out does.
-    await shell(['am', 'start', '-W', '-n', `${packageName}/app.recordly.android.MainActivity`]);
+    await shell(['am', 'start', '-W', '-n', `${packageName}/app.tapswoop.android.MainActivity`]);
     await delay(500);
     const closeToast = page.getByRole('button', { name: 'Close', exact: true });
     if (await closeToast.count()) await closeToast.click({ timeout: 10_000 });
@@ -151,7 +151,7 @@ async function verifyInterruption(page) {
     await beginTake(page, false);
     await delay(4_000);
     // Only one projection can own the display. A separately consented test
-    // session makes Android (not Recordly) revoke the first session.
+    // session makes Android (not TapSwoop) revoke the first session.
     const probe = await shell(['am', 'start', '-W', '-n', `${probePackage}/.ProbeActivity`]);
     assert.match(probe.stdout, /Status: ok/, probe.stderr || probe.stdout);
     try {
@@ -162,7 +162,7 @@ async function verifyInterruption(page) {
     } finally {
         await shell(['am', 'force-stop', probePackage]);
     }
-    await shell(['am', 'start', '-W', '-n', `${packageName}/app.recordly.android.MainActivity`]);
+    await shell(['am', 'start', '-W', '-n', `${packageName}/app.tapswoop.android.MainActivity`]);
     const recoveredPath = await inspectFinishedTake(page, 'capture-interrupted.log');
     assert.doesNotMatch(await captureLog(), /startForeground failed/,
         'Finalizing the interrupted take tried to start a foreground capture again');
@@ -178,7 +178,7 @@ async function verifyInterruption(page) {
     await writeFile(new URL('capture-retry-hud-after.png', outputDir), await execOut(['screencap', '-p']));
     await beginTake(page, false);
     await delay(3_000);
-    await shell(['am', 'start', '-W', '-n', `${packageName}/app.recordly.android.MainActivity`]);
+    await shell(['am', 'start', '-W', '-n', `${packageName}/app.tapswoop.android.MainActivity`]);
     await page.getByRole('button', { name: 'Stop', exact: true }).click({ timeout: 15_000 });
     const retryPath = await inspectFinishedTake(page, 'capture-interrupted-retry.log');
     assert.notEqual(retryPath, recoveredPath, 'Retry reopened the interrupted take');
@@ -257,7 +257,7 @@ async function verifyMicrophone(page, dialogs) {
 }
 
 const pid = await appProcessId(packageName);
-assert.ok(pid, 'Start Recordly on the emulator first');
+assert.ok(pid, 'Start TapSwoop on the emulator first');
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9222', { timeout: 30_000 });
 const dialogs = [];
@@ -266,13 +266,13 @@ let page = null;
 try {
     // A previous take can leave the task behind Settings or the launcher; a
     // backgrounded WebView cannot receive the Record click.
-    await shell(['am', 'start', '-n', `${packageName}/app.recordly.android.MainActivity`]);
+    await shell(['am', 'start', '-n', `${packageName}/app.tapswoop.android.MainActivity`]);
     await delay(1_000);
     await shell(['cmd', 'statusbar', 'collapse']);
     await delay(500);
     page = browser.contexts().flatMap(context => context.pages())
         .find(page => page.url().startsWith('http://127.0.0.1:'));
-    assert.ok(page, 'Recordly renderer not found');
+    assert.ok(page, 'TapSwoop renderer not found');
     page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.accept(); });
     // A previous failed verification can leave a take running; the HUD then
     // shows Stop/Discard instead of Record. Stop it before opening the HUD.
@@ -290,8 +290,8 @@ try {
         await page?.evaluate(() => window.electronAPI.stopNativeScreenRecording()).catch(() => {});
         await delay(2_000);
         if (/capture started/.test(await captureLog())) {
-            await shell(['am', 'startservice', '-n', `${packageName}/app.recordly.android.ScreenCaptureService`,
-                '-a', 'app.recordly.android.action.STOP_CAPTURE']);
+            await shell(['am', 'startservice', '-n', `${packageName}/app.tapswoop.android.ScreenCaptureService`,
+                '-a', 'app.tapswoop.android.action.STOP_CAPTURE']);
         }
     }
     await browser.close();

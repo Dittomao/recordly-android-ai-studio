@@ -2,9 +2,9 @@ param(
     [string[]]$Tasks = @(':app:assembleDebug'),
     [switch]$Offline,
     # ai-studio branch: committed renderer assets are the source of truth and
-    # there is no recordly-upstream/ checkout in AI Studio. The renderer is
+    # there is no tapswoop-upstream/ checkout in AI Studio. The renderer is
     # rebuilt only on explicit opt-in (-RebuildRenderer or
-    # RECORDLY_REBUILD_RENDERER=1, and only when recordly-upstream exists).
+    # TAPSWOOP_REBUILD_RENDERER=1, and only when tapswoop-upstream exists).
     [switch]$RebuildRenderer
 )
 
@@ -39,12 +39,12 @@ $androidUserRoot = Join-Path $androidRoot '.android-home'
 New-Item -ItemType Directory -Path $androidUserRoot -Force | Out-Null
 
 # ai-studio branch: the renderer assets are committed; never auto-rebuild
-# them (recordly-upstream/ does not exist in AI Studio, so a triggered
+# them (tapswoop-upstream/ does not exist in AI Studio, so a triggered
 # rebuild would fail the build). Rebuild only when explicitly opted in via
-# -RebuildRenderer / RECORDLY_REBUILD_RENDERER=1 AND recordly-upstream/src
+# -RebuildRenderer / TAPSWOOP_REBUILD_RENDERER=1 AND tapswoop-upstream/src
 # exists. Plain gradlew builds never invoke node or upstream at all.
-$allowRendererRebuild = ($RebuildRenderer -or $env:RECORDLY_REBUILD_RENDERER -eq '1') -and
-    (Test-Path -LiteralPath (Join-Path $projectRoot 'recordly-upstream\src'))
+$allowRendererRebuild = ($RebuildRenderer -or $env:TAPSWOOP_REBUILD_RENDERER -eq '1') -and
+    (Test-Path -LiteralPath (Join-Path $projectRoot 'tapswoop-upstream\src'))
 $rendererIndex = Join-Path $androidRoot 'app\src\main\assets\renderer\index.html'
 $rendererAssets = Join-Path $androidRoot 'app\src\main\assets\renderer'
 $bridgeSource = Join-Path $projectRoot 'bridge\bridge.js'
@@ -55,7 +55,7 @@ $needsRenderer = $allowRendererRebuild -and (-not (Test-Path -LiteralPath $rende
     -not (Test-Path -LiteralPath $bridgeAsset) -or -not (Test-Path -LiteralPath $androidBridgeAsset))
 if ($allowRendererRebuild -and -not $needsRenderer -and (Test-Path -LiteralPath $rendererIndex)) {
     $rendererTime = (Get-Item -LiteralPath $rendererIndex).LastWriteTimeUtc
-    $sourceRoot = Join-Path $projectRoot 'recordly-upstream\src'
+    $sourceRoot = Join-Path $projectRoot 'tapswoop-upstream\src'
     if (Test-Path -LiteralPath $sourceRoot) {
         $newestSource = Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
@@ -65,8 +65,8 @@ if ($allowRendererRebuild -and -not $needsRenderer -and (Test-Path -LiteralPath 
         $bridgeSource
         $androidBridgeSource
         (Join-Path $projectRoot 'scripts\build-renderer.mjs')
-        (Join-Path $projectRoot 'recordly-upstream\index.html')
-        (Join-Path $projectRoot 'recordly-upstream\vite.android.config.mjs')
+        (Join-Path $projectRoot 'tapswoop-upstream\index.html')
+        (Join-Path $projectRoot 'tapswoop-upstream\vite.android.config.mjs')
         (Join-Path $androidRoot 'app\src\main\res\values\strings.xml')
     )
     foreach ($source in $rendererInputs) {
@@ -142,7 +142,7 @@ foreach ($target in $packageTargets) {
 
 $signingRoot = Join-Path $androidRoot '.build-signing'
 New-Item -ItemType Directory -Path $signingRoot -Force | Out-Null
-$debugKey = Join-Path $signingRoot 'recordly-debug.keystore'
+$debugKey = Join-Path $signingRoot 'tapswoop-debug.keystore'
 $existingDebugKey = Join-Path $userRoot '.android\debug.keystore'
 if (-not (Test-Path -LiteralPath $debugKey)) {
     if (Test-Path -LiteralPath $existingDebugKey) {
@@ -180,7 +180,7 @@ try {
     $arguments = @($Tasks) + @(
         '--console=plain', '--no-daemon', '--no-problems-report',
         '-Pkotlin.compiler.execution.strategy=in-process',
-        "-PrecordlyDebugKeystore=$debugKey"
+        "-PtapswoopDebugKeystore=$debugKey"
     )
     if ($Offline) { $arguments += '--offline' }
     Push-Location $androidRoot

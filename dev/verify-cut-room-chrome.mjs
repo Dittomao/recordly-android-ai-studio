@@ -13,13 +13,13 @@ const pid = await appProcessId(pkg);
 assert(pid, "Open TapSwoop Home on the selected device first");
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
 await mkdir(out, { recursive: true });
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
 
 async function screenshot(label) {
 	const png = await execOut(["screencap", "-p"]);
 	assert.equal(png.toString("ascii", 12, 16), "IHDR");
-	const path = join(out, `${process.env.RECORDLY_DEVICE || "emulator-5554"}-${label}.png`);
+	const path = join(out, `${process.env.TAPSWOOP_DEVICE || "emulator-5554"}-${label}.png`);
 	await writeFile(path, png);
 	return { path, width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 }

@@ -41,4 +41,4 @@
     android:canRetrieveWindowContent="true"
     android:description="@string/telemetry_service_description"
     android:notificationTimeout="0"
-    android:settingsActivity="app.recordly.android.MainActivity" />
+    android:settingsActivity="app.tapswoop.android.MainActivity" />

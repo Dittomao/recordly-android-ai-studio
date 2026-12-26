@@ -31,7 +31,7 @@ During an Android screen recording, `SileoOverlay` destroys the `recorder.html`
 setup `WebView` and mounts `HalogenTimerView` natively inside the system
 overlay window (40dp pill height, 30 fps `Choreographer` cadence matching the
 36-step / 1200 ms wave). `HalogenDots` in `recorder.html`
-(`recordly-upstream/src/components/launch/RecorderSetup.tsx`) retains the same
+(`tapswoop-upstream/src/components/launch/RecorderSetup.tsx`) retains the same
 36-step Web Animations implementation for web/UI verifier coverage. Pause
 freezes both the dot wave and elapsed timer; reduced motion holds the dots
 still while elapsed time continues.
@@ -62,7 +62,7 @@ timer.elapsedMs = 65_000L   // or drive it from your own clock; the wave
 
 ```xml
 <!-- XML (attrs are defined in res/values/attrs.xml) -->
-<app.recordly.android.HalogenTimerView
+<app.tapswoop.android.HalogenTimerView
     android:layout_width="wrap_content"
     android:layout_height="56dp"
     app:halogenElapsedMs="0"
@@ -84,7 +84,7 @@ simulated recording clock (`elapsedMs` pushed on a tick, with
 pause/resume/stop), and the same component at 44dp/72dp with preset times:
 
 ```bash
-adb shell am start -n app.tapswoop.android.debug/app.recordly.android.HalogenTimerExampleActivity
+adb shell am start -n app.tapswoop.android.debug/app.tapswoop.android.HalogenTimerExampleActivity
 ```
 
 ## Compose port

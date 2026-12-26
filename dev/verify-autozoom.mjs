@@ -17,14 +17,14 @@ import { createRequire } from "node:module";
 import { appProcessId, shell, execOut, forward } from "./adb.mjs";
 
 const packageName = "app.tapswoop.android.debug";
-const serviceName = `${packageName}/app.recordly.android.TelemetryAccessibilityService`;
+const serviceName = `${packageName}/app.tapswoop.android.TelemetryAccessibilityService`;
 const reportOnly = process.argv.includes("--report");
 const rapid = process.argv.includes("--rapid");
 const apps = process.argv.includes("--apps");
 const rebind = process.argv.includes("--rebind");
 assert.ok(!rebind || apps, "--rebind needs --apps");
-assert.match(process.env.RECORDLY_DEVICE || "emulator-5554", /^emulator-/, "Use a test emulator");
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+assert.match(process.env.TAPSWOOP_DEVICE || "emulator-5554", /^emulator-/, "Use a test emulator");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const outputDir = new URL("./verification/", import.meta.url);
 await mkdir(outputDir, { recursive: true });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -40,10 +40,10 @@ async function androidNodes() {
 	let lastError;
 	for (let attempt = 0; attempt < 5; attempt++) {
 		try {
-			await shell(["rm", "-f", "/sdcard/recordly-window.xml"]);
-			const dump = await shell(["uiautomator", "dump", "/sdcard/recordly-window.xml"]);
+			await shell(["rm", "-f", "/sdcard/tapswoop-window.xml"]);
+			const dump = await shell(["uiautomator", "dump", "/sdcard/tapswoop-window.xml"]);
 			if (dump.code === 0) {
-				const xml = (await execOut(["cat", "/sdcard/recordly-window.xml"])).toString();
+				const xml = (await execOut(["cat", "/sdcard/tapswoop-window.xml"])).toString();
 				if (xml.includes("<hierarchy")) {
 					return [...xml.matchAll(/<node\b([^>]*)>/g)].map((match) =>
 						Object.fromEntries(
@@ -142,7 +142,7 @@ async function waitForLog(pattern, timeout = 20_000) {
 
 async function stopRecording(page, usedSileo = false) {
 	await shell(["cmd", "statusbar", "collapse"]);
-	await shell(["am", "start", "-W", "-n", `${packageName}/app.recordly.android.MainActivity`]);
+	await shell(["am", "start", "-W", "-n", `${packageName}/app.tapswoop.android.MainActivity`]);
 	if (usedSileo) {
 		await page.evaluate(() => window.electronAPI.stopNativeScreenRecording());
 	} else {
@@ -191,7 +191,7 @@ if (rapid) {
 		for (let i = 0; i < 6; i++) await tapNode(backspace);
 	}
 }
-await shell(["am", "start", "-n", `${packageName}/app.recordly.android.MainActivity`]);
+await shell(["am", "start", "-n", `${packageName}/app.tapswoop.android.MainActivity`]);
 await delay(2_000);
 let pid = "";
 for (let attempt = 0; attempt < 20; attempt++) {
@@ -199,7 +199,7 @@ for (let attempt = 0; attempt < 20; attempt++) {
 	if (pid) break;
 	await delay(500);
 }
-assert.ok(pid, "Could not start Recordly on the emulator");
+assert.ok(pid, "Could not start TapSwoop on the emulator");
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
 let browser;
 for (let attempt = 0; attempt < 5; attempt++) {
@@ -211,7 +211,7 @@ for (let attempt = 0; attempt < 5; attempt++) {
 		await delay(2_000);
 	}
 }
-assert.ok(browser, "Could not connect to the Recordly WebView");
+assert.ok(browser, "Could not connect to the TapSwoop WebView");
 let completed = false;
 let page = null;
 try {
@@ -220,7 +220,7 @@ try {
 		.contexts()
 		.flatMap((context) => context.pages())
 		.find((candidate) => candidate.url().startsWith("http://127.0.0.1:"));
-	assert.ok(page, "Recordly renderer not found");
+	assert.ok(page, "TapSwoop renderer not found");
 	let recorderPage = browser
 		.contexts()
 		.flatMap((context) => context.pages())
@@ -257,7 +257,7 @@ try {
 				usedSileo = true;
 				break;
 			}
-			await shell(["am", "start", "-W", "-n", `${packageName}/app.recordly.android.MainActivity`]);
+			await shell(["am", "start", "-W", "-n", `${packageName}/app.tapswoop.android.MainActivity`]);
 			await delay(800);
 			page = browser
 				.contexts()

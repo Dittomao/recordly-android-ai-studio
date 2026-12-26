@@ -51,7 +51,7 @@ fun debugFirebaseApplicationId(): String =
     localProp("tapswoop.firebaseApplicationIdDebug").ifBlank { localProp("tapswoop.firebaseApplicationId") }
 
 android {
-    namespace = "app.recordly.android"
+    namespace = "app.tapswoop.android"
     // compileSdk and targetSdk are both 36 (Android 16): Google Play requires
     // new phone apps to target API 36. Android 16 behavior changes (edge-to-edge
     // enforcement, predictive back by default, large-screen orientation/resize
@@ -95,9 +95,9 @@ android {
     }
 
     // Signing fallback chain (no local.properties required in AI Studio):
-    // -PrecordlyDebugKeystore property -> ${rootDir}/debug.keystore if it
+    // -PtapswoopDebugKeystore property -> ${rootDir}/debug.keystore if it
     // exists -> AGP default debug signing (no-op when neither is set).
-    val customDebugKeystore = providers.gradleProperty("recordlyDebugKeystore").orNull?.let { file(it) }
+    val customDebugKeystore = providers.gradleProperty("tapswoopDebugKeystore").orNull?.let { file(it) }
         ?: rootDir.resolve("debug.keystore").takeIf { it.exists() }
     if (customDebugKeystore != null) {
         signingConfigs.getByName("debug").apply {

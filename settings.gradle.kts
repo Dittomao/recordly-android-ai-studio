@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RecordlyAndroid"
+rootProject.name = "TapSwoopAndroid"
 include(":app")

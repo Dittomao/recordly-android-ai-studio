@@ -70,7 +70,7 @@
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Recordly">
+        android:theme="@style/Theme.TapSwoop">
 
         <activity
             android:name=".MainActivity"

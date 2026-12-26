@@ -1,8 +1,8 @@
 /** Android UI inspection and taps for the isolated test emulator. */
 import { shell, execOut } from './adb.mjs';
 
-await shell(['uiautomator', 'dump', '/sdcard/recordly-window.xml']);
-const xml = (await execOut(['cat', '/sdcard/recordly-window.xml'])).toString();
+await shell(['uiautomator', 'dump', '/sdcard/tapswoop-window.xml']);
+const xml = (await execOut(['cat', '/sdcard/tapswoop-window.xml'])).toString();
 const decode = text => text.replaceAll('&quot;', '"').replaceAll('&amp;', '&')
     .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&apos;', "'");
 const nodes = [...xml.matchAll(/<node\b([^>]*)>/g)].map(match =>

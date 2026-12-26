@@ -46,7 +46,7 @@ target/
 
 # Nested upstream repository: it has its own .git and stays independent.
 # Ignoring it prevents git from recording it as a broken submodule entry.
-recordly-upstream/
+tapswoop-upstream/
 
 # Generated renderer bundle is committed on the ai-studio branch under
 # app/src/main/assets/renderer/ (refresh on a laptop with
@@ -58,7 +58,7 @@ recordly-upstream/
 # Local verification media and logs. Regenerate with dev/verify-*.mjs.
 dev/verification/
 dev/*.log
-dev/recordly-screen.png
+dev/tapswoop-screen.png
 
 # One-off session export and root-level test recording.
 /2026-*-this-session-*.txt

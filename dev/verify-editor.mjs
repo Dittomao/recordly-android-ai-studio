@@ -19,10 +19,10 @@ import { appProcessId, shell, forward } from "./adb.mjs";
 
 const packageName = "app.tapswoop.android.debug";
 const require = createRequire(import.meta.url);
-const { chromium } = require("../recordly-upstream/node_modules/playwright");
+const { chromium } = require("../tapswoop-upstream/node_modules/playwright");
 
 const pid = await appProcessId(packageName);
-assert.ok(pid, "Start Recordly on the emulator first");
+assert.ok(pid, "Start TapSwoop on the emulator first");
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 10_000 });
 try {
@@ -30,7 +30,7 @@ try {
 		.contexts()
 		.flatMap(context => context.pages())
 		.find(candidate => candidate.url().startsWith("http://127.0.0.1:"));
-	assert.ok(page, "Recordly renderer not found");
+	assert.ok(page, "TapSwoop renderer not found");
 
 	const result = await page.evaluate(async () => {
 		const api = window.electronAPI;
@@ -88,7 +88,7 @@ try {
 			recordingCount: entries.length,
 			imported,
 			wallpaper,
-			methods: window.__recordlyBridge?.methods.length,
+			methods: window.__tapswoopBridge?.methods.length,
 		};
 	});
 

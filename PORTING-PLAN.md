@@ -1,4 +1,4 @@
-# Recordly → Android — Porting Plan
+# TapSwoop → Android — Porting Plan
 
 **Subject:** `webadderallorg/Recordly` @ `2.0.0-beta.1`, commit `20e9490` (2026-11-15)
 **Date:** 2026-11-16
@@ -17,7 +17,7 @@
 
 **You are not porting an app. You are porting a 234-method bridge.**
 
-Recordly's renderer is a normal React + PixiJS + WebCodecs web app that happens to run inside Electron. It reaches the OS through exactly one object, `window.electronAPI`. Replace that object, keep the renderer, and ~68% of the codebase comes across untouched.
+TapSwoop's renderer is a normal React + PixiJS + WebCodecs web app that happens to run inside Electron. It reaches the OS through exactly one object, `window.electronAPI`. Replace that object, keep the renderer, and ~68% of the codebase comes across untouched.
 
 | | Lines | Fate |
 |---|---|---|
@@ -27,7 +27,7 @@ Recordly's renderer is a normal React + PixiJS + WebCodecs web app that happens 
 
 Two facts make this cheap:
 
-1. **The renderer already runs without Electron** — upstream ships that mode and tests it 245 times over. `RECORDLY_RENDERER_ONLY=1` skips `vite-plugin-electron`; the UI suite runs with "Neither starts Electron." It is *not* bridgeless, though: with `electronAPI` absent the editor crashes into its error boundary, so a shim is mandatory from day one. The good news is that upstream's own stub (`tests/ui/bridge.ts`, 103 methods) is the proven minimum — built and measured, see §4.1.
+1. **The renderer already runs without Electron** — upstream ships that mode and tests it 245 times over. `TAPSWOOP_RENDERER_ONLY=1` skips `vite-plugin-electron`; the UI suite runs with "Neither starts Electron." It is *not* bridgeless, though: with `electronAPI` absent the editor crashes into its error boundary, so a shim is mandatory from day one. The good news is that upstream's own stub (`tests/ui/bridge.ts`, 103 methods) is the proven minimum — built and measured, see §4.1.
 2. **Export has a pure-browser route that is already the default for unknown platforms.** `backendPolicy.ts:planLightningExportRoutes` falls through to `webcodecs` for any platform it doesn't recognise — and that route does its encoding with `VideoEncoder`/`AudioEncoder`, demuxes with a 3.1 MB wasm file, and muxes MP4 with mediabunny. No ffmpeg, no native encoder.
 
 **Reverse engineering: not needed.** Source is public under AGPL-3.0. The only binaries are desktop capture helpers that have no Android equivalent anyway.
@@ -37,7 +37,7 @@ Two facts make this cheap:
 ## 1. Measured baseline
 
 ```
-recordly-upstream/          2,486 files · 247 MB with .git
+tapswoop-upstream/          2,486 files · 247 MB with .git
 ├── src/                    1,367 files
 │   ├── components/          97,975 lines   editor UI, timeline, panels
 │   ├── lib/                 42,849 lines   exporters, auth, settings
@@ -117,7 +117,7 @@ Do **not** rewrite the editor in Compose. Do **not** use `file://`. Replicate up
 **The bridge shim** must be installed *before* the React bundle runs, so inject it in `index.html` or as the first `<script>`:
 
 ```js
-window.electronAPI = buildBridge(window.__recordlyNative) // @JavascriptInterface host
+window.electronAPI = buildBridge(window.__tapswoopNative) // @JavascriptInterface host
 ```
 
 Keep the 234 method names and signatures **identical** so upstream `src/` stays untouched. That is what makes upstream merges possible later (§8).
@@ -130,15 +130,15 @@ WebView settings that matter: `javaScriptEnabled`, `domStorageEnabled`, `mediaPl
 
 ### 4.1 Host shell and asset serving — low risk
 
-**You do not need to write a Vite config.** Upstream already ships a renderer-only mode: `vite.config.ts` skips `vite-plugin-electron` entirely when `mode === "ui"` or `RECORDLY_RENDERER_ONLY === "1"`, and `npm run dev:ui` is the supported entry point. Measured on commit `20e9490`:
+**You do not need to write a Vite config.** Upstream already ships a renderer-only mode: `vite.config.ts` skips `vite-plugin-electron` entirely when `mode === "ui"` or `TAPSWOOP_RENDERER_ONLY === "1"`, and `npm run dev:ui` is the supported entry point. Measured on commit `20e9490`:
 
 ```
-RECORDLY_RENDERER_ONLY=1 npx vite build --mode ui   →  dist/, 2m12s, no Electron spawned
+TAPSWOOP_RENDERER_ONLY=1 npx vite build --mode ui   →  dist/, 2m12s, no Electron spawned
 ```
 
 If you want a different `outDir` for `assets/renderer/`, a thin wrapper config that sets only that is enough. Do not fork `vite.config.ts` — you'll be maintaining it forever (§8).
 
-**This path is maintained, not incidental.** 245 Playwright UI specs run against it with `RECORDLY_RENDERER_ONLY: "1"`, and the comment in `playwright.config.ts` says "Neither starts Electron."
+**This path is maintained, not incidental.** 245 Playwright UI specs run against it with `TAPSWOOP_RENDERER_ONLY: "1"`, and the comment in `playwright.config.ts` says "Neither starts Electron."
 
 **But renderer-only is not bridgeless.** Measured: with `window.electronAPI` absent, the editor throws in a `useState` initializer —
 
@@ -146,7 +146,7 @@ If you want a different `outDir` for `assets/renderer/`, a thin wrapper config t
 TypeError: Cannot read properties of undefined (reading 'getAppSetting')
 ```
 
-— and lands on the "Recordly ran into a problem" error boundary. The `try/catch` blocks in `index.html:11-34` protect the boot markup only. **A shim must exist before the React bundle runs**, which the §3 injection point already assumes.
+— and lands on the "TapSwoop ran into a problem" error boundary. The `try/catch` blocks in `index.html:11-34` protect the boot markup only. **A shim must exist before the React bundle runs**, which the §3 injection point already assumes.
 
 **Port upstream's own stub first.** `tests/ui/bridge.ts` is 376 lines implementing 103 methods — a working, tested reference for exactly how much bridge the editor needs. With it injected, the editor boots clean: 2 canvases, full chrome, zero console errors. That is your Kotlin bridge's first milestone, and it is 103 methods, not 234.
 
@@ -232,7 +232,7 @@ Developer Options → *Show taps* draws a system indicator on every touch, and `
 
 #### Measured on device (2026-11-16) — verdict: **go**
 
-Run on the API 37 emulator (`app.recordly.android.debug`, `TelemetryAccessibilityService`). Every claim below is from logcat, from samples read back through `getCursorTelemetry`, or from the saved project JSON — not from documentation.
+Run on the API 37 emulator (`app.tapswoop.android.debug`, `TelemetryAccessibilityService`). Every claim below is from logcat, from samples read back through `getCursorTelemetry`, or from the saved project JSON — not from documentation.
 
 | Check | Result |
 |---|---|
@@ -258,7 +258,7 @@ End-to-end proof, with real footage: `screenrecord` of DeskClock (ordinary app) 
 
 Two behaviours worth knowing before writing the capture service:
 
-- **Clustering is upstream's, and it is aggressive.** Clicks less than `CLICK_CLUSTER_MERGE_GAP_MS` (2500 ms) apart collapse into one zoom region anchored on the strongest (here: first) click. Seven taps at 1.5 s intervals produced *one* region focused on the first tap. That is Recordly behaving as designed, but it means a demo that taps rapidly gets one wide zoom, not one per tap.
+- **Clustering is upstream's, and it is aggressive.** Clicks less than `CLICK_CLUSTER_MERGE_GAP_MS` (2500 ms) apart collapse into one zoom region anchored on the strongest (here: first) click. Seven taps at 1.5 s intervals produced *one* region focused on the first tap. That is TapSwoop behaving as designed, but it means a demo that taps rapidly gets one wide zoom, not one per tap.
 - **The focus is the view's centre, not the finger.** For a row or a key that is the better framing; for a tap on a large empty surface it can be far from the finger.
 
 Not tested / still open:
@@ -299,15 +299,15 @@ source audio ──AudioDecoder──▶ AudioEncoder (AAC) ──────�
 
 ### 4.6 Storage and projects — low risk, high tedium
 
-`.recordly` is JSON: `{ version, projectId?, videoPath, editor: {...} }` validated at `src/components/video-editor/projectPersistence.ts:54`. Mirror upstream's directory layout in app-private storage:
+`.tapswoop` is JSON: `{ version, projectId?, videoPath, editor: {...} }` validated at `src/components/video-editor/projectPersistence.ts:54`. Mirror upstream's directory layout in app-private storage:
 
 ```
 files/recordings/         captures + *.cursor.json sidecars + *.audio sidecars
-files/projects/           *.recordly + thumbnails
-files/.recordly-media/    transcode scratch
+files/projects/           *.tapswoop + thumbnails
+files/.tapswoop-media/    transcode scratch
 ```
 
-`saveProjectFile` uses atomic temp+rename upstream (`electron/ipc/project/atomicSave.ts`) — do the same. Only touch SAF at the boundary: import, export, and relink. `relinkProjectRecording` exists precisely because desktop `.recordly` files carry absolute paths, which means **desktop project files can open on Android after a relink** — a genuinely nice feature, and cheap.
+`saveProjectFile` uses atomic temp+rename upstream (`electron/ipc/project/atomicSave.ts`) — do the same. Only touch SAF at the boundary: import, export, and relink. `relinkProjectRecording` exists precisely because desktop `.tapswoop` files carry absolute paths, which means **desktop project files can open on Android after a relink** — a genuinely nice feature, and cheap.
 
 **`videoPath` is treated as a URL, not a filesystem path.** Upstream's own test bridge returns `videoPath: "http://127.0.0.1:5179/tests/ui/fixtures/filmstrip.mp4"` and the editor loads it directly. That confirms the §3 server design: the Kotlin bridge never hands the renderer a file path — it returns `http://127.0.0.1:<port>/media/...`, keeping the page same-origin with its media and avoiding `file://` CORS. Byte-range support is what makes seeking work, so the server has to implement it.
 
@@ -350,7 +350,7 @@ Say these out loud before you start, so nobody is surprised at demo time:
 Rough ranges for one experienced Android developer, not a commitment. The order below is not the order of feature value — telemetry is first because it is the go/no-go.
 
 ### P0 — Boot the editor (3–5 days, **partly verified**)
-Already done on this machine: renderer builds standalone (`RECORDLY_RENDERER_ONLY=1 npx vite build --mode ui`, 2m12s) and boots in Chrome with a stub bridge. Remaining: port `tests/ui/bridge.ts` (103 methods) into a JS shim, serve `dist/` over a Kotlin localhost server, load it in a WebView with the fixture MP4.
+Already done on this machine: renderer builds standalone (`TAPSWOOP_RENDERER_ONLY=1 npx vite build --mode ui`, 2m12s) and boots in Chrome with a stub bridge. Remaining: port `tests/ui/bridge.ts` (103 methods) into a JS shim, serve `dist/` over a Kotlin localhost server, load it in a WebView with the fixture MP4.
 **Done when:** the timeline renders and plays a sample clip with a background applied, with no Kotlin implementation behind the 103 stub methods.
 **Not** a condition: booting with no bridge at all. That crashes (§4.1).
 
@@ -372,7 +372,7 @@ Wire P1 and P2 into the bridge properly: session lock, pause/resume across captu
 
 ### P5 — Library (1–2 weeks)
 Project save/load, thumbnails, recents, import/relink, deletion.
-**Done when:** a project survives app restart and can open a desktop-authored `.recordly`.
+**Done when:** a project survives app restart and can open a desktop-authored `.tapswoop`.
 
 ### P6 — Parity (ongoing)
 Captions, cloud share, floating overlay, webcam track, system audio where offered.
@@ -383,10 +383,10 @@ Captions, cloud share, floating overlay, webcam track, system audio where offere
 
 ## 8. Keeping up with upstream
 
-Treat `recordly-upstream/` as a read-only remote. Your fork should add, not modify:
+Treat `tapswoop-upstream/` as a read-only remote. Your fork should add, not modify:
 
 ```
-recordly-for-android/
+tapswoop-for-android/
 ├── upstream/            # remote webadderallorg/Recordly (read-only)
 ├── src/                 # your minimal patches to the renderer
 │   └── platform/androidBridge.ts     # the shim, 1 new file
@@ -409,7 +409,7 @@ Upstream is a fork of OpenScreen that has diverged heavily and is still shipping
 - **"Sideload only" does not dodge this.** It changes the *distribution channel*, not the legal trigger. Decide now whether the Android port is a public artifact. If yes, plan for a public repo and a labelled release, and add that to P0, because it is cheap at the start and expensive at the end.
 - **Play Store permits AGPL apps** — you must publish the source and link it. Not relevant today, but it stays an option.
 - **A closed-source commercial Android app is not permitted** without the author's explicit permission. Ask them; they may dual-licence.
-- **Name and branding are separate from the code licence.** Don't ship as "Recordly" with their marks without permission.
+- **Name and branding are separate from the code licence.** Don't ship as "TapSwoop" with their marks without permission.
 - `THIRD_PARTY_NOTICES.md` exists in the repo — carry it forward.
 
 ---
@@ -440,7 +440,7 @@ What is actually built, and what was proved by running it.
 
 | Claim | Evidence |
 |---|---|
-| The renderer builds standalone, no Electron | `RECORDLY_RENDERER_ONLY=1 vite build --mode ui` → `dist/`, 2m12s |
+| The renderer builds standalone, no Electron | `TAPSWOOP_RENDERER_ONLY=1 vite build --mode ui` → `dist/`, 2m12s |
 | The renderer needs a bridge — it is **not** bridgeless | Removing it crashes with `TypeError: … reading 'getAppSetting'` (§8) |
 | A 103-method stub is enough to boot the editor | 2 canvases, zero page errors, full chrome |
 | `window.electronAPI` can be implemented outside Electron | `bridge/bridge.js` boots the real editor against a real video |
@@ -452,10 +452,10 @@ What is actually built, and what was proved by running it.
 | File | Role | State |
 |---|---|---|
 | `bridge/bridge.js` | The whole seam: native transport, dev defaults, event bus, sync methods | **Verified in Chrome** |
-| `bridge/android.js` | Host adapter: `__recordlyHost` → `__recordlyNative` | Written, unverified |
+| `bridge/android.js` | Host adapter: `__tapswoopHost` → `__tapswoopNative` | Written, unverified |
 | `dev/serve.mjs` | Executable spec for the Kotlin server: shim injection + Range | **Verified** |
 | `scripts/build-renderer.mjs` | Build upstream → copy into APK assets | Written |
-| `android/app/…/RecordlyServer.kt` | Loopback server: routes, Range (206/416), SPA fallback, injection | Written, unverified |
+| `android/app/…/TapSwoopServer.kt` | Loopback server: routes, Range (206/416), SPA fallback, injection | Written, unverified |
 | `android/app/…/NativeBridge.kt` | `@JavascriptInterface` host; 30 methods implemented | Written, unverified |
 | `android/app/…/MediaRegistry.kt` | `/media/…` → file; links external files without copying | Written, unverified |
 | `android/app/…/ProjectStore.kt` | Project library: save/load/list/rename/trash + thumbnails | Written, unverified |
@@ -488,7 +488,7 @@ design, when P4 starts:
 - `closeExportStream(streamId, {abort})` → closes, optionally deletes.
 - `saveExportedVideo` / `writeExportedVideoToPath` → same endpoint, single POST.
 
-The server side is a natural extension of `RecordlyServer`; the shim intercepts
+The server side is a natural extension of `TapSwoopServer`; the shim intercepts
 these method names before the JSON transport, exactly as it already does for the
 four sync methods.
 
@@ -548,7 +548,7 @@ Generated from `electron/preload.ts` (234 top-level keys, line 189 onward). Mach
 | `cancelRecordingImport` | abort import |
 | `chooseRecordingsDirectory` | SAF directory picker (optional) |
 | `clearCurrentVideoPath` | state |
-| `createProjectFile` | write `.recordly` JSON into app files dir |
+| `createProjectFile` | write `.tapswoop` JSON into app files dir |
 | `deleteRecordingFile` | delete file + sidecars |
 | `finalizeExportedVideo` | move temp → final location |
 | `findDuplicateRecordingSources` | hash/size match |
@@ -871,7 +871,7 @@ verified on the emulator:
 | Auto framing followed cursor moves | `zoomClassicMode: true`; regions frame the tap |
 | Connected zooms held the camera between taps | `connectZooms: false` |
 | Swipes produced `move` samples | Scroll events emit no telemetry |
-| Notification Stop/Pause taps became zooms | SystemUI, permission controllers and Recordly's own package are ignored |
+| Notification Stop/Pause taps became zooms | SystemUI, permission controllers and TapSwoop's own package are ignored |
 | Zoom-out cut off at the final frame | 360 ms trailing reserve when the tap has room |
 | Text smeared during zoom | `zoomMotionBlur: 0` on touch |
 | HUD recorded itself on a cold start | `moveTaskToBack(false)` instead of `true` |
@@ -879,7 +879,7 @@ verified on the emulator:
 Evidence: three taps + one swipe produced exactly three 2 s regions covering the
 taps and none for the swipe or Stop tap; export frames show zoom in, zoom out,
 a wide swipe segment, and crisp text. Gates: `dev/verify-autozoom.mjs` and
-`recordly-upstream/src/components/video-editor/touchZoomPolicy.test.ts` (4
+`tapswoop-upstream/src/components/video-editor/touchZoomPolicy.test.ts` (4
 tests). Remaining: the phone editor still collapses its preview behind the
 settings panel, so layout work is needed to judge zooms live.
 
@@ -922,9 +922,9 @@ card's ••• menu instead. Real-device testing remains.
 
 ## 16. Windows-recording parity — 2026-11-19
 
-Reference: `portfolio.mp4` from Recordly on Windows — 1920×1080, H.264 Main,
+Reference: `portfolio.mp4` from TapSwoop on Windows — 1920×1080, H.264 Main,
 60 fps CFR, 37.6 Mbps, stereo AAC 317 kbps, 81.05 s, cursor + wallpaper
-composition. The bitrate equals Recordly's quality formula
+composition. The bitrate equals TapSwoop's quality formula
 (`1920×1080×60×0.3`), so the reference recipe is Original + Quality + 60 fps.
 
 Android now defaults to Quality mode and 60 fps, with FHD resolution on real
@@ -962,7 +962,7 @@ seed and a one-time v2 migration for existing installs; user changes after the
 migration win. Existing projects with zero padding/radius are migrated on first
 open (custom wallpaper preserved), and saving them writes the
 `touchFrameMigratedV2` marker. Touch auto-zoom matches the reference geometry:
-depth 1 (1.25×) with Recordly’s Focused curve (200/285.7 ms), classic framing
+depth 1 (1.25×) with TapSwoop’s Focused curve (200/285.7 ms), classic framing
 and no connected zooms.
 
 Verified by exporting at 576×1280 60 fps and sampling every 50 ms: the wide

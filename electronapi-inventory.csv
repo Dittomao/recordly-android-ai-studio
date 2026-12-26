@@ -23,7 +23,7 @@ method,channel,category,android_note
 "cancelRecordingImport","invoke:cancel-recording-import","ADAPTER","abort import"
 "chooseRecordingsDirectory","invoke:choose-recordings-directory","ADAPTER","SAF directory picker (optional)"
 "clearCurrentVideoPath","invoke:clear-current-video-path","ADAPTER","state"
-"createProjectFile","invoke:create-project-file","ADAPTER","write .recordly JSON into app files dir"
+"createProjectFile","invoke:create-project-file","ADAPTER","write .tapswoop JSON into app files dir"
 "deleteRecordingFile","invoke:delete-recording-file","ADAPTER","delete file + sidecars"
 "finalizeExportedVideo","invoke:finalize-exported-video","ADAPTER","move temp -> final location"
 "findDuplicateRecordingSources","invoke:find-duplicate-recording-sources","ADAPTER","hash/size match"

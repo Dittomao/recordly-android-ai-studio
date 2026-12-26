@@ -10,7 +10,7 @@ TapSwoop is a modified version of the open-source Recordly editor.
    GNU Affero General Public License v3.0.
    Upstream Recordly: https://github.com/webadderallorg/Recordly
    TapSwoop modified corresponding source:
-     https://github.com/Dittomao/recordly-android
+     https://github.com/Dittomao/tapswoop-android
    See LICENSE.md in that repository for the full licence text.
 
 2. Sileo 0.1.6 (floating recorder setup) — MIT

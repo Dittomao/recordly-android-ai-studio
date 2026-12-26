@@ -1,7 +1,7 @@
 /**
- * Android host adapter — loaded by RecordlyServer immediately before bridge.js.
+ * Android host adapter — loaded by TapSwoopServer immediately before bridge.js.
  *
- * `__recordlyHost` is the object injected with WebView.addJavascriptInterface.
+ * `__tapswoopHost` is the object injected with WebView.addJavascriptInterface.
  * Its calls are synchronous across the bridge (JNI call from the JS thread), so
  * we expose it as the three primitives bridge.js expects and nothing more.
  *
@@ -11,7 +11,7 @@
 (function () {
 	"use strict";
 
-	var host = window.__recordlyHost;
+	var host = window.__tapswoopHost;
 	if (!host) {
 		return;
 	}
@@ -52,13 +52,40 @@
 			var originalSetItem = Storage.prototype.setItem;
 			var originalRemoveItem = Storage.prototype.removeItem;
 			var originalClear = Storage.prototype.clear;
+			function migrateStorageKey(key) {
+				if (key === "recordly_custom_fonts") return "tapswoop_custom_fonts";
+				if (key.indexOf("recordly.tapswoop.onboarding.") === 0) {
+					return "tapswoop.onboarding." + key.slice("recordly.tapswoop.onboarding.".length);
+				}
+				if (key.indexOf("recordly.tapswoop.") === 0) {
+					return "tapswoop." + key.slice("recordly.tapswoop.".length);
+				}
+				if (key.indexOf("recordly.") === 0) return "tapswoop." + key.slice("recordly.".length);
+				if (key.indexOf("recordly_") === 0) return "tapswoop_" + key.slice("recordly_".length);
+				return key;
+			}
+			function migrateStorageValue(value) {
+				return String(value)
+					.split(".recordly.json").join(".tapswoop.json")
+					.split(".recordly-session.json").join(".tapswoop-session.json");
+			}
 			try {
 				var snapshot = JSON.parse(String(host.readWebStorageSnapshot() || "{}"));
 				if (snapshot && typeof snapshot === "object") {
 					Object.keys(snapshot).forEach(function (key) {
 						try {
-							if (localStorageRef.getItem(key) === null) {
-								originalSetItem.call(localStorageRef, key, String(snapshot[key]));
+							var targetKey = migrateStorageKey(key);
+							var value = migrateStorageValue(snapshot[key]);
+							if (localStorageRef.getItem(targetKey) === null) {
+								originalSetItem.call(localStorageRef, targetKey, value);
+							}
+							if (targetKey !== key) {
+								if (typeof host.setWebStorageItem === "function") {
+									host.setWebStorageItem(targetKey, value);
+								}
+								if (typeof host.removeWebStorageItem === "function") {
+									host.removeWebStorageItem(key);
+								}
 							}
 						} catch (error) {
 							logStorageMirrorFailure("seed", error);
@@ -70,7 +97,7 @@
 				logStorageMirrorFailure("snapshot", error);
 			}
 			function mirrorWrapper(original, mirror, apply, context) {
-				if (!mirror || !original || original.__recordlyWebStorageMirror) return;
+				if (!mirror || !original || original.__tapswoopWebStorageMirror) return;
 				try {
 					var wrapped = function () {
 						var result = original.apply(this, arguments);
@@ -81,7 +108,7 @@
 						}
 						return result;
 					};
-					wrapped.__recordlyWebStorageMirror = true;
+					wrapped.__tapswoopWebStorageMirror = true;
 					return wrapped;
 				} catch (error) {
 					logStorageMirrorFailure((context || "mirror") + " install", error);
@@ -442,7 +469,7 @@
 		else Promise.all(state.animations.map(function (a) { return a.finished; })).then(finish, finish);
 	}
 
-	window.__recordlyBackPreview = {
+	window.__tapswoopBackPreview = {
 		start: function (direction) {
 			if (preview && preview.committing) return;
 			if (preview) clearPreview(preview);
@@ -508,7 +535,7 @@
 		},
 	};
 
-	window.__recordlyDismissCutRoomOverlay = function () {
+	window.__tapswoopDismissCutRoomOverlay = function () {
 		// A commit during a cancel animation reverses from wherever that
 		// animation currently is; an already-committing preview stays put.
 		if (preview) {
@@ -590,7 +617,7 @@
 	// first, so it stays on screen. Injected from the host adapter to keep
 	// upstream `src/` untouched. Scope to the HUD document so this wins over
 	// the desktop CSS module even when that stylesheet is inserted later.
-	var HUD_STYLE_ID = "recordly-android-hud";
+	var HUD_STYLE_ID = "tapswoop-android-hud";
 	if (typeof document !== "undefined" && !document.getElementById(HUD_STYLE_ID)) {
 		var hudStyle = document.createElement("style");
 		hudStyle.id = HUD_STYLE_ID;
@@ -611,7 +638,7 @@
 		(document.head || document.documentElement).appendChild(hudStyle);
 	}
 
-	window.__recordlyNative = {
+	window.__tapswoopNative = {
 		invoke: function (id, method, argsJson) {
 			// Serialize the session's lifecycle transitions on the JS bridge thread.
 			// The general worker pool can finish a quick stop before its start.
@@ -628,10 +655,10 @@
 							console.warn("[bridge] setExportActive failed:", message);
 						}
 					} catch (_) {}
-					if (typeof window.__recordlyNativeReject === "function") {
-						window.__recordlyNativeReject(String(id), message);
-					} else if (typeof window.__recordlyNativeResolve === "function") {
-						window.__recordlyNativeResolve(
+					if (typeof window.__tapswoopNativeReject === "function") {
+						window.__tapswoopNativeReject(String(id), message);
+					} else if (typeof window.__tapswoopNativeResolve === "function") {
+						window.__tapswoopNativeResolve(
 							String(id),
 							JSON.stringify({ __error: message }),
 						);
@@ -651,8 +678,8 @@
 					rejectExportActive(error);
 					return;
 				}
-				if (typeof window.__recordlyNativeResolve === "function") {
-					window.__recordlyNativeResolve(String(id), '{"success":true}');
+				if (typeof window.__tapswoopNativeResolve === "function") {
+					window.__tapswoopNativeResolve(String(id), '{"success":true}');
 				}
 				return;
 			}

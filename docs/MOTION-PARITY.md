@@ -781,7 +781,7 @@ Play Store recorders fail. The experimental scope change was removed.
 `CPH2707_16.0.5.1301(EX01)`, XRecorder 2.5.7 installed from Google Play
 recorded the real status icons, notification shade, and Quick Settings in its
 original 720×1584 H.264 MP4. It had no near-black top strip or central region
-in 56 frames sampled at 5 fps. Two new Recordly raw MP4s (1080×2378) had a
+in 56 frames sampled at 5 fps. Two new TapSwoop raw MP4s (1080×2378) had a
 near-black top strip in all 76 and 41 sampled frames, with a near-black
 central region in 36 and 20 respectively. The top check uses the top 4.2%
 of the frame; the central check excludes the top and bottom 15%. The
@@ -789,16 +789,16 @@ global Android screen-share-protection override was off when read; no
 privacy settings were changed during analysis. This proves the UI is
 recordable by at least one Play-installed app on this build, not why the
 two recorders differ. The clips used different content and resolutions,
-and the apps target different SDKs (Recordly 35, XRecorder 36).
+and the apps target different SDKs (TapSwoop 35, XRecorder 36).
 
 **Native-only follow-up:** Bypassing the renderer's start flow reproduced the
-failure with the countdown, microphone, and Recordly's own window protection
+failure with the countdown, microphone, and TapSwoop's own window protection
 all off. The 8.65 s raw H.264 clip had a near-black top strip in all 43 frames
 sampled at 5 fps. Its center turned black in the sampled interval from 4.6 s
 through the video tail (20 frames), after the shade was opened about 4.1 s
 after native start. That take ended before a fresh visible frame confirmed
 recovery after closing the shade. The MP4 and timing report are local only
-(`dev/verification/nord5-recordly-native-only.*`).
+(`dev/verification/nord5-tapswoop-native-only.*`).
 
 **Initial-surface probe:** A temporary debug build passed the encoder surface
 directly to `createVirtualDisplay` rather than attaching it afterward, with
@@ -808,7 +808,7 @@ recording still had a near-black status strip in all 63 frames sampled at
 the shade test. Display Settings was visible after dismissal, confirming
 capture could recover when the screen changed. The prior APK was restored
 and verified byte-for-byte. Artifacts are local only
-(`dev/verification/nord5-recordly-initial-surface.*`).
+(`dev/verification/nord5-tapswoop-initial-surface.*`).
 
 **API 36 probe:** The diagnostic APK differed from the GitHub API 35 build
 only in `targetSdkVersion`; the compiled code, resources, and renderer assets
@@ -817,7 +817,7 @@ had a near-black top strip in all 56 frames sampled at 5 fps and a near-black
 center in 22, including about 4 s around the shade opening. Raising the target
 to 36 is not a fix on this build. The prior APK was restored and verified
 byte-for-byte; the test did not change project code or Android privacy settings.
-Local artifacts: `dev/verification/nord5-recordly-target36.*`.
+Local artifacts: `dev/verification/nord5-tapswoop-target36.*`.
 
 **Resolution and source probes:** Matching XRecorder's 720×1584 file
 dimensions did not help: the status strip was near-black in all 64 sampled
@@ -826,12 +826,12 @@ frames, and the center was near-black in 23 frames. A separate full-display
 top strip had peak RGB 0 in all 21 samples. Its center also had peak RGB 0
 in seven samples during or just after the shade opening, then recovered on
 Display Settings. This probe had no encoder, muxer, or renderer in the pixel
-path, so the blank areas already exist in what Android delivers to Recordly's
+path, so the blank areas already exist in what Android delivers to TapSwoop's
 projection. That does not identify the policy or routing difference versus
 XRecorder. No source video or audio was saved by the pixel probe. The prior
 APK was restored byte-for-byte and the fresh main-profile install retained.
-Artifacts: `dev/verification/nord5-recordly-resolution.*` and
-`dev/verification/nord5-recordly-source-pixels.*`.
+Artifacts: `dev/verification/nord5-tapswoop-resolution.*` and
+`dev/verification/nord5-tapswoop-source-pixels.*`.
 
 **Public-API comparison:** The XRecorder 2.5.6.1 APKM (package
 `videoeditor.videorecorder.screenrecorder`, target SDK 36) contains a public
@@ -850,7 +850,7 @@ not treat the consent change alone as a SystemUI fix.
 
 All five direct `MediaProjection.createVirtualDisplay` call sites found in
 the supplied base APK's four DEX files pass `VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR`
-(`16`), the same flag Recordly requests. There are multiple paths: two request
+(`16`), the same flag TapSwoop requests. There are multiple paths: two request
 a density argument of `1`, while others use a stored density; one supplies
 an `ImageReader` surface. Static inspection does not tell us which branch
 the installed 2.5.7 build used in the successful Nord 5 recording, or how
@@ -858,17 +858,17 @@ OxygenOS handled that session. The supplied APK was not installed or run.
 
 **Live XRecorder 2.5.7 observation (2026-11-22):** Android reported a standard
 `TYPE_SCREEN_CAPTURE` projection and a 720×1584 virtual display named
-`Capturing Display`, with reported density `1 dpi`. A separate Recordly
+`Capturing Display`, with reported density `1 dpi`. A separate TapSwoop
 probe changed only the virtual-display density from its already-failing
 720×1584 configuration and verified that Android applied `1 dpi`. The raw
 13.45 s MP4 still had a near-black top strip in all 67 sampled frames and a
 near-black center in 21 (about 4.2 s around the shade). Android logged
-`Setting secure flags on mirrorRoot surface` for Recordly again. That does
+`Setting secure flags on mirrorRoot surface` for TapSwoop again. That does
 not, on its own, say which layer was withheld or why. Matching XRecorder's
-dimensions and density did not fix Recordly. The exact prior APK was restored;
+dimensions and density did not fix TapSwoop. The exact prior APK was restored;
 the probe did not change the phone's display or privacy settings.
 Local artifacts: `dev/verification/nord5-xrecorder-live-display.json` and
-`dev/verification/nord5-recordly-density-1.*`.
+`dev/verification/nord5-tapswoop-density-1.*`.
 
 **Standalone reproduction (2026-11-22):** The [probe](../dev/systemui-repro/)
 used a separate package, a `MediaRecorder` surface, and no renderer,
@@ -876,7 +876,7 @@ overlays, audio, or telemetry. Its 18.09 s raw 1080×2378 H.264 MP4 again had
 a near-black status strip in all 90 samples at 5 fps and a near-black
 center in 37. Home and Display Settings were visible at other points.
 `ContentRecorder` logged the same mirror-root marker. The failure can
-therefore be reproduced without Recordly's capture code. Local-only evidence:
+therefore be reproduced without TapSwoop's capture code. Local-only evidence:
 `dev/verification/nord5-standalone-probe.*`.
 
 **Firmware root cause (2026-11-22):** Read-only inspection of the exact
@@ -885,7 +885,7 @@ phone's shipped framework ties the runtime marker to the OxygenOS
 requires protection for the virtual display owner. Its default exceptions
 are keyed by app package and signing certificate. The exact installed
 Play XRecorder 2.5.7 signer was verified and matches its built-in entry;
-Recordly and the standalone probe are absent from the default list and
+TapSwoop and the standalone probe are absent from the default list and
 both logged the protected branch. Public `MediaProjection` setup does not
 confer that exception; neither does distribution through Google Play by
 itself. This supports an OEM compatibility request, not spoofing an app
@@ -908,12 +908,12 @@ every other recorder behaves the same. Local-only evidence:
 `dev/verification/nord5-adv-original.mp4`, `nord5-adv-contact.png`, and
 `nord5-adv-result.json` in the same directory.
 
-A production fix passes only if Recordly's raw MP4 shows the real status
+A production fix passes only if TapSwoop's raw MP4 shows the real status
 icons and the notification panel opening, visible, and dismissing on-device,
 with privacy settings, normal output quality, and the approved motion unchanged.
 
 For a take that needs SystemUI today, verify the built-in recorder's clip shows
-the desired UI before importing it. It will not have Recordly tap telemetry;
+the desired UI before importing it. It will not have TapSwoop tap telemetry;
 zooms must be placed manually. Trimming, freezing or cropping does not restore
 SystemUI and is not a capture fix.
 
@@ -1049,5 +1049,5 @@ pre-B3 park.
   - `0` pure-black border rows/columns; crisp `#2563EB` echo ring.
 - **Gates:** bridge `20/20`, parity `--strict` OK (`127/234`), Vitest
   7 files `150/150`, `tsc --noEmit` clean;
-  `patches/recordly-android.patch` `1,787,939` B / `0` CR / reverse
+  `patches/tapswoop-android.patch` `1,787,939` B / `0` CR / reverse
   `git apply --check -R` clean.

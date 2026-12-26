@@ -24,7 +24,7 @@ powershell.exe -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Offline
 # Install and launch
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-& $adb shell am start -n app.tapswoop.android.debug/app.recordly.android.MainActivity
+& $adb shell am start -n app.tapswoop.android.debug/app.tapswoop.android.MainActivity
 ```
 
 ## Emulator
@@ -51,8 +51,8 @@ the optical check catches this. See the [Intel emulator comparison](MOTION-PARIT
 ```powershell
 node --test bridge/bridge.test.mjs bridge/android.test.mjs
 node scripts/check-parity.mjs --strict
-cd recordly-upstream; .\node_modules\.bin\vitest run src/components/video-editor/touchZoomPolicy.test.ts src/components/video-editor/timeline/zoomSuggestionUtils.test.ts src/components/video-editor/videoPlayback/sceneMotion.test.ts src/components/video-editor/videoPlayback/zoomRegionTiming.test.ts src/components/video-editor/videoPlayback/cameraMotionBlur.test.ts src/components/video-editor/videoPlayback/previewFrameTexture.test.ts src/lib/exporter/zoomDuration.test.ts
-cd recordly-upstream; .\node_modules\.bin\tsc --noEmit
+cd tapswoop-upstream; .\node_modules\.bin\vitest run src/components/video-editor/touchZoomPolicy.test.ts src/components/video-editor/timeline/zoomSuggestionUtils.test.ts src/components/video-editor/videoPlayback/sceneMotion.test.ts src/components/video-editor/videoPlayback/zoomRegionTiming.test.ts src/components/video-editor/videoPlayback/cameraMotionBlur.test.ts src/components/video-editor/videoPlayback/previewFrameTexture.test.ts src/lib/exporter/zoomDuration.test.ts
+cd tapswoop-upstream; .\node_modules\.bin\tsc --noEmit
 ```
 
 `check-parity` compares `electronapi-inventory.csv`, `bridge/bridge.js`, and
@@ -109,7 +109,7 @@ Settings → Recording, Back, reduced motion and dark mode.
 and the WebView debugger. It opens Settings, verifies Android Back returns to
 Home, and samples the real status and navigation bar backgrounds in light and
 dark mode. It restores the app's original appearance preference. Set
-`RECORDLY_DEVICE` to target a connected phone.
+`TAPSWOOP_DEVICE` to target a connected phone.
 
 For editor visual checks, open a test project with zoom regions in the
 **windowed** emulator and run `node dev/verify-cut-room-visual.mjs --record`.
@@ -148,7 +148,7 @@ helper process carrying the package in its command line, such as
 results are summarized in `docs/ANDROID.md` and `PORTING-PLAN.md` §18–19.
 
 For a Nord 5 **connected but silent** report, preserve the state before
-installing, toggling the switch or using UIAutomator. Set `RECORDLY_DEVICE`
+installing, toggling the switch or using UIAutomator. Set `TAPSWOOP_DEVICE`
 to the phone serial and inspect `node dev/adb.mjs shell run-as
 app.tapswoop.android.debug cat cache/last-tap-counts.txt` and
 `node dev/adb.mjs shell dumpsys accessibility`. Empty `signals={}` means
@@ -224,7 +224,7 @@ before running the microphone verifier.
 ## Recording load (emulator or phone)
 
 `node dev/profile-recording.mjs 15` samples the debug app and Android Settings
-for 15 seconds. Set `RECORDLY_DEVICE` for a phone. Open TapSwoop first, then
+for 15 seconds. Set `TAPSWOOP_DEVICE` for a phone. Open TapSwoop first, then
 bring the main Android Settings list to the foreground. Run once without
 recording, then start a screen recording normally and repeat after the timer
 appears. Use the same sequence of up/down scrolls in both runs, then stop
@@ -249,14 +249,14 @@ answer those dialogs on a phone.
 
 ```powershell
 node dev/verify-av-sync.mjs fixture dev/verification/phone-av-sync-fixture.mp4
-# Play the fixture on the phone and record it with Recordly's microphone.
+# Play the fixture on the phone and record it with TapSwoop's microphone.
 node dev/verify-av-sync.mjs measure dev/verification/phone-av-sync-recording.mp4
 ```
 
 Open the fixture at the start in a media player. Use the phone speaker at a
 comfortable volume, not headphones, and leave the center of the video clear.
-With Recordly capturing, let at least two flash/tone pairs play, pause
-Recordly for a few seconds via its notification, then resume and capture
+With TapSwoop capturing, let at least two flash/tone pairs play, pause
+TapSwoop for a few seconds via its notification, then resume and capture
 at least two more pairs. Stop via the notification. Verify pause, resume,
 stop, and editor handoff separately and measure the original take, not an
 editor export. Check that matching pairs fall on both sides of the join.
@@ -274,10 +274,10 @@ latency. Keep the original take and any verification artifacts local.
 Debug builds can trigger the Crashlytics verification hooks with `am start`:
 
 ```powershell
-$env:RECORDLY_DEVICE = '<serial>'
-node dev/adb.mjs shell am start -n app.tapswoop.android.debug/app.recordly.android.MainActivity --ez tapswoop.nonFatalTest true
+$env:TAPSWOOP_DEVICE = '<serial>'
+node dev/adb.mjs shell am start -n app.tapswoop.android.debug/app.tapswoop.android.MainActivity --ez tapswoop.nonFatalTest true
 # or a fatal test crash during onCreate:
-node dev/adb.mjs shell am start -n app.tapswoop.android.debug/app.recordly.android.MainActivity --ez tapswoop.crashTest true
+node dev/adb.mjs shell am start -n app.tapswoop.android.debug/app.tapswoop.android.MainActivity --ez tapswoop.crashTest true
 ```
 
 Relaunch normally after a test so Crashlytics finalizes and uploads the
@@ -288,11 +288,11 @@ for keys, breadcrumbs and the Firestore feedback `bugReport` field.
 
 ## Renderer patches
 
-`recordly-upstream/` is pinned at `20e9490` (2.0.0-beta.1). Its changes are kept
-in `patches/recordly-android.patch`:
+`tapswoop-upstream/` is pinned at `20e9490` (2.0.0-beta.1). Its changes are kept
+in `patches/tapswoop-android.patch`:
 
 ```powershell
-git -C recordly-upstream apply ../patches/recordly-android.patch
+git -C tapswoop-upstream apply ../patches/tapswoop-android.patch
 ```
 
 See `patches/README.md` for regenerating the patch.

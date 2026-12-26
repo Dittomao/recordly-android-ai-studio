@@ -1,7 +1,7 @@
 /**
- * Dev server for the Recordly Android renderer.
+ * Dev server for the TapSwoop Android renderer.
  *
- * This is the executable specification for the Kotlin server (RecordlyServer.kt).
+ * This is the executable specification for the Kotlin server (TapSwoopServer.kt).
  * It must behave identically in three ways that matter:
  *
  *   1. Serve the built renderer from an origin the page treats as same-origin.
@@ -10,7 +10,7 @@
  *   3. Serve media with HTTP Range support, or video seeking breaks.
  *
  * Usage:
- *   node dev/serve.mjs [--root recordly-upstream/dist] [--port 4400]
+ *   node dev/serve.mjs [--root tapswoop-upstream/dist] [--port 4400]
  */
 
 import { createServer } from "node:http";
@@ -27,12 +27,12 @@ function arg(name, fallback) {
 	return index === -1 ? fallback : process.argv[index + 1];
 }
 
-const ROOT = resolve(arg("root", join(PROJECT_ROOT, "recordly-upstream", "dist")));
+const ROOT = resolve(arg("root", join(PROJECT_ROOT, "tapswoop-upstream", "dist")));
 const PORT = Number(arg("port", "4400"));
 // Serve a shell that already has the bridge inlined (Android asset layout).
 const NO_INJECT = process.argv.includes("--no-inject");
 const BRIDGE_FILE = join(PROJECT_ROOT, "bridge", "bridge.js");
-const FIXTURES = join(PROJECT_ROOT, "recordly-upstream", "tests", "ui", "fixtures");
+const FIXTURES = join(PROJECT_ROOT, "tapswoop-upstream", "tests", "ui", "fixtures");
 const SHIM_TAG = '<script src="/__bridge/bridge.js"></script>';
 
 const MIME = {

@@ -8,15 +8,15 @@ import { join } from "node:path";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = join(root, "dev", "verification", "cut-room");
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const port = Number(process.env.CUT_ROOM_TEST_PORT || 4487);
 const origin = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, ["dev/serve.mjs", "--port", String(port), "--root", "app/src/main/assets/renderer"], { cwd: root });
 const testHost = `
 const api = window.electronAPI;
-api.setAppSetting("recordly.tapswoop.onboarding.v1.seen", true);
+api.setAppSetting("tapswoop.onboarding.v1.seen", true);
 // Native settings retain objects. The browser-only shim stringifies them.
-const sharesKey = "recordly.project-share-links.v1";
+const sharesKey = "tapswoop.project-share-links.v1";
 let shareLinks = {};
 const getStatus = api.getAppSettingWithStatus;
 const setSetting = api.setAppSetting;
@@ -31,9 +31,9 @@ api.setAppSetting = (key, value) => {
 const now = Date.now();
 const media = location.origin + "/fixtures/filmstrip.mp4";
 const raw = { name: "Clock tutorial.mp4", path: "/recordings/Clock tutorial.mp4", url: media, bytes: 47000, createdAt: now };
-window.__recordlyHost = { setHomeAtRoot: (root) => { window.__cutRoomTest.homeRoot = root; } };
+window.__tapswoopHost = { setHomeAtRoot: (root) => { window.__cutRoomTest.homeRoot = root; } };
 const projects = ["Metro walkthrough", "Settings guide"].map((name, i) => ({
-	name, path: "/projects/" + name + ".recordly", createdAt: now - i * 10 * 86400000, updatedAt: now - i * 10 * 86400000,
+	name, path: "/projects/" + name + ".tapswoop", createdAt: now - i * 10 * 86400000, updatedAt: now - i * 10 * 86400000,
 	thumbnailPath: location.origin + "/fixtures/recording-thumbnail.jpg",
 	isCurrent: false, isInProjectsDirectory: true,
 }));
@@ -330,16 +330,16 @@ async function verifySaveRecovery(page, editor, back) {
 	assert.deepEqual(result, { streams: 2, saved: ["/tmp/video.mp4", "/tmp/video.mp4"], activity: [true, false, true, false, true, false] });
 	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
 	await page.evaluate(() => {
-		window.__recordlyBackPreview.start(-1);
-		window.__recordlyBackPreview.progress(.6);
-		window.__recordlyBackPreview.cancel();
+		window.__tapswoopBackPreview.start(-1);
+		window.__tapswoopBackPreview.progress(.6);
+		window.__tapswoopBackPreview.cancel();
 	});
 	await card.locator("xpath=self::*[@data-back-source]").waitFor({ state: "detached" });
 	assert(await video.evaluate((node) => !node.paused), "Cancelled Back keeps the player live");
 	assert.deepEqual(await page.evaluate(() => window.__cutRoomTest.reviews), []);
 	await page.evaluate(() => {
-		window.__recordlyBackPreview.start(1);
-		window.__recordlyBackPreview.progress(.6);
+		window.__tapswoopBackPreview.start(1);
+		window.__tapswoopBackPreview.progress(.6);
 	});
 	assert(await back());
 	await card.waitFor({ state: "detached" });
@@ -394,7 +394,7 @@ try {
 			page.setDefaultTimeout(12_000);
 			const errors = [];
 			page.on("pageerror", (error) => errors.push(error.message));
-			const back = () => page.evaluate(() => window.__recordlyDismissCutRoomOverlay());
+			const back = () => page.evaluate(() => window.__tapswoopDismissCutRoomOverlay());
 			await page.route("**/__bridge/bridge.js", (route) => route.fulfill({
 				contentType: "application/javascript",
 				body: `${shim}\n(() => {${testHost}})();\n${androidAdapter}`,
@@ -467,7 +467,7 @@ try {
 			await search.fill("Settings");
 			await home.getByText("Settings guide", { exact: true }).waitFor();
 			assert.equal(await home.getByText("Metro walkthrough", { exact: true }).count(), 0,
-				`search=${await search.inputValue()} seen=${await page.evaluate(() => localStorage.getItem("setting:recordly.tapswoop.onboarding.v1.seen"))}`);
+				`search=${await search.inputValue()} seen=${await page.evaluate(() => localStorage.getItem("setting:tapswoop.onboarding.v1.seen"))}`);
 			await watchOverlays(page);
 			const reduced = width === 360;
 			if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
@@ -528,12 +528,12 @@ try {
 				await settingsButton.tap();
 				await settings.getByRole("radio", { name: "System", exact: true }).waitFor();
 				const peekOpacity = await page.evaluate(() => {
-					window.__recordlyBackPreview.start(1);
-					window.__recordlyBackPreview.progress(.5);
+					window.__tapswoopBackPreview.start(1);
+					window.__tapswoopBackPreview.progress(.5);
 					return Number(getComputedStyle(document.querySelector("[data-back-source]")).opacity);
 				});
 				assert(Math.abs(peekOpacity - .5) < .05, "Back must progressively reveal Home beneath Settings");
-				await page.evaluate(() => window.__recordlyBackPreview.cancel());
+				await page.evaluate(() => window.__tapswoopBackPreview.cancel());
 				await page.locator("[data-back-source]").waitFor({ state: "detached" });
 				assert(await settings.isVisible(), "Cancelled Back must leave Settings open");
 				assert(await back(), "Android Back must close Home Settings");
@@ -985,7 +985,7 @@ try {
 				assert(await look.isVisible(), "Playback must remain available with Look open");
 				await editor.getByRole("button", { name: "Crop", exact: true }).tap();
 				await editor.locator("[data-inline-crop]").waitFor();
-				assert(await page.evaluate(() => window.__recordlyDismissCutRoomOverlay()), "Back should close Crop before the editor panel");
+				assert(await page.evaluate(() => window.__tapswoopDismissCutRoomOverlay()), "Back should close Crop before the editor panel");
 				await editor.locator("[data-inline-crop]").waitFor({ state: "detached" });
 				await checkInlinePanel("Look");
 			}
@@ -996,7 +996,7 @@ try {
 			const audio = await checkInlinePanel("Audio");
 			const volume = audio.getByRole("slider", { name: "Preview volume" });
 			await volume.fill("0.5");
-			assert(await page.evaluate(() => window.__recordlyDismissCutRoomOverlay()), "Android Back should restore the timeline");
+			assert(await page.evaluate(() => window.__tapswoopDismissCutRoomOverlay()), "Android Back should restore the timeline");
 			await audio.waitFor({ state: "hidden" });
 			await editor.getByTestId("timeline-scroll").waitFor();
 			await editor.getByRole("button", { name: "Audio", exact: true }).tap();
@@ -1041,25 +1041,25 @@ try {
 			const exportText = await page.evaluate(() => document.body.innerText);
 			assert(!exportText.includes("Upgrade"), "Export settings must not offer an Upgrade option");
 			assert(!exportText.includes("for commercial use"), "Export settings must not upsell commercial use");
-			assert(await page.evaluate(() => window.__recordlyDismissCutRoomOverlay()), "Android Back must close Export");
+			assert(await page.evaluate(() => window.__tapswoopDismissCutRoomOverlay()), "Android Back must close Export");
 			await menu.waitFor({ state: "detached" });
 			if (reduced) {
 				await page.emulateMedia({ reducedMotion: "reduce" });
 				await page.evaluate(() => {
-					window.__recordlyBackPreview.start(1);
-					window.__recordlyBackPreview.progress(.5);
+					window.__tapswoopBackPreview.start(1);
+					window.__tapswoopBackPreview.progress(.5);
 				});
 				assert(Math.abs((await editor.boundingBox()).x) < 1);
 				assert(Math.abs(await editor.evaluate((node) => Number(getComputedStyle(node).opacity)) - .5) < .05);
-				await page.evaluate(() => window.__recordlyBackPreview.cancel());
+				await page.evaluate(() => window.__tapswoopBackPreview.cancel());
 				await page.emulateMedia({ reducedMotion: "no-preference" });
 			}
 			await page.evaluate(() => {
-				window.__recordlyBackPreview.start(-1);
-				window.__recordlyBackPreview.progress(.15);
-				window.__recordlyBackPreview.cancel();
-				window.__recordlyBackPreview.start(1);
-				window.__recordlyBackPreview.progress(.48);
+				window.__tapswoopBackPreview.start(-1);
+				window.__tapswoopBackPreview.progress(.15);
+				window.__tapswoopBackPreview.cancel();
+				window.__tapswoopBackPreview.start(1);
+				window.__tapswoopBackPreview.progress(.48);
 			});
 			const homePeek = page.locator(".cut-dashboard[data-back-destination]");
 			await homePeek.waitFor();
@@ -1069,13 +1069,13 @@ try {
 				"The editor follows the swipe without travelling a whole page");
 			assert.equal(await editor.getAttribute("data-home-open"), null, "Home must not open until release");
 			await page.screenshot({ path: join(out, `peek-${width}.png`) });
-			await page.evaluate(() => window.__recordlyBackPreview.cancel());
+			await page.evaluate(() => window.__tapswoopBackPreview.cancel());
 			await homePeek.waitFor({ state: "detached" });
 			assert(Math.abs((await editor.boundingBox()).x) < 1);
 			assert.equal(await editor.getAttribute("data-home-open"), null);
 			await page.evaluate(() => {
-				window.__recordlyBackPreview.start(-1);
-				window.__recordlyBackPreview.progress(.6);
+				window.__tapswoopBackPreview.start(-1);
+				window.__tapswoopBackPreview.progress(.6);
 			});
 			const fromRight = await editor.boundingBox();
 			assert(fromRight.x < 0 && fromRight.x > -width * .1);

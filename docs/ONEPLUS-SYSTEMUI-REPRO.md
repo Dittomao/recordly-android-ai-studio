@@ -12,7 +12,7 @@ normal status icons and the non-sensitive parts of the notification panel
 or Quick Settings appear in the recording. Android should still redact
 content it protects, such as verification codes and secure app windows.
 
-**Observed:** In Recordly's raw recordings, Home and other ordinary apps
+**Observed:** In TapSwoop's raw recordings, Home and other ordinary apps
 are visible but the status-bar region remains black. The center goes
 black for several seconds around opening the notification panel and
 recovers after dismissing it and opening Display Settings. The same issue
@@ -21,7 +21,7 @@ occurs when Android's public `ImageReader` receives frames directly from
 from Google Play recorded the live status icons, notification panel, and
 Quick Settings on the same phone. Android reported standard screen capture
 for XRecorder at 720×1584 and 1 dpi; applying that same size and density to
-Recordly did not restore the missing UI. Testing API target 36 and
+TapSwoop did not restore the missing UI. Testing API target 36 and
 attaching the encoder surface at display creation also did not fix it.
 
 **Standalone result (2026-11-22):** The replay below produced a playable
@@ -29,7 +29,7 @@ attaching the encoder surface at display creation also did not fix it.
 near-black in all 90 frames sampled at 5 fps. The center was near-black in
 37 samples, including a continuous span around 4.0–10.0 s. Home and
 Display Settings were visible at other points. The standalone app has no
-Recordly editor or native recording pipeline, overlay, audio, or telemetry.
+TapSwoop editor or native recording pipeline, overlay, audio, or telemetry.
 
 **Minimal replay:**
 
@@ -42,13 +42,13 @@ Recordly editor or native recording pipeline, overlay, audio, or telemetry.
    whether the top region and the panel are visible; do not use personal
    notification content for the test.
 
-**Firmware finding:** Both Recordly and the standalone app logged
+**Firmware finding:** Both TapSwoop and the standalone app logged
 `ContentRecorder: Setting secure flags on mirrorRoot surface`. On this
 exact firmware, that log is on the branch where the OxygenOS
 `ScreenProtectionController` decides that projection protection is needed.
 The controller checks its exceptions by package and signing certificate.
 The installed XRecorder 2.5.7 APK's verified signing certificate matches
-its built-in exception entry. Recordly and the standalone probe are not
+its built-in exception entry. TapSwoop and the standalone probe are not
 in the default exceptions. We did not change the firmware or its settings.
 
 **Independent Play app check:** ADV Screen Recorder 4.22.1 (target SDK 37),
@@ -62,7 +62,7 @@ mirror-root marker. ADV's package is absent from the built-in exceptions.
 **Request for OnePlus:** Can OxygenOS leave non-sensitive System UI visible
 to user-approved full-display recording while preserving redaction of
 protected content? If behavior must remain app-specific, is there an
-official compatibility process for Recordly's own production package and
+official compatibility process for TapSwoop's own production package and
 signing certificate? We are not requesting access to protected content.
 
 Share only the minimal APK and its source, the exact device build, and

@@ -4,15 +4,15 @@ import { createRequire } from 'node:module';
 import { appProcessId, forward } from './adb.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require('../recordly-upstream/node_modules/playwright');
+const { chromium } = require('../tapswoop-upstream/node_modules/playwright');
 const processId = await appProcessId('app.tapswoop.android.debug');
-if (!processId) throw new Error('Recordly debug app is not running');
+if (!processId) throw new Error('TapSwoop debug app is not running');
 await forward(9222, `localabstract:webview_devtools_remote_${processId}`);
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
 try {
     const page = browser.contexts().flatMap(context => context.pages())
         .find(page => page.url().startsWith('http://127.0.0.1:'));
-    if (!page) throw new Error('No Recordly renderer page found');
+    if (!page) throw new Error('No TapSwoop renderer page found');
     const [action = 'state', argument] = process.argv.slice(2);
     let result;
     if (action === 'state') {

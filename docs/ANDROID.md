@@ -1,14 +1,14 @@
 # TapSwoop for Android
 
-This project hosts the upstream Recordly React renderer in an Android WebView.
+This project hosts the upstream TapSwoop React renderer in an Android WebView.
 Kotlin provides the `window.electronAPI` bridge, a local media server, screen
 capture, project storage, and export. The Android-only Cut Room layout reuses
 the upstream playback, timeline editing, and export logic.
 
 TapSwoop uses `app.tapswoop.android` (debug: `app.tapswoop.android.debug`).
-Old APKs under `app.recordly.android` are separate installs; they retain their
+Old APKs under `app.tapswoop.android` are separate installs; they retain their
 private data. Project formats and bridge contracts are unchanged. Existing
-public exports are not moved. The Kotlin namespace stays `app.recordly.android`.
+public exports are not moved. The Kotlin namespace stays `app.tapswoop.android`.
 The Android renderer reads `app_name`; desktop builds keep the upstream name.
 
 ## Build
@@ -33,8 +33,8 @@ copies `bridge/bridge.js` and `bridge/android.js` over `bridge-host/`; on
 ai-studio, use it for bridge edits until the customized renderer sources are
 also ready to rebuild. `scripts/build-android.ps1` drops stale merged and
 packaged outputs when assets are newer than the debug APK. Its renderer rebuild
-is opt-in (`-RebuildRenderer` or `RECORDLY_REBUILD_RENDERER=1`) and needs
-`recordly-upstream/`. Always edit `bridge/bridge.js` or `bridge/android.js`,
+is opt-in (`-RebuildRenderer` or `TAPSWOOP_REBUILD_RENDERER=1`) and needs
+`tapswoop-upstream/`. Always edit `bridge/bridge.js` or `bridge/android.js`,
 then rerun the copy step; edits to `bridge-host/` are overwritten.
 
 The renderer and media are served from `127.0.0.1` over HTTP. WebView needs
@@ -507,7 +507,7 @@ treating the API level as the gate.
   take starts.
 - Android document picker for supported video and audio files. Selected files
   are copied into app storage. Project import works when its source video is
-  already in Recordly's app storage.
+  already in TapSwoop's app storage.
 - Recording library listing (`listRecordings`) for the editor's Clips panel.
 - Appending a recording to the open timeline (`importRecording`): compatible
   clips use a lossless MP4 sample copy. For mixed formats, AndroidX Media3
@@ -966,8 +966,8 @@ support for the installed WebView.
 
 `dev/verification/` holds the verification artifacts. The touch policy also
 has unit coverage:
-`cd recordly-upstream && ./node_modules/.bin/vitest run src/components/video-editor/touchZoomPolicy.test.ts`.
-`cd recordly-upstream && ./node_modules/.bin/tsc --noEmit` is clean. A denied
+`cd tapswoop-upstream && ./node_modules/.bin/vitest run src/components/video-editor/touchZoomPolicy.test.ts`.
+`cd tapswoop-upstream && ./node_modules/.bin/tsc --noEmit` is clean. A denied
 MediaProjection dialog now resolves `canceled:true`, stops without a browser
 fallback, and a retry reopens the dialog (probed on the API 37 emulator).
 
@@ -1026,7 +1026,7 @@ New takes now start with a floating-frame composition:
 - corner radius `3%` with `shadowIntensity: 0.6`, background blur off
 
 The values live in the editor-preferences seed and in a one-time migration
-(`recordly.android.touchFrameMigrated.v3`) for existing installs. A renderer save
+(`tapswoop.android.touchFrameMigrated.v3`) for existing installs. A renderer save
 sets the migration marker, so later user look changes are not overwritten.
 
 Existing projects are migrated the first time they are opened: a project with
@@ -1051,7 +1051,7 @@ actually arrives:
   still zoom. An extreme edge row cannot be centred without a ~9× zoom or
   uncovering the stage, so its rendered offset is capped at ~0.22 frame.
 - the **Focused** preset exactly: **200 ms in / 285.7 ms out**, with the standard
-  Recordly spring
+  TapSwoop spring
 - classic framing and disconnected regions stay enabled
 
 Verified by exporting at 576×1280 60 fps: the screen sits at ~86% width on the
@@ -1106,10 +1106,10 @@ rejected; a 100-byte stream truncated to 10 bytes is rejected; and a normal
 
 ### Windows-recording parity (2026-11-19)
 
-The reference `portfolio.mp4` recorded/exported by Recordly on Windows measures:
+The reference `portfolio.mp4` recorded/exported by TapSwoop on Windows measures:
 1920×1080, H.264 Main, **60 fps CFR**, **37.6 Mbps**, stereo AAC 317 kbps,
 81.05 s, with a rendered cursor and a wallpaper/browser composition. The bitrate
-matches Recordly's own quality formula exactly (`1920 × 1080 × 60 × 0.3 bit` =
+matches TapSwoop's own quality formula exactly (`1920 × 1080 × 60 × 0.3 bit` =
 37.3 Mbps), which identifies the export recipe as **Original resolution +
 Quality + 60 fps**.
 
@@ -1237,7 +1237,7 @@ a phone:
 The touch policy now is:
 
 - **Telemetry is tap-only.** `TYPE_VIEW_SCROLLED` produces no samples, and events
-  from SystemUI, permission controllers, and Recordly's own package are ignored.
+  from SystemUI, permission controllers, and TapSwoop's own package are ignored.
   The recording still shows the swipe; it just does not drive zoom.
 - **One region per tap.** `touchZoomPolicy.ts` passes `mergeGapMs: 800`,
   `padMs: 450` and a 360 ms trailing reserve to both auto-apply and the
@@ -1250,7 +1250,7 @@ The touch policy now is:
   only the media duration and an initialized clip; the skip no longer latches.
 
 A separate capture fix came out of this work: `moveTaskToBack(true)` is a no-op
-when Recordly is the root of its task, which is the normal cold-start case, so
+when TapSwoop is the root of its task, which is the normal cold-start case, so
 the recorder stayed on screen and recorded itself. It now calls
 `moveTaskToBack(false)`.
 
@@ -1262,14 +1262,14 @@ touch depth. Evidence: `dev/verification/autozoom-report.json`,
 `pad75-3.5.png`, `pad75-5.0.png`, `pad75-6.5.png`, `pad75-in-sheet.png`,
 `pad75-out-sheet.png`, `pad75-zoom.mp4`. Regression:
 `node dev/verify-autozoom.mjs` and four unit tests in
-`recordly-upstream/src/components/video-editor/touchZoomPolicy.test.ts`.
+`tapswoop-upstream/src/components/video-editor/touchZoomPolicy.test.ts`.
 
 The preview is visible by default now, so zooms can be judged live; opening the
 settings drawer covers it until the drawer is closed.
 
 ### Touch presentation (2026-11-19)
 
-Taps used to inherit Recordly's cursor rendering: the editor and exporter drew
+Taps used to inherit TapSwoop's cursor rendering: the editor and exporter drew
 the selected cursor artwork at every tap position, so a mouse arrow appeared in
 the final video even though no pointer was ever used. Android telemetry comes
 from accessibility click events, so the correct visual is a touch indicator.
@@ -1288,7 +1288,7 @@ therefore stores:
   pulse would fade in after the finger.
 
 The policy is applied wherever settings enter Kotlin: project `editor` objects
-on `save`, `load` and `preview`, and the `recordly.editor.preferences` app
+on `save`, `load` and `preview`, and the `tapswoop.editor.preferences` app
 setting on `getAppSetting` / `setAppSetting` (with a seeded value on first run).
 That covers restored projects, projects imported from desktop, new takes and
 renderer reloads without patching upstream `src/`.
@@ -1313,11 +1313,11 @@ encoder and took about six minutes. The first save failed with
 then treated as a relative path and rejected as outside app storage. Fixed in
 `ExportStreams.finalize`; the same file then finalized to
 `files/media/exports/` and appeared in MediaStore as
-`Movies/Recordly/probe-export.mp4` (duration 65833 ms).
+`Movies/TapSwoop/probe-export.mp4` (duration 65833 ms).
 
 The full UI path was then exercised on the 2:14.9 project at HD
 (1280x720/30 fps): the exported MP4 is 134.9 s, 4047 frames, 8.59 MB, and
-MediaStore lists `Movies/Recordly/20261117-100111-f54c0f.recordly.mp4` with
+MediaStore lists `Movies/TapSwoop/20261117-100111-f54c0f.tapswoop.mp4` with
 duration 134900 ms. It took about 9.5 minutes on the emulator's software
 encoder.
 
@@ -1376,7 +1376,7 @@ video was already in app storage created a separate project ID, and its
 15.3-second recording opened in the editor.
 
 For WebView diagnostics, use `chrome://inspect` with a connected device.
-Android logs: `adb logcat -s Recordly RecordlyWeb RecordlyServer NativeBridge`.
+Android logs: `adb logcat -s TapSwoop TapSwoopWeb TapSwoopServer NativeBridge`.
 
 ### Feedback mail handoff (2026-12-17)
 
@@ -1542,7 +1542,7 @@ settings sheet; the existing Account settings content still follows it).
   update-deny unchanged); deployed to `tapswoop-android` on 2026-12-25.
 - Renderer wrapper: `deleteFirebaseAccount()` in
   `src/lib/auth/firebaseAndroid.ts` handles the bridge result and dispatches
-  `recordly:firebase-auth-changed`; `AccountDeletion.kt` maps
+  `tapswoop:firebase-auth-changed`; `AccountDeletion.kt` maps
   `FirebaseAuthException` error codes to stable UI codes (`cancelled`,
   `wrongaccount`, `network`, `feedback-failed`, `reauth-failed`,
   `nocredential`, `noactivity`, `notsignedin`, `busy`, `failed`).
@@ -1616,7 +1616,7 @@ the recent-login Google picker waits for the user.
   unmounted live settings, `scaleX` progress fill, and Save Again recovery
   stay intact.
 - Fixed the post-export sweep lag on Android WebView (in both
-  `recordly-upstream/src/components/liquid-glass/` and the committed
+  `tapswoop-upstream/src/components/liquid-glass/` and the committed
   `EditorWindow-lqCsgZNy.js` / `editor-CxoGn29j.css` bundle; **do not** run a
   plain `build-renderer.mjs` rebuild or it drops bundle-only UI):
   - Added a `samePage` fast path in `glass-sweep.ts` (used when `sweep.change`
@@ -1645,7 +1645,7 @@ the recent-login Google picker waits for the user.
     `max 111.1 → 55.6 ms`, `over50ms → 1`.
 - Verification: light/dark screenshots inspected at `120 / 260 / 480 / 1200 ms`;
   bridge `37/37`, strict parity `137/208`, Vitest `214/214` (15 files),
-  `tsc --noEmit` clean, `node --check` OK, `patches/recordly-android.patch`
+  `tsc --noEmit` clean, `node --check` OK, `patches/tapswoop-android.patch`
   regenerated LF-only (`CR=0`, `REVERSE_CHECK_OK`, strictly 5 files changed),
   and `verify-cut-room-ui.mjs` (+ `--save-recovery` + `--library-deletion`)
   passed at `360 / 390 / 430`. Signed release APK/AAB were **not** rebuilt
@@ -1668,7 +1668,7 @@ the recent-login Google picker waits for the user.
   on `analyticsConfigured` and names Firebase Analytics/Crashlytics without
   claiming advertising-ID collection. `MainActivity` release crash/nonFatal
   intent hooks and console logging are debug-only; `SileoOverlay` exact
-  loopback URL matching + `MIXED_CONTENT_NEVER_ALLOW`; `RecordlyServer`
+  loopback URL matching + `MIXED_CONTENT_NEVER_ALLOW`; `TapSwoopServer`
   requires loopback `Host` and same-origin non-GET `Origin`, sends `nosniff`
   and `no-referrer`; `ExportForegroundService` timeout rollback latches until
   idle.
@@ -1716,5 +1716,5 @@ the recent-login Google picker waits for the user.
   Firebase; Play declarations (Accessibility/FGS) + demo video; feature
   graphic/screenshots; wallpapers copyright review and 47 MB size optimization;
   arm64-only APK no longer installs on x86_64 emulators; a CSP for
-  `RecordlyServer` needs a WebView harness; the rare single-encoder rotation
+  `TapSwoopServer` needs a WebView harness; the rare single-encoder rotation
   fallback still awaits under `captureLock`.

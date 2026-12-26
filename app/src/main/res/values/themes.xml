@@ -2,8 +2,8 @@
     <!-- Keep these colors in sync with the Home surface in CutRoom.css. -->
     <color name="cut_room_light_ground">#F0F0F0</color>
     <color name="cut_room_dark_ground">#1C1C1C</color>
-    <style name="Theme.Recordly.System" parent="@android:style/Theme.Material.Light.NoActionBar" />
-    <style name="Theme.Recordly" parent="Theme.Recordly.System">
+    <style name="Theme.TapSwoop.System" parent="@android:style/Theme.Material.Light.NoActionBar" />
+    <style name="Theme.TapSwoop" parent="Theme.TapSwoop.System">
         <item name="android:windowBackground">@color/cut_room_ground</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

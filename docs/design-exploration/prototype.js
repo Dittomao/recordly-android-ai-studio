@@ -104,7 +104,7 @@ const cover = (project, isHero = false, beat = 0) => `<span class="cover ${proje
   <svg width="112" height="210" viewBox="0 0 112 210">${svgScreen[project.kind]}</svg>
   ${isHero ? `<span class="duration">${time(project.time)}</span>` : ""}</span>`;
 
-const wordmark = '<span class="wordmark"><img src="../../recordly-upstream/public/app-icons/recordly-mark.svg" alt="">TapSwoop</span>';
+const wordmark = '<span class="wordmark"><img src="../../tapswoop-upstream/public/app-icons/tapswoop-mark.svg" alt="">TapSwoop</span>';
 const projectText = (project, titleClass) => `<span class="${titleClass}"><strong>${project.name}</strong><small>${time(project.time)} · ${project.date}</small></span>`;
 const hero = (project, resume = false) => `<button type="button" class="hero-project" data-project="${project.id}" aria-label="Open ${project.name}">
   ${cover(project, true)}<span class="hero-caption"><span class="hero-text"><strong>${project.name}</strong><small>${resume ? "Resume at 0:06" : project.date}</small></span>${icon(resume ? "play" : "arrow")}</span></button>`;

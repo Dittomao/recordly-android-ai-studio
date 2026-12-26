@@ -1,12 +1,12 @@
 # Renderer patches
 
 The Android build runs the upstream Recordly renderer from
-`recordly-upstream/`, which is an independent checkout pinned at:
+`tapswoop-upstream/`, which is an independent checkout pinned at:
 
 - version `2.0.0-beta.1`
 - commit `20e9490fb3b1739cb777fa1dd56c43021114521b` (2026-11-15)
 
-`recordly-android.patch` contains every renderer change this port needs:
+`tapswoop-android.patch` contains every renderer change this port needs:
 
 - Android Cut Room: local library, record/import buttons, full-width preview,
   labeled timeline, and bottom editing panels that replace the timeline without
@@ -35,8 +35,8 @@ The Android build runs the upstream Recordly renderer from
 - Camera preview preference and native sync, scrollable recorder options above
   the action row, and webcam drag, resize and pinch previews
 - Android-only app display name, without changing desktop releases
-- TapSwoop app mark (`public/app-icons/recordly-mark.svg`, favicon
-  `public/app-icons/recordly-32.png`): the monochrome Swoop Orbit silhouette
+- TapSwoop app mark (`public/app-icons/tapswoop-mark.svg`, favicon
+  `public/app-icons/tapswoop-32.png`): the monochrome Swoop Orbit silhouette
   (tap dot, two ripple arcs and an orbital swoosh) replaces the upstream
   scalloped mark, matching the Android launcher icon (Ink on White). In-app
   the mark's background is removed and it follows the theme via
@@ -91,7 +91,7 @@ On the `ai-studio` branch, the generated renderer bundle is tracked in
 then build the bundle:
 
 ```sh
-git -C recordly-upstream apply ../patches/recordly-android.patch
+git -C tapswoop-upstream apply ../patches/tapswoop-android.patch
 node scripts/build-renderer.mjs
 ```
 
@@ -105,12 +105,12 @@ offline in a clean checkout and in an installed APK.
 
 ## Regenerating
 
-After editing `recordly-upstream/`, regenerate from the repository root:
+After editing `tapswoop-upstream/`, regenerate from the repository root:
 
 ```sh
-git -C recordly-upstream add -N .
-git -C recordly-upstream diff --binary > patches/recordly-android.patch
-git -C recordly-upstream reset
+git -C tapswoop-upstream add -N .
+git -C tapswoop-upstream diff --binary > patches/tapswoop-android.patch
+git -C tapswoop-upstream reset
 ```
 
 Use raw redirection (`cmd /c` on Windows) so the patch is UTF-8, not UTF-16,
@@ -120,6 +120,6 @@ that it matches the working tree in reverse, and that it applies to a pristine
 upstream checkout:
 
 ```sh
-git -C recordly-upstream apply --check -R ../patches/recordly-android.patch
-git -C <clean-upstream-at-pinned-commit> apply --check ../patches/recordly-android.patch
+git -C tapswoop-upstream apply --check -R ../patches/tapswoop-android.patch
+git -C <clean-upstream-at-pinned-commit> apply --check ../patches/tapswoop-android.patch
 ```

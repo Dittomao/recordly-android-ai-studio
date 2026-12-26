@@ -7,7 +7,7 @@
 > Jetpack Compose; the UI is the upstream React/PixiJS renderer in a WebView.
 > Plain `.\gradlew.bat :app:assembleDebug` from the repo root must work with
 > no `local.properties` (SDK via `ANDROID_HOME`, Firebase config via env vars
-> or `local.properties`, signing via `-PrecordlyDebugKeystore`,
+> or `local.properties`, signing via `-PtapswoopDebugKeystore`,
 > `debug.keystore` at the root, or the AGP default debug signing).
 
 Read this first. Then `docs/ANDROID.md` (current state and evidence),
@@ -22,7 +22,7 @@ For a queryable map of the whole project, start with
 
 ## What this project is
 
-TapSwoop is a hybrid port of [Recordly](https://recordly.app) to Android. The upstream
+TapSwoop is a hybrid port of the open-source [Recordly renderer](https://github.com/webadderallorg/Recordly) to Android. The upstream
 React/PixiJS/WebCodecs editor runs unchanged in a WebView. Kotlin replaces the
 Electron host: capture, tap telemetry, project storage, a loopback media
 server, and export.
@@ -30,7 +30,7 @@ server, and export.
 The Android application IDs are `app.tapswoop.android` and
 `app.tapswoop.android.debug`. Keep the Kotlin namespace, bridge contracts,
 project formats and upstream attribution intact. Old APKs using the
-`app.recordly.android` IDs remain separate installs.
+legacy application IDs remain separate installs.
 
 Do not rewrite the editor in Compose. Do not fork `vite.config.ts`. Keep the
 `window.electronAPI` names and signatures identical to upstream's preload so
@@ -39,16 +39,16 @@ upstream merges remain possible (`scripts/check-parity.mjs` enforces this).
 ## Fresh checkout
 
 Upstream is a separate, ignored git repo. This repository only tracks the
-renderer changes as `patches/recordly-android.patch`. A clone without the
+renderer changes as `patches/tapswoop-android.patch`. A clone without the
 steps below will not build.
 
 ```powershell
-git clone https://github.com/Dittomao/recordly-android.git
-cd recordly-android
-git clone https://github.com/webadderallorg/Recordly.git recordly-upstream
-git -C recordly-upstream checkout 20e9490fb3b1739cb777fa1dd56c43021114521b
-git -C recordly-upstream apply ../patches/recordly-android.patch
-Push-Location recordly-upstream; npm ci; Pop-Location
+git clone https://github.com/Dittomao/tapswoop-android.git
+cd tapswoop-android
+git clone https://github.com/webadderallorg/Recordly.git tapswoop-upstream
+git -C tapswoop-upstream checkout 20e9490fb3b1739cb777fa1dd56c43021114521b
+git -C tapswoop-upstream apply ../patches/tapswoop-android.patch
+Push-Location tapswoop-upstream; npm ci; Pop-Location
 ```
 
 `npm ci` installs the Vite/Playwright toolchain the renderer build and the
@@ -58,7 +58,7 @@ download is expected on a first setup.
 Check the patch landed:
 
 ```powershell
-git -C recordly-upstream apply --check -R ../patches/recordly-android.patch
+git -C tapswoop-upstream apply --check -R ../patches/tapswoop-android.patch
 ```
 
 `.gitattributes` marks `patches/*.patch` as `-text` so a Windows checkout keeps
@@ -89,11 +89,11 @@ newer than the APK. The debug package is `app.tapswoop.android.debug`.
 ```powershell
 node --test bridge/bridge.test.mjs bridge/android.test.mjs
 node scripts/check-parity.mjs --strict
-cd recordly-upstream
+cd tapswoop-upstream
 .\node_modules\.bin\vitest run src/components/video-editor/touchZoomPolicy.test.ts src/components/video-editor/timeline/zoomSuggestionUtils.test.ts src/components/video-editor/videoPlayback/sceneMotion.test.ts src/components/video-editor/videoPlayback/zoomRegionTiming.test.ts src/components/video-editor/videoPlayback/cameraMotionBlur.test.ts src/components/video-editor/videoPlayback/previewFrameTexture.test.ts src/lib/exporter/zoomDuration.test.ts
 .\node_modules\.bin\tsc --noEmit
 cd ..
-git -C recordly-upstream apply --check -R ../patches/recordly-android.patch
+git -C tapswoop-upstream apply --check -R ../patches/tapswoop-android.patch
 ```
 
 Name the two bridge test files explicitly: `node --test bridge/` fails on
@@ -105,7 +105,7 @@ The app must be installed and running. Each verifier brings the task forward.
 `dev/adb.mjs` talks to the existing ADB server because `adb.exe` cannot
 initialize its per-user directory on this managed Windows host; use it rather
 than raw `adb` where a script already does. Verifiers default to
-`emulator-5554`; set `RECORDLY_DEVICE` for another serial.
+`emulator-5554`; set `TAPSWOOP_DEVICE` for another serial.
 
 | Command | Proves |
 |---|---|
@@ -131,14 +131,14 @@ never commit its media.
    custom UI. A full `node scripts/build-renderer.mjs` rebuild replaces the
    packaged renderer from `upstream/dist`. The parity gate byte-compares both
    bridge files.
-2. **Renderer edits belong in `recordly-upstream/`.** Export them to
-   `patches/recordly-android.patch` following `patches/README.md`, and keep the
+2. **Renderer edits belong in `tapswoop-upstream/`.** Export them to
+   `patches/tapswoop-android.patch` following `patches/README.md`, and keep the
    reverse check passing. Do not commit the upstream checkout.
 3. **Unimplemented bridge methods fall back to the shim's neutral values.**
    Never answer with a guessed shape. Kotlin gaps are reported by parity, not
    failed; structural drift fails.
 4. **Never commit generated or evidence files**: `dev/verification/`,
-   `recordly-upstream/`, APKs, keystores. (On this ai-studio branch only,
+   `tapswoop-upstream/`, APKs, keystores. (On this ai-studio branch only,
    the built renderer under `app/src/main/assets/renderer/` is committed.)
 5. **Do not change the approved motion without evidence.** Compare against the
    Windows reference and regenerate an export, then update
@@ -190,24 +190,24 @@ The reference measurements and the verified outputs are in
 
 | Path | Role |
 |---|---|
-| `android/app/src/main/java/app/recordly/android/AppHost.kt` | Process-wide renderer install, media registry, loopback token and server |
+| `android/app/src/main/java/app/tapswoop/android/AppHost.kt` | Process-wide renderer install, media registry, loopback token and server |
 | `.../MainActivity.kt` | Single WebView, insets, surfaces (`editor`, `hud-overlay`), file chooser, capture hooks |
 | `.../NativeBridge.kt` | Native half of `window.electronAPI`; `dispatch`/`dispatchSync` are the seam |
 | `.../SileoOverlay.kt` | Transparent WebView overlay for the vendored Sileo setup; selective pill/outside touch routing and capture handoff |
-| `recordly-upstream/src/components/launch/RecorderSetup.tsx` | Sileo recorder surface, boot-pill handoff and `TapswoopRecorder` bridge |
-| `recordly-upstream/src/components/launch/sileo/` | Vendored Sileo 0.1.6 (MIT, pinned `b70fd82`); keep its source and notice |
+| `tapswoop-upstream/src/components/launch/RecorderSetup.tsx` | Sileo recorder surface, boot-pill handoff and `TapswoopRecorder` bridge |
+| `tapswoop-upstream/src/components/launch/sileo/` | Vendored Sileo 0.1.6 (MIT, pinned `b70fd82`); keep its source and notice |
 | `.../CaptureSession.kt` | Capture state machine, consent, stop/fallback, events |
 | `.../ScreenCaptureService.kt` | MediaProjection → MediaCodec → per-segment MP4, mic, pause, join |
 | `.../TouchTelemetry.kt` | Accessibility service (`:telemetry` process), click/focus recognition → session samples; short-lived node-ID bounds cache for source-less clicks |
 | `.../TelemetryClient.kt` | Private provider bridge from capture/editor to `:telemetry`; live enabled/connected status |
-| `.../RecordlyServer.kt` | Loopback HTTP: renderer assets, Range media, export channel |
+| `.../TapSwoopServer.kt` | Loopback HTTP: renderer assets, Range media, export channel |
 | `.../ProjectStore.kt` | Project CRUD, trash/relink, look migration |
 | `.../TouchPresentation.kt` | Android editor policy: touch cursor, motion blur, pulse, frame look |
 | `.../ExportStreams.kt` | Byte-channel export, integrity checks, MediaStore publish |
 | `bridge/bridge.js`, `bridge/android.js` | Shim that builds `electronAPI` before React; transport |
 | `scripts/build-renderer.mjs` | Upstream UI build → Android assets + bridge copy |
 | `scripts/check-parity.mjs` | Inventory ↔ shim ↔ Kotlin drift gate |
-| `patches/recordly-android.patch` | Every renderer change, against the pinned commit |
+| `patches/tapswoop-android.patch` | Every renderer change, against the pinned commit |
 
 ## Verified state (2026-11-23, updated 2026-12-19)
 
@@ -273,7 +273,7 @@ The reference measurements and the verified outputs are in
 ### Android Back navigation check (2026-12-14)
 
 - `bridge/android.js` owns the Back stack through
-  `window.__recordlyDismissCutRoomOverlay`: mandatory onboarding steps Back
+  `window.__tapswoopDismissCutRoomOverlay`: mandatory onboarding steps Back
   one tour page (page 1 swallows it), open menus/listboxes close, the top
   `[data-cut-overlay]` or visible modal closes (Settings sheet, library
   drawer/search/selection/rename, cleanup/account/feedback/pricing dialogs,
@@ -415,7 +415,7 @@ parity (127/208 methods implemented, 81 fallback, 0 events missing),
 `:app:testDebugUnitTest` (235 tests), `:app:assembleDebug`,
 `:app:assembleRelease`, `:app:lintDebug` (0 errors; 78 warnings), renderer
 focused suite (161 tests in 7 gate files + 44 regression tests) and
-`tsc --noEmit` clean in `recordly-upstream/`, patch reverse-check clean.
+`tsc --noEmit` clean in `tapswoop-upstream/`, patch reverse-check clean.
 
 - **Path/media security:** `ProjectStore.protectedSourcePaths` no longer calls
   `MediaRegistry.expose` on arbitrary paths (`libraryRelative` /
@@ -461,7 +461,7 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   success; `Countdown` start/cancel race fixed; `HalogenTimerView` pause/restore
   freezes the wave; `DocumentPicker` clears pending on detach and uses
   per-request cancel tokens; `SileoOverlay.hideLocked` withdraws a queued
-  480 ms start. `RecordlyServer` uses a bounded queue + request-deadline
+  480 ms start. `TapSwoopServer` uses a bounded queue + request-deadline
   watchdog; `SettingsStore` merges recording preferences under a process lock;
   telemetry/diagnostic/thumbnail writes are atomic or synchronized; feedback
   attachments/projects/thumbnails are size-capped.
@@ -479,7 +479,7 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   `useBackPreview` uses a synchronous ref; `ProjectCard` rename uses a
   per-edit session token; `RecorderSetup` uses phase/expanded refs and guards
   delayed host calls; export runner sets `exportError` on early returns.
-  `patches/recordly-android.patch` regenerated (LF, reverse-check clean) and
+  `patches/tapswoop-android.patch` regenerated (LF, reverse-check clean) and
   `app/src/main/assets/renderer/` rebuilt with `node scripts/build-renderer.mjs`.
 - **Review-driven follow-ups:** `CameraBubble.stopInternal`/`closeCamera`
   capture the handle a teardown owns and clear the track slot immediately, so
@@ -492,7 +492,7 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   exposes `withLibraryLock`, which `NativeBridge` holds across reference
   checks + deletion/removal/staging/sweep so a concurrent save cannot race.
   `ExportStreams.finalize` always clears stale caption sidecars beside the
-  destination. `RecordlyServer` uses a progress-aware idle watchdog (resets on
+  destination. `TapSwoopServer` uses a progress-aware idle watchdog (resets on
   each streamed chunk) instead of a fixed wall-clock cutoff.
   `ExportForegroundService` does not roll back an already-active service on a
   failed refresh start. `RendererAssets` restores a crash-left backup and
@@ -774,12 +774,12 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   baseline after installation, with no active projection. Real-phone CPU,
   jank and Play Store tap verification still need a recording approved on
   the phone; do not automate its consent dialog.
-- **Recordly misses the status bar and notification shade on the tested Nord
+- **TapSwoop misses the status bar and notification shade on the tested Nord
   5 build.** Explicit full-display consent reproduced it in the raw MP4.
   The Play-installed XRecorder captured both on the same phone, verified in
   its original MP4. The shipped OxygenOS screen-share controller verifies
   both app identity and signing certificate against vendor exceptions.
-  XRecorder's installed signer matches its default entry; Recordly and the
+  XRecorder's installed signer matches its default entry; TapSwoop and the
   standalone test took the protected branch. Requesting the full display
   does not change this decision. No public API remedy has been verified;
   the OnePlus compatibility report was submitted and a response is pending. See the
@@ -802,7 +802,7 @@ focused suite (161 tests in 7 gate files + 44 regression tests) and
   repaired instead of silently losing the take. To reproduce a silent
   connection, avoid `uiautomator dump` even during consent: it can rebind
   the service and mask the failure.
-- Imported clips have no Recordly telemetry, so zooms must be added manually.
+- Imported clips have no TapSwoop telemetry, so zooms must be added manually.
 - Compatible clip appends copy samples. Mixed formats use Media3 at the base
   clip's display size; unsupported hardware codecs or sizes return an error.
 - The build forces development flags (`vite.android.config.mjs`); replace them
@@ -829,7 +829,7 @@ top.
 
 - Full pre-Play audit fixes landed: prominent Accessibility disclosure
   (`TapFocusDisclosure.kt`, all routes), debug-only release QA crash hooks,
-  SileoOverlay/RecordlyServer URL+Host+Origin hardening, account deletion
+  SileoOverlay/TapSwoopServer URL+Host+Origin hardening, account deletion
   reauth then account delete (feedback retained in `/feedback`; `Source.SERVER`
   + `WriteBatch` helper kept for requested feedback removal),
   `TapFocusDisclosure` custom Cut Room-themed dialog, FeedbackService
@@ -850,3 +850,33 @@ top.
   AAB, add Play App Signing SHA to Firebase, declarations/demo video, feature
   graphic/screenshots, wallpaper copyright decision. See `docs/ANDROID.md`
   "Pre-Play-Store fix pass (2026-12-26)" for details and remaining limits.
+
+## Brand removal pass (2026-12-26)
+
+- App UI/assets, Kotlin namespace (`app.tapswoop.android`), bridge, project and
+  preference names, tests, scripts and docs now use TapSwoop/tapswoop only.
+  Upstream Recordly attribution remains only in `LICENSE.md`,
+  `THIRD_PARTY_NOTICES.txt`/`hosting/` legal pages and docs license notes, as
+  AGPL-3.0 requires.
+- Legacy `recordly*` strings remain only in `LegacyStoreMigration.kt`, the
+  bridge storage migration, and legacy project/session suffix checks so
+  existing installs keep their data (`.recordly*` -> `.tapswoop*`, settings and
+  localStorage keys). Do not remove those compatibility branches.
+- Upstream checkout is now `tapswoop-upstream/`; renderer patch is
+  `patches/tapswoop-android.patch` (LF, reverse-check and clean-checkout check
+  pass); patch README and docs were updated. GitHub repositories were renamed
+  to `Dittomao/tapswoop-android` and `Dittomao/tapswoop-android-ai-studio`
+  (old URLs redirect).
+- Packaged renderer at `app/src/main/assets/renderer/` was debranded in place
+  (it contains custom UI beyond the tracked upstream patch); `recordly-hero.png`
+  was removed from wallpapers. Fresh `node scripts/build-renderer.mjs` runs
+  still rebuild from `tapswoop-upstream/` and do not include those custom
+  built-asset features; update the upstream source before rebuilding.
+- Gates: bridge 53/53, strict parity OK (`137/208`), upstream `tsc --noEmit`
+  clean, focused Vitest 199/199, JVM 331/331, packaged Chrome UI verifiers
+  (`verify-cut-room-ui`, `verify-onboarding-ui`, `verify-recorder-ui`) pass.
+  Debug APK launched on API 37 emulator with TapSwoop Home/branding. Release
+  APK/AAB rebuilt and signed with upload key (hashes in
+  `docs/PLAY-SUBMISSION.md`); phone not attached this pass. Local `hosting/`
+  edits (repository URLs) still need `firebase deploy --only hosting --project
+  tapswoop-android`.

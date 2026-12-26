@@ -12,7 +12,7 @@ function adapter(enumerateDevices, nativeDevices = [microphone]) {
     const mediaDevices = { enumerateDevices };
     const window = {
         navigator: { mediaDevices },
-        __recordlyHost: {
+        __tapswoopHost: {
             getSync: () => JSON.stringify(nativeDevices), invoke() {}, subscribe() {},
         },
     };
@@ -68,7 +68,7 @@ function storageHarness({
         navigator: {},
         localStorage: local,
         sessionStorage: session,
-        __recordlyHost: {
+        __tapswoopHost: {
             getSync: () => JSON.stringify([]),
             invoke() {},
             subscribe() {},
@@ -215,7 +215,7 @@ function backHarness({
         matchMedia: () => ({ matches: false }),
         getComputedStyle: () => ({ display: 'block', visibility: 'visible', pointerEvents: 'auto' }),
         setTimeout: (callback) => callback(),
-        __recordlyHost: {
+        __tapswoopHost: {
             getSync: () => JSON.stringify([]),
             invoke() {},
             subscribe() {},
@@ -253,14 +253,14 @@ test('Back during an active export requests the cancel confirmation', () => {
     const exportNode = new FakeElement('export');
     const cancel = new FakeElement('cancel');
     const { window } = backHarness({ exportNode, cancel });
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(cancel.clicked, 1);
 });
 
 test('Back during an active export without a cancel control is swallowed', () => {
     const exportNode = new FakeElement('export');
     const { window } = backHarness({ exportNode });
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(exportNode.clicked, 0);
     assert.equal(exportNode.events.length, 0);
 });
@@ -271,7 +271,7 @@ test('a transient import toast cannot impersonate the export confirmation', () =
     const toast = new FakeElement('toast');
     toast.closest = selector => selector === '.toast' ? toast : null;
     const { window } = backHarness({ exportNode, cancel, confirm: toast });
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(cancel.clicked, 1);
     assert.equal(toast.clicked, 0);
     assert.equal(toast.events.length, 0);
@@ -283,7 +283,7 @@ test('Back with the export cancel confirmation open dismisses only it', () => {
     const confirm = new FakeElement('confirm');
     confirm.matchSelectors.add("[role='dialog'], [role='alertdialog']");
     const { window } = backHarness({ exportNode, cancel, confirm });
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(confirm.events.length, 1);
     assert.equal(confirm.events[0].key, 'Escape');
     assert.equal(cancel.clicked, 0);
@@ -293,13 +293,13 @@ test('predictive Back preview is blocked mid-export, commit still asks to confir
     const exportNode = new FakeElement('export');
     const cancel = new FakeElement('cancel');
     const { window } = backHarness({ exportNode, cancel });
-    window.__recordlyBackPreview.start(1);
-    window.__recordlyBackPreview.progress(0.6);
+    window.__tapswoopBackPreview.start(1);
+    window.__tapswoopBackPreview.progress(0.6);
     assert.equal(exportNode.attrs['data-back-source'], undefined,
         'no slide-away preview while an export is running');
     assert.equal(cancel.clicked, 0, 'a cancelled preview must not click Cancel');
-    window.__recordlyBackPreview.cancel();
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    window.__tapswoopBackPreview.cancel();
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(cancel.clicked, 1, 'the commit still requests the confirmation');
 });
 
@@ -312,11 +312,11 @@ test('Back with the export confirmation targets its outer modal and clicks Keep 
     confirm.queryMap = { '[data-cut-close]': [keep] };
     confirm.closest = (selector) => (selector.includes('modal-backdrop') ? outer : null);
     const { window } = backHarness({ exportNode, cancel, confirm });
-    window.__recordlyBackPreview.start(1);
+    window.__tapswoopBackPreview.start(1);
     assert.equal(outer.attrs['data-back-source'], '', 'preview targets the outer modal wrapper');
     assert.equal(confirm.attrs['data-back-source'], undefined);
-    window.__recordlyBackPreview.cancel();
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    window.__tapswoopBackPreview.cancel();
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(keep.clicked, 1, 'the explicit Keep action wins over Escape');
     assert.equal(confirm.events.length, 0);
     assert.equal(cancel.clicked, 0);
@@ -324,7 +324,7 @@ test('Back with the export confirmation targets its outer modal and clicks Keep 
 
 test('Back with no export active and nothing open still falls through', () => {
     const { window } = backHarness();
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), false);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), false);
 });
 
 test('committing during a cancel animation uses the live animation position', async () => {
@@ -348,16 +348,16 @@ test('committing during a cancel animation uses the live animation position', as
         return animation;
     };
 
-    window.__recordlyBackPreview.start(1);
+    window.__tapswoopBackPreview.start(1);
     assert.equal(animations.length, 2);
-    window.__recordlyBackPreview.progress(0.6);
+    window.__tapswoopBackPreview.progress(0.6);
     assert.ok(animations.every((a) => a.currentTime === 600));
-    window.__recordlyBackPreview.cancel();
+    window.__tapswoopBackPreview.cancel();
     assert.ok(animations.every((a) => a.playbackRate < 0));
 
     // The cancel animation has moved back to 40% while the last drag sample is 60%.
     animations.forEach((a) => { a.currentTime = 400; });
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
 
     // Remaining distance is 0.6 (not 0.4): duration = 60 + 0.6 * 90 = 114 ms.
     const expectedRate = 1000 * 0.6 / 114;
@@ -376,10 +376,10 @@ test('committing during a cancel animation uses the live animation position', as
 test('only session transitions control the export service, in order, even with a mounted card', () => {
     const { window, exportCalls } = backHarness({ exportNode: new FakeElement('export') });
     const results = [];
-    window.__recordlyNativeResolve = (id, payload) => results.push([id, JSON.parse(payload).success]);
+    window.__tapswoopNativeResolve = (id, payload) => results.push([id, JSON.parse(payload).success]);
     assert.deepEqual(exportCalls, []);
-    window.__recordlyNative.invoke('1', 'setExportInProgress', '[true]');
-    window.__recordlyNative.invoke('2', 'setExportInProgress', '[false]');
+    window.__tapswoopNative.invoke('1', 'setExportInProgress', '[true]');
+    window.__tapswoopNative.invoke('2', 'setExportInProgress', '[false]');
     assert.deepEqual(exportCalls, [true, false]);
     assert.deepEqual(results, [['1', true], ['2', true]]);
 });
@@ -407,7 +407,7 @@ test('home-at-root observer skips layout reads while onboarding is open', () => 
         matchMedia: () => ({ matches: false }),
         getComputedStyle: () => ({ display: 'block', visibility: 'visible', pointerEvents: 'auto' }),
         setTimeout: (callback) => callback(),
-        __recordlyHost: {
+        __tapswoopHost: {
             getSync: () => JSON.stringify([]),
             invoke() {},
             subscribe() {},
@@ -470,7 +470,7 @@ test('Back matching ignores English-only aria-labels and keeps the structural ex
     ]);
     // No [data-export-cancel] control is mounted, so Back is swallowed
     // (blocked) instead of clicking a button matched by its English label.
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
     assert.equal(cancel.clicked, 0);
 });
 
@@ -495,10 +495,10 @@ test('a rejected Back preview animation still settles and commits the dismiss', 
         return animation;
     };
 
-    window.__recordlyBackPreview.start(1);
+    window.__tapswoopBackPreview.start(1);
     assert.equal(animations.length, 2);
-    window.__recordlyBackPreview.progress(0.5);
-    assert.equal(window.__recordlyDismissCutRoomOverlay(), true);
+    window.__tapswoopBackPreview.progress(0.5);
+    assert.equal(window.__tapswoopDismissCutRoomOverlay(), true);
 
     // The animation is interrupted: `finished` rejects with AbortError.
     animations.forEach((a) => a.rejectFinished(new Error('AbortError')));
@@ -519,9 +519,9 @@ test('setExportInProgress propagates a native failure instead of reporting succe
     });
     const resolved = [];
     const rejected = [];
-    window.__recordlyNativeResolve = (id, payload) => resolved.push([id, JSON.parse(payload)]);
-    window.__recordlyNativeReject = (id, message) => rejected.push([id, message]);
-    window.__recordlyNative.invoke('7', 'setExportInProgress', '[true]');
+    window.__tapswoopNativeResolve = (id, payload) => resolved.push([id, JSON.parse(payload)]);
+    window.__tapswoopNativeReject = (id, message) => rejected.push([id, message]);
+    window.__tapswoopNative.invoke('7', 'setExportInProgress', '[true]');
     assert.deepEqual(resolved, []);
     assert.deepEqual(rejected, [['7', 'export service unavailable']]);
 });
@@ -529,9 +529,9 @@ test('setExportInProgress propagates a native failure instead of reporting succe
 test('setExportInProgress rejects malformed arguments without touching the export service', () => {
     const { window, exportCalls } = backHarness({ exportNode: new FakeElement('export') });
     const rejected = [];
-    window.__recordlyNativeResolve = () => { throw new Error('must not resolve'); };
-    window.__recordlyNativeReject = (id, message) => rejected.push([id, message]);
-    window.__recordlyNative.invoke('8', 'setExportInProgress', 'not json');
+    window.__tapswoopNativeResolve = () => { throw new Error('must not resolve'); };
+    window.__tapswoopNativeReject = (id, message) => rejected.push([id, message]);
+    window.__tapswoopNative.invoke('8', 'setExportInProgress', 'not json');
     assert.deepEqual(exportCalls, []);
     assert.equal(rejected.length, 1);
     assert.equal(rejected[0][0], '8');

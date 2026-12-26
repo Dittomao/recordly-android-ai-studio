@@ -10,17 +10,17 @@ function createBridge({ handleNative, fetch, token, getSync, subscribe, globals,
 	const logs = [];
 	const storage = new Map();
 	const window = {
-		__recordlyPlatform: "win32",
+		__tapswoopPlatform: "win32",
 		addEventListener() {},
-		__recordlyNative: {
+		__tapswoopNative: {
 			invoke(id, method, argsJson) {
 				const args = JSON.parse(argsJson);
 				calls.push({ id, method, args });
 				Promise.resolve()
 					.then(() => handleNative(method, args))
 					.then(
-						(result) => window.__recordlyNativeResolve(id, JSON.stringify(result)),
-						(error) => window.__recordlyNativeReject(id, error && error.message ? error.message : String(error)),
+						(result) => window.__tapswoopNativeResolve(id, JSON.stringify(result)),
+						(error) => window.__tapswoopNativeReject(id, error && error.message ? error.message : String(error)),
 					);
 			},
 			getSync(method, argsJson) {
@@ -33,8 +33,8 @@ function createBridge({ handleNative, fetch, token, getSync, subscribe, globals,
 			},
 		},
 	};
-	if (epoch !== undefined) window.__recordlyBridgeEpoch = epoch;
-	if (!handleNative) delete window.__recordlyNative;
+	if (epoch !== undefined) window.__tapswoopBridgeEpoch = epoch;
+	if (!handleNative) delete window.__tapswoopNative;
 	vm.runInNewContext(source, {
 		window,
 		location: { origin: "http://127.0.0.1:41234" },
@@ -92,7 +92,7 @@ test("export chunks reach the HTTP byte channel without JSON serialization", asy
 	const result = await api.writeExportStreamChunk("stream id", 17, sourceBytes.subarray(1, 4));
 	assert.equal(result.success, true);
 	assert.deepEqual(calls, []);
-	assert.equal(posts[0].url, "/__recordly/export?stream=stream%20id&offset=17");
+	assert.equal(posts[0].url, "/__tapswoop/export?stream=stream%20id&offset=17");
 	assert.equal(posts[0].options.method, "POST");
 	assert.deepEqual([...posts[0].options.body], [1, 2, 3]);
 });
@@ -108,7 +108,7 @@ test("export chunks carry the loopback token when native is present", async () =
 		},
 	});
 	await api.writeExportStreamChunk("s", 0, new Uint8Array([1]));
-	assert.equal(posts[0].url, "/__recordly/export?stream=s&offset=0&token=abc123");
+	assert.equal(posts[0].url, "/__tapswoop/export?stream=s&offset=0&token=abc123");
 });
 
 test("whole-buffer saves open, upload, close, and finalize", async () => {
@@ -190,7 +190,7 @@ test("a wallpaper File uploads through the byte channel instead of JSON", async 
 		"openExportStream", "finishWallpaperImport",
 	]);
 	assert.deepEqual([...posts[0].options.body], [9, 8, 7, 6]);
-	assert.equal(posts[0].url, "/__recordly/export?stream=wall-1&offset=0");
+	assert.equal(posts[0].url, "/__tapswoop/export?stream=wall-1&offset=0");
 	assert.deepEqual(calls[1].args, ["wall-1", "background.mp4"]);
 });
 
@@ -223,12 +223,12 @@ test("request ids carry a per-document epoch so stale completions miss fresh cal
 	pendingCall.then(() => { settled = true; }, () => { settled = true; });
 
 	// NativeBridge echoes the old document's id into the new page after reload.
-	freshBridge.window.__recordlyNativeResolve(oldId, JSON.stringify({ success: true, path: "/stale" }));
+	freshBridge.window.__tapswoopNativeResolve(oldId, JSON.stringify({ success: true, path: "/stale" }));
 	await Promise.resolve();
 	await Promise.resolve();
 	assert.equal(settled, false, "a stale id must not settle a new document's call");
 
-	freshBridge.window.__recordlyNativeResolve(freshId, JSON.stringify({ success: true, path: "/fresh" }));
+	freshBridge.window.__tapswoopNativeResolve(freshId, JSON.stringify({ success: true, path: "/fresh" }));
 	const freshResult = await pendingCall;
 	assert.equal(freshResult.success, true);
 	assert.equal(freshResult.path, "/fresh");
@@ -249,9 +249,9 @@ test("native rejection does not report optimistic success for mutating methods",
 		handleNative: (method) => { throw new Error(method + " exploded"); },
 	});
 	const cases = [
-		["saveProjectFile", [{}, "take", "/projects/take.recordly"]],
+		["saveProjectFile", [{}, "take", "/projects/take.tapswoop"]],
 		["createProjectFile", [{}]],
-		["trashProjectFiles", [["/projects/a.recordly"]]],
+		["trashProjectFiles", [["/projects/a.tapswoop"]]],
 		["deleteRecordingFile", ["/recordings/a.mp4"]],
 		["finishRecordingImport", []],
 		["setApplicationPreferences", [{ showInDock: false }]],
@@ -335,7 +335,7 @@ test("native calls time out instead of hanging forever", async () => {
 		handleNative: () => new Promise(() => {}),
 		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
 	});
-	const call = api.saveProjectFile([], "take", "/projects/take.recordly");
+	const call = api.saveProjectFile([], "take", "/projects/take.tapswoop");
 	assert.equal(timers.active.size, 1);
 	const [timer] = [...timers.active.values()];
 	assert.equal(timer.ms, 30000);
@@ -352,7 +352,7 @@ test("user-interaction native calls use the long timeout", async () => {
 		handleNative: () => new Promise(() => {}),
 		globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
 	});
-	const call = api.relinkProjectRecording("/projects/a.recordly", "/recordings/a.mp4");
+	const call = api.relinkProjectRecording("/projects/a.tapswoop", "/recordings/a.mp4");
 	assert.equal(timers.active.size, 1);
 	const [timer] = [...timers.active.values()];
 	assert.equal(timer.ms, 10 * 60 * 1000);

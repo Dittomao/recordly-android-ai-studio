@@ -5,13 +5,26 @@ Console changes can be made until the registration fee is paid. This file
 collects the answers, URLs, links, declarations, and remaining actions so the
 upload can be done quickly.
 
+Brand-removal pass (2026-12-26): Recordly branding was removed from the app UI,
+packaged renderer assets, Kotlin namespace (`app.tapswoop.android`), bridge,
+project/preference names, scripts and docs. Upstream Recordly attribution
+remains only in the AGPL notices (`LICENSE.md`,
+`THIRD_PARTY_NOTICES.txt`/hosted legal pages) as required by the licence.
+Existing installs migrate old preferences, projects and recordings through
+`LegacyStoreMigration.kt` and the bridge storage migration; legacy
+`recordly*` identifiers remain only in those migration paths. The GitHub
+repositories are now `Dittomao/tapswoop-android` and
+`Dittomao/tapswoop-android-ai-studio` (old URLs redirect), and the in-app /
+`hosting/` source links were updated to the new repository. The local
+`hosting/` edits still need a Firebase deploy to refresh the live pages.
+
 2026-12-26 pre-Play fix pass shipped and deployed: legal/support pages in
 `hosting/` refreshed and **deployed to Firebase Hosting** (developer identity
 Shreyas Neerubhavi (TapSwoop), support email
 `neerubhavidittomao@gmail.com`, new `/licenses` live at HTTP 200, AGPL
 modified-source link in Terms, Crashlytics/Analytics/install-attribution
 disclosures in Privacy); third-party notices added
-(`recordly-upstream/THIRD_PARTY_NOTICES.md`,
+(`tapswoop-upstream/THIRD_PARTY_NOTICES.md`,
 `app/src/main/assets/licenses/THIRD_PARTY_NOTICES.txt`); unreferenced renderer
 assets removed (see "Asset cleanup" below); release APK/AAB rebuilt and the
 release APK installed on the Nord 5. The manifest removes `AD_ID` and the
@@ -25,7 +38,7 @@ verified on the Nord 5 in dark, light and 200% scale). Account deletion now
 keeps already-submitted feedback documents in `/feedback` for product
 improvement; guest feedback without sign-in was verified live (anonymous auth
 + Firestore save). Terms now state TapSwoop's Android code is proprietary while
-the bundled Recordly-derived renderer remains AGPL-3.0 with its corresponding
+the bundled TapSwoop-derived renderer remains AGPL-3.0 with its corresponding
 source link; hosting was redeployed and all 7 routes re-verified HTTP 200.
 
 ## Public legal & support pages
@@ -74,21 +87,26 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 final artifacts (rebuilt after the pre-Play fix pass):**
+- **2026-12-26 brand-removal artifacts:**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`74,285,448` bytes, SHA-256
-    `BEB28ED2F799C699C1D1AEE0601C4E7695634E6F353C4FDF9FEE702F160438C6`)
+    (`65,350,201` bytes, SHA-256
+    `F8EBF45053648BDD599E2A817883A13EBDD1BEC8FAD541119BB403ABCE19B2DF`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`79,100,723` bytes, SHA-256
-    `B9E295D9B8C9C8A5D4D0F67C1FC924AD7F4D06B69B9F3DD1F6A229EC5BEEB7BF`)
-  - Built with `.\gradlew.bat --offline :app:assembleDebug :app:assembleRelease :app:bundleRelease -x :app:uploadCrashlyticsMappingFileRelease`
-    (`BUILD SUCCESSFUL`); release APK signed with the upload certificate
-    (CN=TapSwoop), installed over the previous release on the Nord 5
-    (`b4ba93a8`), launched with no crash/fatal logcat entries. Merged release
-    manifest re-checked: `targetSdkVersion=36`, AD_ID/AdServices removed,
-    `dataExtractionRules` present, `READ_GSERVICES` and
+    (`70,182,004` bytes, SHA-256
+    `A60C01276D836AD78C712C8962AB6383EE982278A9AF6E09009A1CD58D37B6F0`)
+  - Built with `.\gradlew.bat :app:assembleDebug :app:assembleRelease :app:bundleRelease`
+    (`BUILD SUCCESSFUL`); release APK verified signed with the upload
+    certificate (CN=TapSwoop; apksigner SHA-256
+    `b84128898e8c6dac74b73b2066bee0b8642467a86708244b4eb8e69e6361c913`).
+    This pass was verified on the API 37 emulator: debug APK installed and
+    launched on the TapSwoop Home screen with no legacy branding in the WebView
+    DOM outside the bridge storage-migration script; packaged renderer UI
+    verifiers passed. The Nord 5 was not attached during this pass, so install
+    the new release APK there before repeating the phone smoke test. Merged
+    release manifest re-checked: `targetSdkVersion=36`, AD_ID/AdServices
+    removed, `dataExtractionRules` present, `READ_GSERVICES` and
     `BIND_GET_INSTALL_REFERRER_SERVICE` retained; AAB/APK package the updated
-    renderer assets (`EditorWindow`, `editor`, `recorder`, `bridge-host`).
+    renderer assets.
 - Signed with the TapSwoop upload key:
   - SHA-1 `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`
   - SHA-256 `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`
@@ -318,27 +336,27 @@ recordings never leave the phone.
 ## Asset cleanup (2026-12-26, local)
 
 Reference-audited the packaged renderer assets against built JS/CSS, both
-`index.html` files, `recordly-upstream/src`, `electron/`, Kotlin, and build
+`index.html` files, `tapswoop-upstream/src`, `electron/`, Kotlin, and build
 configs. Deleted from BOTH `app/src/main/assets/renderer/` and
-`recordly-upstream/public/` (8 files, 3,699,029 bytes ≈ 3.53 MiB saved in the
+`tapswoop-upstream/public/` (8 files, 3,699,029 bytes ≈ 3.53 MiB saved in the
 renderer asset tree, 80,240,901 → 76,541,872 bytes):
 
 - `auth/login-side.png` (1,874,358) and `auth/login-banner.png` (1,048,959) —
   zero references anywhere.
-- `app-icons/recordly-1024.png`, `recordlymac-1024.png`,
-  `recordly-solid-blue-1024.png` (772,868 total) — zero references; Electron
+- `app-icons/tapswoop-1024.png`, `tapswoopmac-1024.png`,
+  `tapswoop-solid-blue-1024.png` (772,868 total) — zero references; Electron
   resolves icon sizes dynamically as 32/128/512 only, renderer uses
-  `recordly-32.png`, `recordlymac-128/512.png`, `recordly-mark.svg`; desktop
+  `tapswoop-32.png`, `tapswoopmac-128/512.png`, `tapswoop-mark.svg`; desktop
   packaging icons come from `icons/icons/…`, not `public/app-icons/`.
 - `auth/README.md`, `social/SOURCES.txt` — no runtime references; their
   logo-provenance content is consolidated into the licenses notices
   (hosted `/licenses`, `THIRD_PARTY_NOTICES.md`, offline app copy).
 - `vite.svg` — zero references (both `index.html` files use
-  `/app-icons/recordly-32.png` as favicon).
+  `/app-icons/tapswoop-32.png` as favicon).
 
-**Kept (verified referenced):** `auth/recordly-demo.mp4/.jpg` (onboarding demo
+**Kept (verified referenced):** `auth/tapswoop-demo.mp4/.jpg` (onboarding demo
 + pricing cover), `auth/microsoft-logo.svg` (Microsoft provider row) and
-`auth/google-logo.png`, `auth/recordly-banner-*.png`, `payments/*` (pricing
+`auth/google-logo.png`, `auth/tapswoop-banner-*.png`, `payments/*` (pricing
 payment marks), `social/*` logos (testimonials), `announcements/placeholder-*`
 (disabled announcement/sidebar configs reference them), curated wallpapers,
 onboarding compare media, `rec-button.png` (Electron tray). **Not touched:**

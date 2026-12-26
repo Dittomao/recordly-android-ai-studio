@@ -14,7 +14,7 @@
  *      `<video>` pointing at the webcam track).
  *
  * Works on the API 37 emulator and on a real phone:
- *   RECORDLY_DEVICE=b4ba93a8 node dev/verify-camera-track.mjs
+ *   TAPSWOOP_DEVICE=b4ba93a8 node dev/verify-camera-track.mjs
  *
  * Artifacts land in dev/verification/ (ignored).
  */
@@ -28,11 +28,11 @@ import { appProcessId, execOut, forward, shell } from './adb.mjs';
 
 const execFileAsync = promisify(execFile);
 const packageName = 'app.tapswoop.android.debug';
-const device = process.env.RECORDLY_DEVICE || 'emulator-5554';
+const device = process.env.TAPSWOOP_DEVICE || 'emulator-5554';
 const outputDir = new URL('./verification/', import.meta.url);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const require = createRequire(import.meta.url);
-const { chromium } = require('../recordly-upstream/node_modules/playwright');
+const { chromium } = require('../tapswoop-upstream/node_modules/playwright');
 
 await mkdir(outputDir, { recursive: true });
 
@@ -287,7 +287,7 @@ const fail = (name, error) => {
 let completed = false;
 let originalShowCameraPreviewWhileRecording = null;
 try {
-	await shell(['am', 'start', '-n', `${packageName}/app.recordly.android.MainActivity`]);
+	await shell(['am', 'start', '-n', `${packageName}/app.tapswoop.android.MainActivity`]);
 	await delay(1_000);
 	await shell(['cmd', 'statusbar', 'collapse']);
 	await delay(500);

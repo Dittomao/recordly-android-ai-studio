@@ -80,7 +80,7 @@ export async function devices() {
 async function transport() {
     const connection = await connect();
     try {
-        const serial = process.env.RECORDLY_DEVICE || 'emulator-5554';
+        const serial = process.env.TAPSWOOP_DEVICE || 'emulator-5554';
         await connection.command(`host:transport:${serial}`);
         return connection;
     } catch (error) { connection.close(); throw error; }
@@ -158,7 +158,7 @@ export async function push(local, remote) {
 export async function forward(localPort, remoteSocket) {
     const connection = await connect();
     try {
-        const serial = process.env.RECORDLY_DEVICE || 'emulator-5554';
+        const serial = process.env.TAPSWOOP_DEVICE || 'emulator-5554';
         await connection.command(`host-serial:${serial}:forward:tcp:${localPort};${remoteSocket}`);
         await connection.all();
     } finally { connection.close(); }
@@ -177,7 +177,7 @@ async function main([action, ...args]) {
         case 'exec-out': await writeFile(args[0], await execOut(args.slice(1))); break;
         case 'push': await push(args[0], args[1]); break;
         case 'install': {
-            const destination = '/data/local/tmp/recordly-debug.apk';
+            const destination = '/data/local/tmp/tapswoop-debug.apk';
             await push(args[0], destination);
             const result = await shell(['pm', 'install', '-r', destination]);
             process.stdout.write(result.stdout);

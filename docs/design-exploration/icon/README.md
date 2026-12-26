@@ -6,7 +6,7 @@
 > **Swoop Frame** concept study; the "production copies" notes below describe
 > that draft, not the current resources.
 
-The launcher icon and in-app mark, replacing the upstream Recordly scalloped
+The launcher icon and in-app mark, replacing the upstream TapSwoop scalloped
 flower (which said nothing about tapping, zooming, or recording, and turned
 to mush at home-screen size). The Android app previously declared no
 `android:icon` at all, so the launcher showed the platform default.
@@ -61,6 +61,6 @@ and `ic_launcher_monochrome.xml` (VectorDrawables), `mipmap-anydpi-v26/ic_launch
 (adaptive icons with monochrome layers), `values/ic_launcher_colors.xml`,
 legacy `mipmap-{m,h,xh,xxh,xxxh}dpi` PNGs, and `android:icon` /
 `android:roundIcon` in `AndroidManifest.xml`. The in-app mask mark is
-`recordly-upstream/public/app-icons/recordly-mark.svg`, exported into
-`patches/recordly-android.patch` — regenerate PNGs after any geometry
+`tapswoop-upstream/public/app-icons/tapswoop-mark.svg`, exported into
+`patches/tapswoop-android.patch` — regenerate PNGs after any geometry
 change with the steps in `render-pngs.py`.

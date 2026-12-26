@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import { appProcessId, execOut, forward, shell } from "./adb.mjs";
 
-const serial = process.env.RECORDLY_DEVICE || "emulator-5554";
+const serial = process.env.TAPSWOOP_DEVICE || "emulator-5554";
 assert.match(serial, /^emulator-\d+$/, "Use an emulator, not a physical device");
 const port = serial.split("-")[1];
 const visibleWindow = execFileSync("powershell.exe", [
@@ -20,7 +20,7 @@ const pkg = "app.tapswoop.android.debug";
 const pid = await appProcessId(pkg);
 assert.ok(pid, "Open a test project in the Android editor first");
 await forward(9370, `localabstract:webview_devtools_remote_${pid}`);
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9370");
 const out = new URL("./verification/cut-room/visible/", import.meta.url);
 await mkdir(out, { recursive: true });

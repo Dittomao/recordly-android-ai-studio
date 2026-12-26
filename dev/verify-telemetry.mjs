@@ -17,7 +17,7 @@ import { createRequire } from "node:module";
 import { appProcessId, shell, execOut, forward } from "./adb.mjs";
 
 const packageName = "app.tapswoop.android.debug";
-const serviceName = `${packageName}/app.recordly.android.TelemetryAccessibilityService`;
+const serviceName = `${packageName}/app.tapswoop.android.TelemetryAccessibilityService`;
 const empty = process.argv.includes("--empty");
 const interrupt = process.argv.includes("--interrupt");
 const pauseMode = process.argv.includes("--pause");
@@ -27,8 +27,8 @@ assert.equal(
 	"Choose at most one of --empty, --interrupt, --pause",
 );
 let settingsTaps = null;
-assert.match(process.env.RECORDLY_DEVICE || "emulator-5554", /^emulator-/, "Use a test emulator");
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+assert.match(process.env.TAPSWOOP_DEVICE || "emulator-5554", /^emulator-/, "Use a test emulator");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const outputDir = new URL("./verification/", import.meta.url);
 await mkdir(outputDir, { recursive: true });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,8 +41,8 @@ const decode = (text) =>
 		.replaceAll("&apos;", "'");
 
 async function androidNodes() {
-	await shell(["uiautomator", "dump", "/sdcard/recordly-window.xml"]);
-	const xml = (await execOut(["cat", "/sdcard/recordly-window.xml"])).toString();
+	await shell(["uiautomator", "dump", "/sdcard/tapswoop-window.xml"]);
+	const xml = (await execOut(["cat", "/sdcard/tapswoop-window.xml"])).toString();
 	return [...xml.matchAll(/<node\b([^>]*)>/g)].map((match) =>
 		Object.fromEntries(
 			[...match[1].matchAll(/([\w:-]+)="([^"]*)"/g)].map((attribute) => [
@@ -135,7 +135,7 @@ async function prepareSettingsControls() {
 			Math.round((bounds[1] + bounds[3]) / 2),
 		];
 	}
-	await shell(["am", "start", "-n", `${packageName}/app.recordly.android.MainActivity`]);
+	await shell(["am", "start", "-n", `${packageName}/app.tapswoop.android.MainActivity`]);
 	await delay(1_000);
 	await waitForBridgeStatus((status) => status.trusted && status.connected);
 }
@@ -193,7 +193,7 @@ async function waitForLog(pattern, timeout = 20_000) {
 await enableTelemetry();
 await delay(1_500);
 const pid = await appProcessId(packageName);
-assert.ok(pid, "Start Recordly on the emulator first");
+assert.ok(pid, "Start TapSwoop on the emulator first");
 await forward(9222, `localabstract:webview_devtools_remote_${pid}`);
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 10_000 });
 let completed = false;
@@ -201,13 +201,13 @@ let page = null;
 try {
 	// A previous take can leave the task backgrounded; a hidden page cannot be
 	// clicked. Bring the existing task to the front without recreating it.
-	await shell(["am", "start", "-n", `${packageName}/app.recordly.android.MainActivity`]);
+	await shell(["am", "start", "-n", `${packageName}/app.tapswoop.android.MainActivity`]);
 	await delay(1_000);
 	page = browser
 		.contexts()
 		.flatMap((context) => context.pages())
 		.find((candidate) => candidate.url().startsWith("http://127.0.0.1:"));
-	assert.ok(page, "Recordly renderer not found");
+	assert.ok(page, "TapSwoop renderer not found");
 	const sizeText = (await shell(["wm", "size"])).stdout;
 	const size = sizeText.match(/Override size:\s*(\d+)x(\d+)/) ?? sizeText.match(/(\d+)x(\d+)/);
 	assert.ok(size, sizeText);
@@ -273,9 +273,9 @@ try {
 				"am",
 				"startservice",
 				"-n",
-				`${packageName}/app.recordly.android.ScreenCaptureService`,
+				`${packageName}/app.tapswoop.android.ScreenCaptureService`,
 				"-a",
-				"app.recordly.android.action.STOP_CAPTURE",
+				"app.tapswoop.android.action.STOP_CAPTURE",
 			]);
 		}
 	}

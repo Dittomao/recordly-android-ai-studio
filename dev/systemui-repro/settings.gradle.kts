@@ -12,4 +12,4 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "RecordlySystemUiRepro"
+rootProject.name = "TapSwoopSystemUiRepro"

@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const { chromium } = createRequire(import.meta.url)("../recordly-upstream/node_modules/playwright");
+const { chromium } = createRequire(import.meta.url)("../tapswoop-upstream/node_modules/playwright");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const renderer = process.env.EXPORT_TEST_ROOT || join(root, "app/src/main/assets/renderer");
 const out = join(root, "dev/verification/export-frames");
@@ -39,7 +39,7 @@ try {
 	browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || "chrome" });
 	const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
 	page.on("pageerror", e => console.error(e.message));
-	await page.addInitScript(() => { window.__recordlyHost = {}; });
+	await page.addInitScript(() => { window.__tapswoopHost = {}; });
 	await page.goto(`http://127.0.0.1:${port}/?windowType=editor`);
 	for (const [encodingMode, frameRate] of cases) {
 		const bitrate = Math.round(Math.max(

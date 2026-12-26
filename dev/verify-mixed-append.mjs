@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appProcessId, execOut, forward, push, shell } from './adb.mjs';
 
-assert.match(process.env.RECORDLY_DEVICE || 'emulator-5554', /^emulator-/, 'Use a test emulator');
+assert.match(process.env.TAPSWOOP_DEVICE || 'emulator-5554', /^emulator-/, 'Use a test emulator');
 const pkg = 'app.tapswoop.android.debug';
 const verification = fileURLToPath(new URL('./verification/', import.meta.url));
 await mkdir(verification, { recursive: true });
@@ -17,7 +17,7 @@ const remoteDir = `/data/user/0/${pkg}/files/media/recordings`;
 const remoteFiles = [];
 const localFiles = {};
 const sourceHashes = new Map();
-const { chromium } = createRequire(import.meta.url)('../recordly-upstream/node_modules/playwright');
+const { chromium } = createRequire(import.meta.url)('../tapswoop-upstream/node_modules/playwright');
 
 function ffmpeg(...args) {
     return execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', ...args]);
@@ -91,7 +91,7 @@ fixture('same-size-high', 'blue', '360x640', 30, 'high', { frequency: 880, rate:
 fixture('silent', 'red', '360x640', 30, 'baseline');
 
 const pid = await appProcessId(pkg);
-assert.match(pid, /^\d+$/, 'Start the Recordly debug app on the emulator');
+assert.match(pid, /^\d+$/, 'Start the TapSwoop debug app on the emulator');
 await forward(9223, `localabstract:webview_devtools_remote_${pid}`);
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9223', { timeout: 30_000 });
 const page = browser.contexts().flatMap(context => context.pages())
@@ -99,7 +99,7 @@ const page = browser.contexts().flatMap(context => context.pages())
 let previous;
 const results = [];
 try {
-    assert.ok(page, 'Recordly renderer not found');
+    assert.ok(page, 'TapSwoop renderer not found');
     await page.waitForFunction(() => typeof window.electronAPI?.importRecording === 'function',
         undefined, { timeout: 30_000 });
     previous = await page.evaluate(() => window.electronAPI.getCurrentVideoPath());
@@ -112,7 +112,7 @@ try {
         const result = await page.evaluate(([a, b]) => window.electronAPI.importRecording(a, b), [first, second]);
         assert.equal(result.success, true, result.error);
         const media = result.value;
-        assert.match(media.path, /\/recordings\/\.recordly-media\/import-[a-z0-9-]+\.mp4$/i);
+        assert.match(media.path, /\/recordings\/\.tapswoop-media\/import-[a-z0-9-]+\.mp4$/i);
         remoteFiles.push(media.path, `${media.path}.cursor.json`);
         const accepted = await page.evaluate(path => window.electronAPI.finishRecordingImport(path, true), media.path);
         assert.equal(accepted.success, true, accepted.error);

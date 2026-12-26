@@ -162,13 +162,13 @@ function hostMethodRefs(source) {
 	return new Set([...source.matchAll(/\bhost\.([A-Za-z0-9_]+)/g)].map(match => match[1]));
 }
 
-/** Keys exposed on window.__recordlyNative by bridge/android.js. */
+/** Keys exposed on window.__tapswoopNative by bridge/android.js. */
 function androidNativeMethods(source) {
-	const start = source.indexOf("window.__recordlyNative = {");
-	if (start < 0) fail("bridge/android.js has no window.__recordlyNative object");
+	const start = source.indexOf("window.__tapswoopNative = {");
+	if (start < 0) fail("bridge/android.js has no window.__tapswoopNative object");
 	const open = source.indexOf("{", start);
 	const end = source.indexOf("\n\t};", open);
-	if (end < 0) fail("bridge/android.js window.__recordlyNative has no closing brace");
+	if (end < 0) fail("bridge/android.js window.__tapswoopNative has no closing brace");
 	const body = source.slice(open, end);
 	return new Set([...body.matchAll(/^\t\t([A-Za-z0-9_]+):/gm)].map(match => match[1]));
 }
@@ -223,7 +223,7 @@ const devDefaults = devDefaultKeys(bridgeSource);
 const syncMethods = syncMethodKeys(bridgeSource);
 const bridgeSurface = new Set([...methodNames, ...devDefaults, ...eventChannels]);
 
-const kotlinSource = read("app/src/main/java/app/recordly/android/NativeBridge.kt");
+const kotlinSource = read("app/src/main/java/app/tapswoop/android/NativeBridge.kt");
 const kotlinSyncNames = kotlinWhenNames(kotlinSource, "dispatchSync");
 const kotlinAsyncNames = kotlinWhenNames(kotlinSource, "dispatch");
 const kotlinNames = new Set([...kotlinSyncNames, ...kotlinAsyncNames]);
@@ -283,10 +283,10 @@ const interfaceFailures = [
 		name => `android.js host method missing from NativeBridge @JavascriptInterface: ${name}`,
 	),
 	...sorted([...androidNative].filter(name => !kotlinInterface.has(name))).map(
-		name => `android.js __recordlyNative method missing from NativeBridge @JavascriptInterface: ${name}`,
+		name => `android.js __tapswoopNative method missing from NativeBridge @JavascriptInterface: ${name}`,
 	),
 	...sorted([...nativeTransport].filter(name => !androidNative.has(name))).map(
-		name => `bridge.js native transport call missing from android.js __recordlyNative: ${name}`,
+		name => `bridge.js native transport call missing from android.js __tapswoopNative: ${name}`,
 	),
 	...sorted([...nativeTransport].filter(name => !kotlinInterface.has(name))).map(
 		name => `bridge.js native transport call missing from NativeBridge @JavascriptInterface: ${name}`,
@@ -376,7 +376,7 @@ const report = {
 if (ARGS.has("--json")) {
 	console.log(JSON.stringify({ ...report, strictFailures }, null, 2));
 } else {
-	console.log("Recordly bridge parity");
+	console.log("TapSwoop bridge parity");
 	console.log(`  inventory : ${report.inventory.methods} entries (${report.inventory.callableMethods} methods + ` +
 		`${report.inventory.eventChannels} events) ` +
 		Object.entries(report.inventory.categories).map(([key, value]) => `${key} ${value}`).join(", "));

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { appProcessId, forward, shell } from './adb.mjs';
 
-assert.match(process.env.RECORDLY_DEVICE || 'emulator-5554', /^emulator-/, 'Use a test emulator');
+assert.match(process.env.TAPSWOOP_DEVICE || 'emulator-5554', /^emulator-/, 'Use a test emulator');
 const fixture = process.argv[2];
 assert.ok(fixture, 'Usage: node dev/verify-export-save.mjs <test-fixture.mp4>');
 const bytes = await readFile(fixture);
@@ -18,7 +18,7 @@ const exportsRoot = `/data/user/0/${packageName}/files/media/exports`;
 const blocker = `${exportsRoot}/${fileName}.blocker`;
 const galleryPath = `/sdcard/Movies/TapSwoop/${fileName}`;
 const expectedHash = createHash('sha256').update(bytes).digest('hex');
-const { chromium } = createRequire(import.meta.url)('../recordly-upstream/node_modules/playwright');
+const { chromium } = createRequire(import.meta.url)('../tapswoop-upstream/node_modules/playwright');
 
 async function command(...args) {
     const reply = await shell(args);
@@ -32,7 +32,7 @@ function galleryRows() {
 }
 
 const pid = await appProcessId(packageName);
-assert.match(pid, /^\d+$/, 'Start Recordly on the emulator first');
+assert.match(pid, /^\d+$/, 'Start TapSwoop on the emulator first');
 const port = 9223;
 await forward(port, `localabstract:webview_devtools_remote_${pid}`);
 const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 20_000 });
@@ -42,7 +42,7 @@ let blockerCreated = false;
 try {
     page = browser.contexts().flatMap(context => context.pages())
         .find(candidate => candidate.url().startsWith('http://127.0.0.1:'));
-    assert.ok(page, 'Recordly renderer not found');
+    assert.ok(page, 'TapSwoop renderer not found');
     const expectedPath = `${exportsRoot}/${fileName}`;
     assert.match(await galleryRows(), /No result found/i, 'Fixture name already exists in MediaStore');
     // The destination is under the allowed export root, but its parent is

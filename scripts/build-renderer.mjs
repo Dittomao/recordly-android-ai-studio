@@ -1,5 +1,5 @@
 /**
- * Builds the Recordly renderer for Android and installs it into the APK assets.
+ * Builds the TapSwoop renderer for Android and installs it into the APK assets.
  *
  *   node scripts/build-renderer.mjs [--skip-build | --bridge-only]
  *
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const PROJECT_ROOT = resolve(HERE, "..");
-const UPSTREAM = join(PROJECT_ROOT, "recordly-upstream");
+const UPSTREAM = join(PROJECT_ROOT, "tapswoop-upstream");
 const DIST = join(UPSTREAM, "dist");
 const TARGET = join(PROJECT_ROOT, "app", "src", "main", "assets", "renderer");
 const BRIDGE_SOURCE = join(PROJECT_ROOT, "bridge", "bridge.js");
@@ -45,7 +45,7 @@ function run(command, args, cwd) {
 	execFileSync(command, args, {
 		cwd,
 		stdio: "inherit",
-		env: { ...process.env, RECORDLY_RENDERER_ONLY: "1", RECORDLY_ANDROID_DISPLAY_NAME: appName },
+		env: { ...process.env, TAPSWOOP_RENDERER_ONLY: "1", TAPSWOOP_ANDROID_DISPLAY_NAME: appName },
 	});
 }
 

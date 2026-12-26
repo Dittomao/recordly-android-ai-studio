@@ -1,11 +1,11 @@
 /**
- * Recordly bridge shim.
+ * TapSwoop bridge shim.
  *
- * Implements `window.electronAPI` — the single seam between the Recordly
+ * Implements `window.electronAPI` — the single seam between the TapSwoop
  * renderer and the host — for Android.
  *
  * Two backends:
- *   1. NATIVE  — inside the Android WebView, `window.__recordlyNative` is
+ *   1. NATIVE  — inside the Android WebView, `window.__tapswoopNative` is
  *                injected by the Kotlin host via addJavascriptInterface.
  *                Calls are async request/response; events are pushed back.
  *   2. DEV     — in a desktop browser (no native object), returns the same
@@ -22,7 +22,7 @@
 (function () {
 	"use strict";
 
-	var native = window.__recordlyNative || null;
+	var native = window.__tapswoopNative || null;
 	var HAS_NATIVE = !!native;
 
 	/* ------------------------------------------------------------------ *
@@ -36,8 +36,8 @@
 	 * restarted at 1.
 	 */
 	var EPOCH =
-		window.__recordlyBridgeEpoch != null && String(window.__recordlyBridgeEpoch) !== ""
-			? String(window.__recordlyBridgeEpoch)
+		window.__tapswoopBridgeEpoch != null && String(window.__tapswoopBridgeEpoch) !== ""
+			? String(window.__tapswoopBridgeEpoch)
 			: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
 	var pending = new Map();
 	var sequence = 0;
@@ -120,7 +120,7 @@
 	}
 
 	/** Called from Kotlin when a native call completes. */
-	window.__recordlyNativeResolve = function (id, payloadJson) {
+	window.__tapswoopNativeResolve = function (id, payloadJson) {
 		var entry = pending.get(id);
 		if (!entry) return;
 		pending.delete(id);
@@ -141,7 +141,7 @@
 	};
 
 	/** Called from Kotlin when a native call fails. */
-	window.__recordlyNativeReject = function (id, message) {
+	window.__tapswoopNativeReject = function (id, message) {
 		var entry = pending.get(id);
 		if (!entry) return;
 		pending.delete(id);
@@ -193,7 +193,7 @@
 	}
 
 	/** Called from Kotlin to deliver an event payload. */
-	window.__recordlyNativeEmit = function (channel, payloadJson) {
+	window.__tapswoopNativeEmit = function (channel, payloadJson) {
 		var set = listeners.get(channel);
 		if (!set || set.size === 0) return;
 		var payload;
@@ -214,12 +214,12 @@
 	/* ------------------------------------------------------------------ *
 	 * Dev-time defaults (no native backend)
 	 *
-	 * Mirrors recordly-upstream/tests/ui/bridge.ts so the editor behaves
+	 * Mirrors the documented bridge inventory so the editor behaves
 	 * the same in a desktop browser as it does under upstream's UI suite.
 	 * ------------------------------------------------------------------ */
 
-	var platform = window.__recordlyPlatform || (HAS_NATIVE ? "android" : "android");
-	var videoFixture = window.__recordlyDevVideo || "fixtures/preview.mp4";
+	var platform = window.__tapswoopPlatform || (HAS_NATIVE ? "android" : "android");
+	var videoFixture = window.__tapswoopDevVideo || "fixtures/preview.mp4";
 
 	var devPreferences = {
 		success: true,
@@ -352,7 +352,7 @@
 			return platform;
 		},
 		getAppVersion: function () {
-			return window.__recordlyAppVersion || "0.0.0-dev";
+			return window.__tapswoopAppVersion || "0.0.0-dev";
 		},
 		getAssetBasePath: function () {
 			return location.origin + "/";
@@ -510,14 +510,14 @@
 		createProjectFile: function () {
 			return {
 				success: true,
-				path: devState.projectsDirectory + "/Untitled Project.recordly",
+				path: devState.projectsDirectory + "/Untitled Project.tapswoop",
 				projectId: "dev-project",
 			};
 		},
 		saveProjectFile: function (_data, _name, projectPath) {
 			return {
 				success: true,
-				path: projectPath || devState.projectsDirectory + "/Untitled Project.recordly",
+				path: projectPath || devState.projectsDirectory + "/Untitled Project.tapswoop",
 				projectId: "dev-project",
 			};
 		},
@@ -573,7 +573,7 @@
 
 		/* updates — nothing to update on a sideloaded APK */
 		getUpdateStatusSummary: function () {
-			return { status: "idle", currentVersion: window.__recordlyAppVersion || "0.0.0", availableVersion: null };
+			return { status: "idle", currentVersion: window.__tapswoopAppVersion || "0.0.0", availableVersion: null };
 		},
 		checkForAppUpdates: ok,
 		getAutomaticUpdateDownloadsEnabled: function () {
@@ -1055,7 +1055,7 @@
 	/** Keep typed arrays off the JSON bridge and write them as raw HTTP bodies. */
 	function postExportChunk(streamId, position, bytes) {
 		var url =
-			"/__recordly/export?stream=" +
+			"/__tapswoop/export?stream=" +
 			encodeURIComponent(String(streamId)) +
 			"&offset=" +
 			encodeURIComponent(String(position)) +
@@ -1341,12 +1341,12 @@
 
 	window.electronAPI = api;
 
-	window.__recordlyBridge = {
+	window.__tapswoopBridge = {
 		hasNative: HAS_NATIVE,
 		platform: platform,
 		methods: Object.keys(api),
 		emit: function (channel, payload) {
-			window.__recordlyNativeEmit(channel, JSON.stringify(payload === undefined ? null : payload));
+			window.__tapswoopNativeEmit(channel, JSON.stringify(payload === undefined ? null : payload));
 		},
 		dev: DEV_DEFAULTS,
 		state: devState,

@@ -1,6 +1,6 @@
 # TapSwoop
 
-A hybrid port of [Recordly](https://recordly.app) — the open-source screen
+A hybrid port of [Recordly](https://github.com/webadderallorg/Recordly) — the open-source screen
 recorder and editor — to Android. The upstream React/PixiJS/WebCodecs renderer
 runs inside a WebView; Kotlin supplies the `window.electronAPI` bridge, screen
 capture, tap telemetry, project storage, a loopback media server, and export.
@@ -22,14 +22,14 @@ capture, tap telemetry, project storage, a loopback media server, and export.
 |---|---|
 | `app/` (repo root) | Kotlin host, Gradle project, committed renderer assets (`app/src/main/assets/renderer/`) |
 | `bridge/` | `android.js` transport and the `bridge.js` shim that builds `window.electronAPI` |
-| `recordly-upstream/` | pinned upstream checkout (own git repo, not tracked here) |
+| `tapswoop-upstream/` | pinned upstream checkout (own git repo, not tracked here) |
 | `scripts/` | renderer/APK build and parity checks |
 | `dev/` | emulator verifiers and inspection tools |
 | `docs/branding/` | TapSwoop app logo ("The Swoop Orbit"): masters, Play icon, preview, rationale |
 | `patches/` | renderer changes as a patch against the pinned upstream commit |
 | `PORTING-PLAN.md` | full bridge inventory, decisions, and history |
 | `AGENTS.md` | handoff: fresh checkout, gates, rules, known limits |
-| `LICENSE.md` | AGPL-3.0, inherited from the Recordly renderer |
+| `LICENSE.md` | AGPL-3.0, inherited from the upstream renderer |
 
 ## Build
 
@@ -49,7 +49,7 @@ older APKs and does not move their private data. See `docs/COMMANDS.md` for veri
 ## Google AI Studio
 
 This branch is the AI Studio-importable mirror of canonical
-`recordly-android` (`master`): identical app code and the same committed
+`tapswoop-android` (`master`): identical app code and the same committed
 renderer assets, only the flattened root-level Gradle layout differs. AI
 Studio preview/install runs debug builds, like canonical local builds.
 
