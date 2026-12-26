@@ -143,6 +143,18 @@
             android:exported="false"
             android:process=":telemetry" />
 
+        <!-- 1-tap Quick Settings tile to start/stop recording from anywhere. -->
+        <service
+            android:name=".TapSwoopTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_recording"
+            android:label="@string/quick_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
     </application>
 
 </manifest>

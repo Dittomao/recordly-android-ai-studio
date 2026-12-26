@@ -314,4 +314,65 @@ class CaptureFailureNoticeTest {
         assertFalse(smoothedOff.connected)
         TapFocusUiGrace.reset()
     }
+
+    // --- device audio (system playback capture) -------------------------- //
+
+    @Test
+    fun systemAudioNoticeOnlyWhenInterrupted() {
+        assertNull(CaptureFailureNotice.systemAudioNotice(interrupted = false))
+        assertEquals(
+            CaptureFailureNotice.SYSTEM_AUDIO_INTERRUPTED_MESSAGE,
+            CaptureFailureNotice.systemAudioNotice(interrupted = true),
+        )
+        assertTrue(
+            CaptureFailureNotice.SYSTEM_AUDIO_INTERRUPTED_MESSAGE
+                .contains("Device audio interrupted during recording"),
+        )
+        assertTrue(
+            CaptureFailureNotice.SYSTEM_AUDIO_INTERRUPTED_MESSAGE.contains("incomplete"),
+        )
+    }
+
+    @Test
+    fun savedNoticeIncludesSystemAudioInterruption() {
+        // Rides along with the other notices.
+        val stacked = CaptureFailureNotice.savedNotice(
+            tapNotice = null,
+            microphoneInterrupted = true,
+            cameraEnabled = true,
+            webcamWritten = true,
+            cameraFailure = false,
+            storageFailed = false,
+            systemAudioInterrupted = true,
+        )
+        assertEquals(
+            CaptureFailureNotice.MICROPHONE_INTERRUPTED_MESSAGE + " " +
+                CaptureFailureNotice.SYSTEM_AUDIO_INTERRUPTED_MESSAGE,
+            stacked,
+        )
+        // Alone, without microphone or camera loss.
+        assertEquals(
+            CaptureFailureNotice.SYSTEM_AUDIO_INTERRUPTED_MESSAGE,
+            CaptureFailureNotice.savedNotice(
+                tapNotice = null,
+                microphoneInterrupted = false,
+                cameraEnabled = false,
+                webcamWritten = false,
+                cameraFailure = false,
+                storageFailed = false,
+                systemAudioInterrupted = true,
+            ),
+        )
+        // Default (false) adds nothing.
+        assertNull(
+            CaptureFailureNotice.savedNotice(
+                tapNotice = null,
+                microphoneInterrupted = false,
+                cameraEnabled = false,
+                webcamWritten = false,
+                cameraFailure = false,
+                storageFailed = false,
+            ),
+        )
+    }
 }

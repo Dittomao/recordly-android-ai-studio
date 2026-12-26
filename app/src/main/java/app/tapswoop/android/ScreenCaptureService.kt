@@ -306,6 +306,12 @@ object CaptureFailureNotice {
     const val MICROPHONE_INTERRUPTED_MESSAGE =
         "Microphone interrupted during recording — audio may be incomplete."
 
+    const val SYSTEM_AUDIO_UNAVAILABLE_MESSAGE =
+        "Device audio unavailable. Continuing screen recording."
+
+    const val SYSTEM_AUDIO_INTERRUPTED_MESSAGE =
+        "Device audio interrupted during recording — audio may be incomplete."
+
     const val CAMERA_INTERRUPTED_MESSAGE =
         "Camera interrupted during recording — camera video may be incomplete."
 
@@ -334,6 +340,9 @@ object CaptureFailureNotice {
 
     fun microphoneNotice(interrupted: Boolean): String? =
         if (interrupted) MICROPHONE_INTERRUPTED_MESSAGE else null
+
+    fun systemAudioNotice(interrupted: Boolean): String? =
+        if (interrupted) SYSTEM_AUDIO_INTERRUPTED_MESSAGE else null
 
     /**
      * Camera verdict for a finished take. A written track with a failed
@@ -370,10 +379,12 @@ object CaptureFailureNotice {
         webcamWritten: Boolean,
         cameraFailure: Boolean,
         storageFailed: Boolean,
+        systemAudioInterrupted: Boolean = false,
     ): String? = combine(
         tapNotice,
         if (storageFailed) CaptureStoragePreflight.NO_SPACE_MESSAGE else null,
         microphoneNotice(microphoneInterrupted),
+        systemAudioNotice(systemAudioInterrupted),
         if (storageFailed) {
             null
         } else {
@@ -501,6 +512,9 @@ class ScreenCaptureService : Service() {
     private var virtualEncodeHeight = 0
 
     private var microphoneEnabled = false
+    private var systemAudioEnabled = false
+    @Volatile
+    private var micMuted = false
     private var cameraEnabled = false
 
     /**
@@ -540,6 +554,7 @@ class ScreenCaptureService : Service() {
      */
     private var cameraFailureDuringTake = false
     private var microphoneInterruptedDuringTake = false
+    private var systemAudioInterruptedDuringTake = false
 
     /**
      * Whether any segment/microphone/camera/transcode failure during the take
@@ -569,6 +584,7 @@ class ScreenCaptureService : Service() {
     private var segmentStartError: Throwable? = null
 
     private var microphoneUnavailableNotified = false
+    private var systemAudioUnavailableNotified = false
     private var tapFocusStarted = false
     private var tapFocusDisconnectsAtStart = 0
     private var recoveryAttempts = 0
@@ -656,6 +672,8 @@ class ScreenCaptureService : Service() {
                 }
             }.onFailure { Log.w(TAG, "pause toggle dropped: finalizer shut down", it) }
 
+            ACTION_TOGGLE_MIC_MUTE -> toggleMicMuteInternal()
+
             else -> Log.w(TAG, "unknown action ${intent?.action}")
         }
         // A restart would try to reuse a dead projection token; the recording is
@@ -709,9 +727,11 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        microphoneEnabled = intent.getBooleanExtra(EXTRA_MICROPHONE, false) &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+        val hasAudioPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+        microphoneEnabled = intent.getBooleanExtra(EXTRA_MICROPHONE, false) && hasAudioPermission
+        systemAudioEnabled = intent.getBooleanExtra(EXTRA_SYSTEM_AUDIO, false) && hasAudioPermission
+        micMuted = false
         // The front camera records to a separate sibling track (the editor
         // composites it), so only the camera grant gates it — overlay drawing
         // is needed solely for the setup preview bubble. Mode B
@@ -755,10 +775,12 @@ class ScreenCaptureService : Service() {
         cameraTrackFailures = 0
         cameraFailureDuringTake = false
         microphoneInterruptedDuringTake = false
+        systemAudioInterruptedDuringTake = false
         storageFailureDuringTake = false
         transcodeFitError = null
         segmentStartError = null
         microphoneUnavailableNotified = false
+        systemAudioUnavailableNotified = false
         timelineBasePtsUs = -1L
         originAligned.set(false)
         finalizeClaimed.set(false)
@@ -922,7 +944,7 @@ class ScreenCaptureService : Service() {
         stopping = false
         SileoOverlay.showRecordingHud(this)
         showNotification()
-        CaptureSession.onCaptureStarted(microphoneEnabled)
+        CaptureSession.onCaptureStarted(microphoneEnabled, systemAudioEnabled)
         AppAnalytics.recordCaptureStarted(
             context = this,
             micRequested = intent.getBooleanExtra(EXTRA_MICROPHONE, false),
@@ -939,7 +961,11 @@ class ScreenCaptureService : Service() {
             encodeHeight = encodeHeight,
             fps = TARGET_FRAME_RATE,
         )
-        Log.i(TAG, "capture started ${width}x$height (encode ${encodeWidth}x$encodeHeight) @ $densityDpi (microphone=$microphoneEnabled)")
+        Log.i(
+            TAG,
+            "capture started ${width}x$height (encode ${encodeWidth}x$encodeHeight) @ $densityDpi " +
+                "(microphone=$microphoneEnabled systemAudio=$systemAudioEnabled)",
+        )
     }
 
     /**
@@ -1523,6 +1549,8 @@ class ScreenCaptureService : Service() {
         // camera join, an interrupted microphone, and a lost/partial
         // camera track all ride the same toast + notification instead of
         // failing (or silently shrinking) an otherwise valid screen take.
+        val anySystemAudioFailure = systemAudioInterruptedDuringTake ||
+            segmentSnapshot.any { it.microphone?.let { mic -> mic.hasSystemAudio && mic.systemAudioFailure != null } == true }
         val finalNotice = CaptureFailureNotice.savedNotice(
             tapNotice = tapNotice,
             microphoneInterrupted = microphoneInterrupted,
@@ -1537,6 +1565,7 @@ class ScreenCaptureService : Service() {
             storageFailed = storageFailureDuringTake ||
                 CaptureStoragePreflight.isNoSpaceError(cameraJoinError) ||
                 CaptureStoragePreflight.isNoSpaceError(fitError),
+            systemAudioInterrupted = anySystemAudioFailure,
         )
         notifySaved(target, finalNotice)
         stopSelf()
@@ -1647,6 +1676,11 @@ class ScreenCaptureService : Service() {
             if (!microphone.finished.await(SEGMENT_DRAIN_TIMEOUT_S, TimeUnit.SECONDS)) {
                 Log.w(TAG, "microphone segment ${segment.index} did not drain in time")
             }
+            if (microphone.systemAudioFailure != null) {
+                Log.w(TAG, "device audio segment ${segment.index} did not finish cleanly", microphone.systemAudioFailure)
+                noteStorageFailure(microphone.systemAudioFailure)
+                if (microphone.hasSystemAudio) systemAudioInterruptedDuringTake = true
+            }
             if (microphone.failure != null) {
                 // A cleanup/EOS failure does not invalidate the AAC samples that
                 // were already muxed; validate the file instead of disabling
@@ -1659,9 +1693,15 @@ class ScreenCaptureService : Service() {
                 // saved-recording notice — the video is kept either way.
                 // A zero-sample loss keeps the immediate toast below and
                 // stays out of the final notice, so it is told only once.
-                if (microphone.hasSamples()) microphoneInterruptedDuringTake = true
+                if (microphone.hasSamples()) {
+                    if (microphone.hasMicrophone) microphoneInterruptedDuringTake = true
+                    else systemAudioInterruptedDuringTake = true
+                }
             }
-            if (!microphone.hasSamples()) notifyMicrophoneUnavailable()
+            if (!microphone.hasSamples()) {
+                if (microphone.hasMicrophone) notifyMicrophoneUnavailable()
+                else notifySystemAudioUnavailable()
+            }
         }
         // The recorder stop was already requested above, alongside the
         // microphone stop; here we only await its latch. A segment recovered
@@ -3193,15 +3233,61 @@ class ScreenCaptureService : Service() {
         previousCameraHandle: CameraBubble.TrackHandle? = null,
     ) {
         val index = segment.index
-        if (microphoneEnabled) {
-            segment.microphone = try {
-                MicrophoneCapture.start(File(segmentDir, "microphone-$index.m4a"))
-            } catch (error: Throwable) {
-                Log.w(TAG, "could not start the microphone", error)
-                noteStorageFailure(error)
-                microphoneEnabled = false
-                notifyMicrophoneUnavailable()
-                null
+        if (microphoneEnabled || systemAudioEnabled) {
+            val audioFile = File(segmentDir, "microphone-$index.m4a")
+            val activeProjection = projection
+            val wantMic = microphoneEnabled
+            val wantSys = systemAudioEnabled && activeProjection != null
+            if (wantMic || wantSys) {
+                var started: MicrophoneCapture? = null
+                try {
+                    started = MicrophoneCapture.start(
+                        file = audioFile,
+                        capturesMicrophone = wantMic,
+                        capturesSystemAudio = wantSys,
+                        projection = activeProjection,
+                        initialMuted = micMuted,
+                    )
+                } catch (error: Throwable) {
+                    Log.w(TAG, "could not start audio (mic=$wantMic sys=$wantSys)", error)
+                    noteStorageFailure(error)
+                    if (wantMic && wantSys) {
+                        // Do not lose internal device audio when only the mic fails.
+                        microphoneEnabled = false
+                        notifyMicrophoneUnavailable()
+                        showNotification()
+                        started = try {
+                            MicrophoneCapture.start(
+                                file = audioFile,
+                                capturesMicrophone = false,
+                                capturesSystemAudio = true,
+                                projection = activeProjection,
+                                initialMuted = false,
+                            )
+                        } catch (sysError: Throwable) {
+                            Log.w(TAG, "could not fall back to device audio", sysError)
+                            noteStorageFailure(sysError)
+                            systemAudioEnabled = false
+                            notifySystemAudioUnavailable()
+                            null
+                        }
+                    } else {
+                        if (wantMic) {
+                            microphoneEnabled = false
+                            notifyMicrophoneUnavailable()
+                            showNotification()
+                        }
+                        if (wantSys) {
+                            systemAudioEnabled = false
+                            notifySystemAudioUnavailable()
+                        }
+                    }
+                }
+                if (started != null && wantSys && !started.hasSystemAudio) {
+                    systemAudioEnabled = false
+                    notifySystemAudioUnavailable()
+                }
+                segment.microphone = started
             }
         }
         // Mode B never starts a recorder: the preview bubble stays
@@ -3564,11 +3650,18 @@ class ScreenCaptureService : Service() {
      * acts on the service; stop is routed through [CaptureSession], so the
      * renderer still ends the session and opens the editor.
      */
-    private fun showNotification(starting: Boolean = false, finishing: Boolean = false): Boolean {
+    private fun showNotification(
+        starting: Boolean = false,
+        finishing: Boolean = false,
+        updateOnly: Boolean = false,
+    ): Boolean {
+        val micLive = microphoneEnabled && !starting && !finishing
         val text = when {
             finishing -> "Finishing the recording…"
             starting -> "Starting…"
+            paused && microphoneEnabled && micMuted -> "Paused · Muted"
             paused -> "Paused"
+            microphoneEnabled && micMuted -> "Recording · Muted"
             else -> "Recording"
         }
         if (starting) {
@@ -3594,14 +3687,33 @@ class ScreenCaptureService : Service() {
             }
 
         if (!starting && !finishing) {
+            val micLabel = getString(if (micMuted) R.string.recording_unmute_action else R.string.recording_mute_action)
             val compact = RemoteViews(packageName, R.layout.notification_recording).apply {
                 setTextViewText(R.id.recording_status, text)
+                setViewVisibility(R.id.recording_mic_action, if (micLive) android.view.View.VISIBLE else android.view.View.GONE)
+                if (micLive) {
+                    setTextViewText(R.id.recording_mic_action, micLabel)
+                    setTextColor(
+                        R.id.recording_mic_action,
+                        if (micMuted) COLOR_MIC_MUTED else COLOR_MIC_LIVE,
+                    )
+                    setOnClickPendingIntent(R.id.recording_mic_action, serviceIntent(ACTION_TOGGLE_MIC_MUTE, 3))
+                }
                 setTextViewText(R.id.recording_pause_action, if (paused) "Resume" else "Pause")
                 setOnClickPendingIntent(R.id.recording_pause_action, serviceIntent(ACTION_TOGGLE_PAUSE, 1))
                 setOnClickPendingIntent(R.id.recording_stop_action, serviceIntent(ACTION_STOP_FROM_NOTIFICATION, 2))
             }
             builder.setStyle(Notification.DecoratedCustomViewStyle())
                 .setCustomContentView(compact)
+            if (micLive) {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        null,
+                        micLabel,
+                        serviceIntent(ACTION_TOGGLE_MIC_MUTE, 3),
+                    ).build(),
+                )
+            }
             builder.addAction(
                 Notification.Action.Builder(
                     null,
@@ -3619,13 +3731,13 @@ class ScreenCaptureService : Service() {
         }
 
         val notification = builder.build()
-        if (finishing) {
+        if (finishing || updateOnly) {
             // The service is already foregrounded. Android may have revoked
             // the projection, so starting it again with that foreground
             // type would recheck a permission we no longer hold.
             return runCatching {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
-            }.onFailure { Log.w(TAG, "cannot update the finishing notification", it) }.isSuccess
+            }.onFailure { Log.w(TAG, "cannot update the recording notification", it) }.isSuccess
         }
         return try {
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -3648,6 +3760,26 @@ class ScreenCaptureService : Service() {
         microphoneUnavailableNotified = true
         toastNotice(CaptureFailureNotice.MICROPHONE_UNAVAILABLE_MESSAGE)
     }
+
+    private fun notifySystemAudioUnavailable() {
+        if (systemAudioUnavailableNotified) return
+        systemAudioUnavailableNotified = true
+        toastNotice(CaptureFailureNotice.SYSTEM_AUDIO_UNAVAILABLE_MESSAGE)
+    }
+
+    private fun setMicMutedInternal(muted: Boolean): Boolean {
+        if (!recording || !microphoneEnabled || stopping) return false
+        micMuted = muted
+        synchronized(segments) {
+            segments.lastOrNull()?.microphone?.setMuted(muted)
+        }
+        showNotification(updateOnly = true)
+        SileoOverlay.dispatchRecordingEvent("tapswoop-recording-mic-changed")
+        Log.i(TAG, "microphone mute=${micMuted}")
+        return micMuted
+    }
+
+    private fun toggleMicMuteInternal(): Boolean = setMicMutedInternal(!micMuted)
 
     /**
      * The service's one toast style, matching `CaptureSession`'s private
@@ -3722,10 +3854,12 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "app.tapswoop.android.action.STOP_CAPTURE"
         const val ACTION_STOP_FROM_NOTIFICATION = "app.tapswoop.android.action.STOP_FROM_NOTIFICATION"
         const val ACTION_TOGGLE_PAUSE = "app.tapswoop.android.action.TOGGLE_PAUSE"
+        const val ACTION_TOGGLE_MIC_MUTE = "app.tapswoop.android.action.TOGGLE_MIC_MUTE"
 
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_RESULT_DATA = "resultData"
         private const val EXTRA_MICROPHONE = "capturesMicrophone"
+        private const val EXTRA_SYSTEM_AUDIO = "capturesSystemAudio"
 
         private const val LEGACY_CHANNEL_ID = "tapswoop-capture"
         private const val CHANNEL_ID = "tapswoop-capture-controls"
@@ -3743,6 +3877,8 @@ class ScreenCaptureService : Service() {
         private const val SEGMENT_DRAIN_TIMEOUT_S = 10L
         private const val SEGMENT_DRAIN_TIMEOUT_MS = 3_000L
         private const val AUDIO_TAIL_TOLERANCE_US = 40_000L
+        private const val COLOR_MIC_MUTED = 0xFFD97706.toInt()
+        private const val COLOR_MIC_LIVE = 0xFF64748B.toInt()
         private const val MAX_SAMPLE_BYTES = 8 * 1024 * 1024
         private const val MAX_RECOVERY_ATTEMPTS = 3
 
@@ -3768,12 +3904,19 @@ class ScreenCaptureService : Service() {
         private var instance: ScreenCaptureService? = null
 
         /** Starts capture with a freshly granted projection token. */
-        fun begin(context: Context, resultCode: Int, data: Intent, capturesMicrophone: Boolean = false) {
+        fun begin(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            capturesMicrophone: Boolean = false,
+            capturesSystemAudio: Boolean = false,
+        ) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_MICROPHONE, capturesMicrophone)
+                putExtra(EXTRA_SYSTEM_AUDIO, capturesSystemAudio)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -3809,5 +3952,13 @@ class ScreenCaptureService : Service() {
         }
 
         fun isRecording(): Boolean = instance?.recording == true
+
+        fun isMicrophoneActive(): Boolean = instance?.let { it.recording && it.microphoneEnabled } == true
+
+        fun isMicMuted(): Boolean = instance?.micMuted == true
+
+        fun toggleMicMute(): Boolean = instance?.toggleMicMuteInternal() ?: false
+
+        fun setMicMuted(muted: Boolean): Boolean = instance?.setMicMutedInternal(muted) ?: false
     }
 }

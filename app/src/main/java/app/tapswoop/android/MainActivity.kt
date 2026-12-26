@@ -289,6 +289,8 @@ class MainActivity : ComponentActivity() {
      * picker for it. Without an override the input silently does nothing, which
      * is what it looked like before this was added.
      */
+    private var pendingQuickRecord = false
+
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     private val fileChooserLauncher =
@@ -326,6 +328,10 @@ class MainActivity : ComponentActivity() {
                 "TapSwoop Crashlytics non-fatal test",
                 IllegalStateException("TapSwoop Crashlytics non-fatal test"),
             )
+        }
+        if (intent?.action == ACTION_QUICK_RECORD) {
+            pendingQuickRecord = true
+            intent.action = null
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -528,6 +534,16 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { showFatal(error) }
             }
         }, "tapswoop-startup").start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_QUICK_RECORD) {
+            pendingQuickRecord = true
+            intent.action = null
+            maybeStartQuickRecord()
+        }
     }
 
     override fun onDestroy() {
@@ -853,8 +869,9 @@ class MainActivity : ComponentActivity() {
         }
         // `false`, not `true`: the non-root flag makes the call a no-op when
         // TapSwoop is the root of its task, which is the normal cold-start
-        // case. The recorder then stays on screen and records itself.
-        moveTaskToBack(false)
+        // case. Quick Settings tile launches pass `true` so the user drops
+        // straight back to the app they wanted to record.
+        moveTaskToBack(CaptureSession.isQuickRecordTake())
     }
 
     /**
@@ -995,6 +1012,21 @@ class MainActivity : ComponentActivity() {
             host.adoptRecording(orphan)
         }
         webView.loadUrl(surfaceUrl(SURFACE_EDITOR, if (adoptedOrphan) "editor" else "home"))
+        maybeStartQuickRecord()
+    }
+
+    private fun maybeStartQuickRecord() {
+        if (!pendingQuickRecord || isDestroyed || isFinishing || bridge == null) return
+        pendingQuickRecord = false
+        if (CaptureSession.phase != CaptureSession.Phase.IDLE || CaptureSession.isStarting()) return
+        val wantsMic = settingsStore.preferredMicrophoneEnabled(defaultValue = true)
+        val wantsSystem = settingsStore.preferredSystemAudioEnabled(defaultValue = true)
+        CaptureSession.markOverlayTake()
+        CaptureSession.start(this, wantsMic, wantsSystem, quickRecord = true)
+            .whenComplete { result, error ->
+                val ok = error == null && result?.optBoolean("success", false) == true
+                if (!ok) CaptureSession.clearOverlayTake()
+            }
     }
 
     private fun postJs(script: String) {
@@ -1170,17 +1202,19 @@ class MainActivity : ComponentActivity() {
         Log.e(TAG, "fatal", error)
     }
 
-    private companion object {
-        const val TAG = "TapSwoop"
-        const val WEB_TAG = "TapSwoopWeb"
-        const val HOST_NAME = "__tapswoopHost"
+    companion object {
+        const val ACTION_QUICK_RECORD = "app.tapswoop.android.action.QUICK_RECORD"
+
+        private const val TAG = "TapSwoop"
+        private const val WEB_TAG = "TapSwoopWeb"
+        private const val HOST_NAME = "__tapswoopHost"
 
         /** If an outgoing handoff shows no pause/focus loss in this window, treat it as stale. */
-        const val OUTGOING_HANDOFF_STALE_MS = 2000L
+        private const val OUTGOING_HANDOFF_STALE_MS = 2000L
 
         /** The renderer's two surfaces; Electron hosts each in its own window. */
-        const val SURFACE_EDITOR = "editor"
-        const val SURFACE_HUD = "hud-overlay"
+        private const val SURFACE_EDITOR = "editor"
+        private const val SURFACE_HUD = "hud-overlay"
 
         /**
          * Reports what actually exists in the page after load. `electronAPI`
@@ -1188,7 +1222,7 @@ class MainActivity : ComponentActivity() {
          * addJavascriptInterface did not take. Method count ⇒ the shim built
          * its full surface.
          */
-        const val BOOT_PROBE =
+        private const val BOOT_PROBE =
             "JSON.stringify({" +
                 "electronAPI: typeof window.electronAPI," +
                 "tapswoopHost: typeof window.__tapswoopHost," +

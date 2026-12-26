@@ -144680,10 +144680,10 @@ index 0000000..773c4a5
 +});
 diff --git a/src/components/launch/RecorderSetup.tsx b/src/components/launch/RecorderSetup.tsx
 new file mode 100644
-index 0000000..7037c40
+index 0000000..3470bb7
 --- /dev/null
 +++ b/src/components/launch/RecorderSetup.tsx
-@@ -0,0 +1,841 @@
+@@ -0,0 +1,878 @@
 +import {
 +	Component,
 +	type ReactNode,
@@ -144707,6 +144707,8 @@ index 0000000..7037c40
 +	resize(height: number, pillWidth: number, expanded: boolean): void;
 +	microphone?(): boolean;
 +	setMicrophone?(enabled: boolean): void;
++	systemAudio?(): boolean;
++	setSystemAudio?(enabled: boolean): void;
 +	camera?(): boolean;
 +	setCamera?(enabled: boolean): void;
 +	showCameraPreviewWhileRecording?(): boolean;
@@ -144719,6 +144721,7 @@ index 0000000..7037c40
 +	hudHide?(): void;
 +	hudPanel?(): void;
 +	start(microphone: boolean): void;
++	startWithAudio?(microphone: boolean, systemAudio: boolean): void;
 +	close(): void;
 +}
 +
@@ -144782,6 +144785,20 @@ index 0000000..7037c40
 +		<rect x="9" y="3" width="6" height="12" rx="3" />
 +		<path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
 +		{!on && <path d="m3 3 18 18" />}
++	</svg>;
++}
++
++function SystemAudioIcon({ on }: { on: boolean }) {
++	return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
++		<path d="M11 5 6 9H3v6h3l5 4V5Z" strokeLinejoin="round" />
++		{on ? (
++			<>
++				<path d="M15.5 8.5a5 5 0 0 1 0 7" strokeLinecap="round" />
++				<path d="M18.5 5.5a9 9 0 0 1 0 13" strokeLinecap="round" />
++			</>
++		) : (
++			<path d="m3 3 18 18" strokeLinecap="round" />
++		)}
 +	</svg>;
 +}
 +
@@ -144995,6 +145012,9 @@ index 0000000..7037c40
 +		[],
 +	);
 +	const [micOn, setMicOn] = useState(() => window.TapswoopRecorder?.microphone?.() ?? true);
++	const [systemAudioOn, setSystemAudioOn] = useState(
++		() => window.TapswoopRecorder?.systemAudio?.() ?? true,
++	);
 +	const [cameraOn, setCameraOn] = useState(
 +		() => window.TapswoopRecorder?.camera?.() ?? false,
 +	);
@@ -145018,6 +145038,12 @@ index 0000000..7037c40
 +		if (busy) return;
 +		setMicOn(next);
 +		window.TapswoopRecorder?.setMicrophone?.(next);
++	};
++
++	const applySystemAudio = (next: boolean) => {
++		if (busy) return;
++		setSystemAudioOn(next);
++		window.TapswoopRecorder?.setSystemAudio?.(next);
 +	};
 +
 +	const applyCamera = (next: boolean) => {
@@ -145047,6 +145073,8 @@ index 0000000..7037c40
 +		const native = window.TapswoopRecorder;
 +		const microphone = native?.microphone?.();
 +		if (typeof microphone === "boolean") setMicOn(microphone);
++		const systemAudio = native?.systemAudio?.();
++		if (typeof systemAudio === "boolean") setSystemAudioOn(systemAudio);
 +		const camera = native?.camera?.();
 +		if (typeof camera === "boolean") setCameraOn(camera);
 +		setCameraPreviewOn(readCameraPreviewPreference());
@@ -145285,7 +145313,8 @@ index 0000000..7037c40
 +				return;
 +			}
 +			try {
-+				native.start(micOn);
++				if (native.startWithAudio) native.startWithAudio(micOn, systemAudioOn);
++				else native.start(micOn);
 +			} catch (startError) {
 +				applyPhase("setup");
 +				applyExpanded(true);
@@ -145301,7 +145330,7 @@ index 0000000..7037c40
 +			window.clearTimeout(timer);
 +			if (actionTimer.current === timer) actionTimer.current = undefined;
 +		};
-+	}, [phase, micOn, reducedMotion]);
++	}, [phase, micOn, systemAudioOn, reducedMotion]);
 +
 +	useEffect(() => {
 +		const keydown = (event: KeyboardEvent) => {
@@ -145361,6 +145390,14 @@ index 0000000..7037c40
 +									</span>
 +									<LiquidToggle label="Microphone" checked={micOn} disabled={busy}
 +										onCheckedChange={applyMicrophone} />
++								</div>
++								<div className="recorder-option">
++									<span className="recorder-option-label" onClick={() => applySystemAudio(!systemAudioOn)}>
++										<SystemAudioIcon on={systemAudioOn} />
++										<span>Device audio <span className="recorder-option-state">{systemAudioOn ? "on" : "off"}</span></span>
++									</span>
++									<LiquidToggle label="Device audio" checked={systemAudioOn} disabled={busy}
++										onCheckedChange={applySystemAudio} />
 +								</div>
 +								<div className="recorder-option">
 +									<span className="recorder-option-label" onClick={() => applyCamera(!cameraOn)}>

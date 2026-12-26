@@ -129,6 +129,12 @@ object CaptureSession {
     private var lastTakeMicrophone = false
 
     @Volatile
+    private var lastTakeSystemAudio = false
+
+    @Volatile
+    private var quickRecordActive = false
+
+    @Volatile
     private var diagLoaded = false
 
     private fun diagFile(): File? =
@@ -283,6 +289,8 @@ object CaptureSession {
 
     private var pendingStart: CompletableFuture<JSONObject>? = null
     private var pendingMicrophone = false
+    private var pendingSystemAudio = false
+    private var pendingQuickRecord = false
     private var pendingPermissions: CompletableFuture<Map<String, Boolean>>? = null
     private var pendingStop: CompletableFuture<JSONObject>? = null
     private var pendingConsent: CountDownLatch? = null
@@ -356,7 +364,12 @@ object CaptureSession {
      * consent, then starts the service. Resolves with the renderer's own result
      * shape: `{success:true}` or `{success:false, userNotified, error}`.
      */
-    fun start(context: Context, wantsMicrophone: Boolean): CompletableFuture<JSONObject> {
+    fun start(
+        context: Context,
+        wantsMicrophone: Boolean,
+        wantsSystemAudio: Boolean = SettingsStore(context).preferredSystemAudioEnabled(defaultValue = true),
+        quickRecord: Boolean = false,
+    ): CompletableFuture<JSONObject> {
         synchronized(lock) {
             if (phase != Phase.IDLE) {
                 return CompletableFuture.completedFuture(failure("A recording is already in progress"))
@@ -381,6 +394,8 @@ object CaptureSession {
             val future = CompletableFuture<JSONObject>()
             pendingStart = future
             pendingMicrophone = wantsMicrophone
+            pendingSystemAudio = wantsSystemAudio
+            pendingQuickRecord = quickRecord
             // A new take owns the stop/answer window. Without this, a stop
             // issued after a failed start (or by a stale page) returned the
             // previous recording. The previous file stays on disk; it is just
@@ -389,8 +404,8 @@ object CaptureSession {
             // until its adopter claims it.
             lastOutput = null
             lastOutputClaimed = false
-            Log.i(TAG, "start requested (microphone=$wantsMicrophone)")
-            noteDiag("start requested microphone=$wantsMicrophone")
+            Log.i(TAG, "start requested (microphone=$wantsMicrophone systemAudio=$wantsSystemAudio quick=$quickRecord)")
+            noteDiag("start requested microphone=$wantsMicrophone systemAudio=$wantsSystemAudio")
             if (pendingRecovery != null) {
                 noteDiag("delivering pending recording for adoption before new take")
                 Handler(Looper.getMainLooper()).post {
@@ -412,7 +427,7 @@ object CaptureSession {
             ) {
                 wanted += Manifest.permission.POST_NOTIFICATIONS
             }
-            if (wantsMicrophone &&
+            if ((wantsMicrophone || wantsSystemAudio) &&
                 ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
@@ -511,34 +526,46 @@ object CaptureSession {
      * here on.
      */
     fun onConsentResult(resultCode: Int, data: Intent?) {
-        val wantsMicrophone = synchronized(lock) {
+        val wantsMicrophone: Boolean
+        val wantsSystemAudio: Boolean
+        val isQuickRecord: Boolean
+        synchronized(lock) {
             pendingConsent?.countDown()
             pendingConsent = null
             if (pendingStart == null) return
-            pendingMicrophone
+            wantsMicrophone = pendingMicrophone
+            wantsSystemAudio = pendingSystemAudio
+            isQuickRecord = pendingQuickRecord
         }
         if (resultCode != Activity.RESULT_OK || data == null) {
             // `canceled` distinguishes a dismissed dialog from a real failure:
             // the renderer stops cleanly for the former and surfaces the latter.
             noteDiag("consent denied or canceled")
             AppAnalytics.recordCaptureCanceled(AppHost.applicationContext(), "consent")
+            quickRecordActive = false
             finishStart(failure("Screen capture permission was denied").put("canceled", true))
             return
         }
-        noteDiag("consent granted microphone=$wantsMicrophone")
+        noteDiag("consent granted microphone=$wantsMicrophone systemAudio=$wantsSystemAudio")
         val context = AppHost.applicationContext()
         if (context == null) {
+            quickRecordActive = false
             finishStart(failure("The app is not running"))
             return
         }
+        val hasAudioPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        quickRecordActive = isQuickRecord
         try {
             ScreenCaptureService.begin(
-                context, resultCode, data,
-                capturesMicrophone = wantsMicrophone &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED,
+                context,
+                resultCode,
+                data,
+                capturesMicrophone = wantsMicrophone && hasAudioPerm,
+                capturesSystemAudio = wantsSystemAudio && hasAudioPerm,
             )
         } catch (error: Throwable) {
+            quickRecordActive = false
             Log.e(TAG, "cannot start the capture service", error)
             noteDiag("capture service start failed: ${error.message}")
             AppAnalytics.recordCaptureFailed(context, "service_start", error.message, error)
@@ -547,7 +574,7 @@ object CaptureSession {
     }
 
     /** The service is encoding; the start request is satisfied. */
-    fun onCaptureStarted(microphoneActive: Boolean = false) {
+    fun onCaptureStarted(microphoneActive: Boolean = false, systemAudioActive: Boolean = false) {
         val duplicate = synchronized(lock) {
             if (phase == Phase.RECORDING || phase == Phase.PAUSED) {
                 true
@@ -562,14 +589,26 @@ object CaptureSession {
             return
         }
         lastTakeMicrophone = microphoneActive
-        noteDiag("recording started microphone=$microphoneActive")
+        lastTakeSystemAudio = systemAudioActive
+        noteDiag("recording started microphone=$microphoneActive systemAudio=$systemAudioActive")
         finishStart(JSONObject().apply {
             put("success", true)
             put("microphoneActive", microphoneActive)
+            put("systemAudioActive", systemAudioActive)
             put("microphoneFallbackRequired", false)
         })
+        TapSwoopTileService.requestRefresh(AppHost.applicationContext())
         hooks?.onRecordingStarted?.invoke()
     }
+
+    /** True while the active take was launched from the Quick Settings tile. */
+    fun isQuickRecordTake(): Boolean = quickRecordActive
+
+    /** Live mic mute control for the active capture session. */
+    fun isMicrophoneActive(): Boolean = ScreenCaptureService.isMicrophoneActive()
+    fun isMicMuted(): Boolean = ScreenCaptureService.isMicMuted()
+    fun toggleMicMute(): Boolean = ScreenCaptureService.toggleMicMute()
+    fun setMicMuted(muted: Boolean): Boolean = ScreenCaptureService.setMicMuted(muted)
 
     /** The service could not start capture, with a message for the user. */
     fun onCaptureFailed(message: String) {
@@ -590,15 +629,19 @@ object CaptureSession {
         }
         lastError = message
         noteDiag("capture failed: $message")
+        quickRecordActive = false
         AppAnalytics.recordCaptureFailed(AppHost.applicationContext(), "capture", message)
         finishStart(failure(message))
         finishStop(failure(message), markClaimedByPage = false)
+        TapSwoopTileService.requestRefresh(AppHost.applicationContext())
         emit(EVENT_RECORDING_STATE, JSONObject().put("recording", false))
     }
 
     private fun finishStart(result: JSONObject) {
         val future = synchronized(lock) {
             pendingMicrophone = false
+            pendingSystemAudio = false
+            pendingQuickRecord = false
             pendingStart.also { pendingStart = null }
         } ?: return
         if (!result.optBoolean("success", false) && !result.optBoolean("canceled", false)) {
@@ -629,6 +672,7 @@ object CaptureSession {
         }
         Log.i(TAG, "paused")
         noteDiag("paused")
+        TapSwoopTileService.requestRefresh(AppHost.applicationContext())
         JSONObject().put("success", true)
     }
 
@@ -648,6 +692,7 @@ object CaptureSession {
         }
         Log.i(TAG, "resumed")
         noteDiag("resumed")
+        TapSwoopTileService.requestRefresh(AppHost.applicationContext())
         JSONObject().put("success", true)
     }
 
@@ -706,6 +751,7 @@ object CaptureSession {
 
         if (phase != Phase.FINALIZING) phase = Phase.FINALIZING
         val context = AppHost.applicationContext()
+        TapSwoopTileService.requestRefresh(context)
         if (context == null) {
             synchronized(lock) {
                 pendingStop = null
@@ -775,10 +821,12 @@ object CaptureSession {
                 recoverable = file
             }
             phase = Phase.IDLE
+            quickRecordActive = false
         }
         // Complete the stop future outside the lock (waiters may immediately
         // call back into CaptureSession).
         pendingStopFuture?.complete(result)
+        TapSwoopTileService.requestRefresh(AppHost.applicationContext())
         emit(EVENT_RECORDING_STATE, JSONObject().put("recording", false))
         // The running activity adopts any queued recoverable here (claim-
         // guarded), and the finished hook below is the second, idempotent

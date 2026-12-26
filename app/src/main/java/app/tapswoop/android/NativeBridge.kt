@@ -1321,7 +1321,14 @@ class NativeBridge(
                     stored?.optBoolean(SettingsStore.KEY_SHOW_CAMERA_PREVIEW_WHILE_RECORDING, false)
                         ?: false,
                 )
-                put("systemAudioEnabled", stored?.optBoolean("systemAudioEnabled", false) ?: false)
+                put(
+                    "systemAudioEnabled",
+                    if (stored?.has(SettingsStore.KEY_SYSTEM_AUDIO_ENABLED) == true) {
+                        stored.optBoolean(SettingsStore.KEY_SYSTEM_AUDIO_ENABLED, true)
+                    } else {
+                        true
+                    },
+                )
                 put("webcamEnabled", stored?.optBoolean("webcamEnabled", false) ?: false)
                 for (deviceKey in DEVICE_KEYS) {
                     val id = stored?.optString(deviceKey).orEmpty()

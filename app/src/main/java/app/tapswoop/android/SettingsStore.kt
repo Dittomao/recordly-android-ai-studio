@@ -90,6 +90,7 @@ class SettingsStore(context: Context) {
         /** Durable once-per-install marker for the first-export in-app review prompt. */
         const val PREF_IN_APP_REVIEW_REQUESTED = "tapswoop.inAppReview.requested"
         const val KEY_MICROPHONE_ENABLED = "microphoneEnabled"
+        const val KEY_SYSTEM_AUDIO_ENABLED = "systemAudioEnabled"
         const val KEY_CAMERA_ENABLED = "cameraEnabled"
 
         /**
@@ -152,6 +153,20 @@ class SettingsStore(context: Context) {
         } else {
             defaultValue
         }
+    }
+
+    /** Device (internal) playback audio capture via AudioPlaybackCapture. */
+    fun preferredSystemAudioEnabled(defaultValue: Boolean = true): Boolean {
+        val stored = get(PREF_RECORDING) as? JSONObject ?: return defaultValue
+        return if (stored.has(KEY_SYSTEM_AUDIO_ENABLED)) {
+            stored.optBoolean(KEY_SYSTEM_AUDIO_ENABLED, defaultValue)
+        } else {
+            defaultValue
+        }
+    }
+
+    fun setSystemAudioEnabled(enabled: Boolean) {
+        mergeRecordingPreference(KEY_SYSTEM_AUDIO_ENABLED, enabled)
     }
 
     /** Camera bubble is opt-in: screen-only recording stays the default. */

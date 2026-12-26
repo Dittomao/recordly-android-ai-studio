@@ -102,9 +102,10 @@ object SileoOverlay {
     private const val HUD_COMPACT_HEIGHT_DP = 48
     private const val HUD_PILL_HEIGHT_DP = 30
     private const val HUD_PANEL_WIDTH_DP = 268
+    private const val HUD_PANEL_WIDTH_WITH_MIC_DP = 324
     private const val HUD_PANEL_HEIGHT_DP = 64
 
-    private const val INITIAL_BODY_HEIGHT_DP = 248
+    private const val INITIAL_BODY_HEIGHT_DP = 292
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -161,6 +162,7 @@ object SileoOverlay {
     // so tapping it cannot move or distort the pill (the expand jump).
     private var hudPanelRoot: LinearLayout? = null
     private var hudPanelPause: Button? = null
+    private var hudPanelMute: Button? = null
     private var hudPanelDismiss: Runnable? = null
 
     // Application-context config callbacks for the system-window HUD only:
@@ -357,6 +359,7 @@ object SileoOverlay {
             // reconciled into the page on the next started dispatch).
             adjustHudClock(name)
             updateHudPanelPauseLabel()
+            updateHudPanelMuteLabel()
             val current = host ?: return@post
             if (!current.finished.get()) {
                 dispatchRecordingEventLocked(current, name)
@@ -384,7 +387,8 @@ object SileoOverlay {
         val app = entry.root.context.applicationContext
         val density = app.resources.displayMetrics.density
         fun dp(value: Float): Int = (value * density).roundToInt()
-        val panelWidth = dp(HUD_PANEL_WIDTH_DP.toFloat())
+        val micActive = CaptureSession.isMicrophoneActive()
+        val panelWidth = dp((if (micActive) HUD_PANEL_WIDTH_WITH_MIC_DP else HUD_PANEL_WIDTH_DP).toFloat())
         val panelHeight = dp(HUD_PANEL_HEIGHT_DP.toFloat())
 
         val card = LinearLayout(app).apply {
@@ -419,6 +423,19 @@ object SileoOverlay {
             }
             noteHudPanelActivity()
         }
+        val mute = if (micActive) {
+            hudPanelButton(
+                app,
+                if (CaptureSession.isMicMuted()) "Unmute" else "Mute",
+                accentColor = if (CaptureSession.isMicMuted()) "#FBBF24" else "#F4F4F4",
+            ) {
+                CaptureSession.toggleMicMute()
+                updateHudPanelMuteLabel()
+                noteHudPanelActivity()
+            }
+        } else {
+            null
+        }
         val stop = hudPanelButton(app, "Stop", danger = true) {
             hideHudPanel(immediate = true)
             CaptureSession.onStopFromTray()
@@ -428,10 +445,12 @@ object SileoOverlay {
             hideLocked()
         }
         hudPanelPause = pause
+        hudPanelMute = mute
         val buttonParams = { marginEnd: Int ->
             LinearLayout.LayoutParams(0, dp(48f), 1f).apply { this.marginEnd = marginEnd }
         }
         card.addView(pause, buttonParams(dp(6f)))
+        if (mute != null) card.addView(mute, buttonParams(dp(6f)))
         card.addView(stop, buttonParams(dp(6f)))
         card.addView(hide, buttonParams(0))
 
@@ -493,6 +512,7 @@ object SileoOverlay {
         val card = hudPanelRoot ?: return
         hudPanelRoot = null
         hudPanelPause = null
+        hudPanelMute = null
         hudPanelDismiss?.let { main.removeCallbacks(it) }
         hudPanelDismiss = null
         val app = card.context.applicationContext
@@ -524,10 +544,18 @@ object SileoOverlay {
         hudPanelPause?.text = if (hudPausedUi) "Resume" else "Pause"
     }
 
+    private fun updateHudPanelMuteLabel() {
+        val button = hudPanelMute ?: return
+        val muted = CaptureSession.isMicMuted()
+        button.text = if (muted) "Unmute" else "Mute"
+        button.setTextColor(if (muted) 0xFFFBBF24.toInt() else 0xFFF4F4F4.toInt())
+    }
+
     private fun hudPanelButton(
         app: Context,
         text: String,
         danger: Boolean = false,
+        accentColor: String? = null,
         onClick: () -> Unit,
     ): Button {
         val density = app.resources.displayMetrics.density
@@ -535,7 +563,7 @@ object SileoOverlay {
             this.text = text
             textSize = 13f
             isAllCaps = false
-            setTextColor(Color.parseColor(if (danger) "#FF7A7A" else "#F4F4F4"))
+            setTextColor(Color.parseColor(accentColor ?: if (danger) "#FF7A7A" else "#F4F4F4"))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 setColor(Color.parseColor("#2A2A2E"))
@@ -1144,6 +1172,10 @@ object SileoOverlay {
                         "microphoneEnabled",
                         store.preferredMicrophoneEnabled(defaultValue = true),
                     )
+                    put(
+                        "systemAudioEnabled",
+                        store.preferredSystemAudioEnabled(defaultValue = true),
+                    )
                 }
                 entry.webView?.evaluate(
                     "window.dispatchEvent(new CustomEvent('tapswoop-recorder-sync'," +
@@ -1220,6 +1252,16 @@ object SileoOverlay {
         fun setMicrophone(enabled: Boolean) {
             SettingsStore(entry.root.context)
                 .mergeRecordingPreference(SettingsStore.KEY_MICROPHONE_ENABLED, enabled)
+            emitRecorderSync()
+        }
+
+        @JavascriptInterface
+        fun systemAudio(): Boolean =
+            SettingsStore(entry.root.context).preferredSystemAudioEnabled(defaultValue = true)
+
+        @JavascriptInterface
+        fun setSystemAudio(enabled: Boolean) {
+            SettingsStore(entry.root.context).setSystemAudioEnabled(enabled)
             emitRecorderSync()
         }
 
@@ -1337,7 +1379,14 @@ object SileoOverlay {
 
         @JavascriptInterface
         fun start(microphone: Boolean) {
-            main.post { startRecording(entry, microphone) }
+            val systemAudio = SettingsStore(entry.root.context)
+                .preferredSystemAudioEnabled(defaultValue = true)
+            main.post { startRecording(entry, microphone, systemAudio) }
+        }
+
+        @JavascriptInterface
+        fun startWithAudio(microphone: Boolean, systemAudio: Boolean) {
+            main.post { startRecording(entry, microphone, systemAudio) }
         }
 
         @JavascriptInterface
@@ -1392,11 +1441,16 @@ object SileoOverlay {
             if (host === entry) toggleHudPanel()
         }
 
-        private fun startRecording(entry: Host, microphone: Boolean) {
+        private fun startRecording(entry: Host, microphone: Boolean, systemAudio: Boolean) {
             if (host !== entry || starting) return
             val context = entry.root.context.applicationContext
             starting = true
-            SettingsStore(context).mergeRecordingPreference(SettingsStore.KEY_MICROPHONE_ENABLED, microphone)
+            SettingsStore(context).mergeRecordingPreferences(
+                mapOf(
+                    SettingsStore.KEY_MICROPHONE_ENABLED to microphone,
+                    SettingsStore.KEY_SYSTEM_AUDIO_ENABLED to systemAudio,
+                ),
+            )
             CaptureSession.markOverlayTake()
             CaptureSession.bringAppToFront()
             // The host stays alive across the consent gap: on success the
@@ -1408,7 +1462,7 @@ object SileoOverlay {
                     pendingStartRunnable = null
                     if (host !== entry || entry.finished.get() || !starting) return
                     val request = try {
-                        CaptureSession.start(context, microphone)
+                        CaptureSession.start(context, microphone, systemAudio)
                     } catch (error: Throwable) {
                         starting = false
                         CaptureSession.clearOverlayTake()

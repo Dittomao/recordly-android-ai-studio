@@ -87,29 +87,24 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX fixes + smaller HUD counter):**
+- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX fixes + smaller HUD counter + internal audio, live mic mute, Quick Settings tile):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`23,186,552` bytes, SHA-256
-    `FBBDF6030742A704EEC9D85BFEE5844140061B17B3A3AB57F7D2D620235267EB`)
+    (`23,200,221` bytes, SHA-256
+    `6F4C11B57C81B40E40445047437AC5E590B061865F0FC97163AD78873B89D484`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`26,826,388` bytes, SHA-256
-    `187C85D70CCCBDED328E6F9495E1E70C12A1034AB7968240C46FA91561A5ED15`)
-  - Built with `.\gradlew.bat :app:assembleDebug :app:assembleRelease :app:bundleRelease`
-    (`BUILD SUCCESSFUL`); release APK verified signed with the upload
-    certificate (CN=TapSwoop; apksigner SHA-256
-    `b84128898e8c6dac74b73b2066bee0b8642467a86708244b4eb8e69e6361c913`).
-    Removing the 43 old wallpapers cut the APK from ~70 MB to ~26.8 MB and
-    the AAB from ~65 MB to ~23.2 MB. Packaged renderer UI verifiers passed
-    (Cut Room, onboarding, recorder); 56/56 wallpaper-by-aspect-ratio export
-    checks filled the frame cleanly.
-  - Device: debug APK verified on the API 37 emulator earlier in the brand
-    pass. The signed release APK installed successfully over the previous
-    release on the Nord 5 (`b4ba93a8`); the phone screen was locked at the
-    check, so unlock and re-open the app for a visual smoke test. Merged
-    release manifest re-checked: `targetSdkVersion=36`, AD_ID/AdServices
-    removed, `dataExtractionRules` present, `READ_GSERVICES` and
-    `BIND_GET_INSTALL_REFERRER_SERVICE` retained; AAB/APK package the updated
-    renderer assets.
+    (`26,847,276` bytes, SHA-256
+    `4CA06B7D0EDE4AF10EAB2A9811D8847EB529325FA249F1422BC61A8F001F3B5D`)
+  - Built with `.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:bundleRelease -x :app:uploadCrashlyticsMappingFileRelease`
+    (`BUILD SUCCESSFUL`; `356/356` JVM tests, `lintDebug` `0` errors / `70` warnings,
+    Kotlin compile `0` errors / `0` warnings; bridge `53/53`; strict parity
+    `137/208`; `verify-recorder-ui.mjs` passed; patch reverse-check `exit 0`).
+  - Device: signed release APK installed over the previous release on the
+    Nord 5 (`b4ba93a8`, `lastUpdateTime 2026-12-26 20:13:17`). Verified
+    `Device audio` toggle renders and persists in Sileo, `TapSwoopTileService`
+    is registered with `BIND_QUICK_SETTINGS_TILE` / `QS_TILE`, and
+    `ACTION_QUICK_RECORD` opens Android's screen-capture prompt cleanly with
+    no crashes in logcat. (Live MediaProjection take with internal audio +
+    Mute/Unmute remains for manual user consent.)
 - Signed with the TapSwoop upload key:
   - SHA-1 `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`
   - SHA-256 `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`

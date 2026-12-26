@@ -30,7 +30,7 @@ const server = spawn(process.execPath, ["dev/serve.mjs", "--port", String(port),
  * the surface the renderer really lays out in.
  */
 const nativeShim = `
-window.__rec = { resizes: [], start: null, closed: false, ready: false, focusChecks: 0, microphoneEnabled: true, cameraEnabled: false, cameraPreviewEnabled: false, tapFocusStatus: null };
+window.__rec = { resizes: [], start: null, closed: false, ready: false, focusChecks: 0, microphoneEnabled: true, systemAudioEnabled: true, cameraEnabled: false, cameraPreviewEnabled: false, tapFocusStatus: null };
 window.TapswoopRecorder = {
   tapFocusStatus() {
     window.__rec.focusChecks++;
@@ -46,7 +46,10 @@ window.TapswoopRecorder = {
     window.__rec.resizes.push({ height, pill, expanded });
   },
   start(microphone) {
-    window.__rec.start = { microphone, at: performance.now() };
+    window.__rec.start = { microphone, systemAudio: window.__rec.systemAudioEnabled !== false, at: performance.now() };
+  },
+  startWithAudio(microphone, systemAudio) {
+    window.__rec.start = { microphone, systemAudio, at: performance.now() };
   },
   close() {
     window.__rec.closed = true;
@@ -56,6 +59,12 @@ window.TapswoopRecorder = {
   },
   setMicrophone(enabled) {
     window.__rec.microphoneEnabled = enabled;
+  },
+  systemAudio() {
+    return window.__rec.systemAudioEnabled !== false;
+  },
+  setSystemAudio(enabled) {
+    window.__rec.systemAudioEnabled = enabled;
   },
   camera() {
     return window.__rec.cameraEnabled === true;
@@ -147,11 +156,11 @@ async function expand(page) {
 
 /**
  * Mirror SileoOverlay.emitRecorderSync: the caller first updates the mock
- * native readers (microphone()/camera()/showCameraPreviewWhileRecording()
+ * native readers (microphone()/systemAudio()/camera()/showCameraPreviewWhileRecording()
  * backing stores on window.__rec), then this dispatches the same
  * tapswoop-recorder-sync CustomEvent the native host sends, with the
  * effective detail it computes (preview only counts while the camera is
- * on). The renderer rereads all three getters on sync.
+ * on). The renderer rereads all four getters on sync.
  */
 async function emitRecorderSync(page) {
 	await page.evaluate(() => {
@@ -161,6 +170,7 @@ async function emitRecorderSync(page) {
 				cameraEnabled: rec.cameraEnabled === true,
 				showCameraPreviewWhileRecording: rec.cameraEnabled === true && rec.cameraPreviewEnabled === true,
 				microphoneEnabled: rec.microphoneEnabled !== false,
+				systemAudioEnabled: rec.systemAudioEnabled !== false,
 			},
 		}));
 	});
@@ -351,6 +361,7 @@ try {
 				// least 44px tall where they are ordinary buttons.
 				for (const [name, locator] of [
 					["Microphone", page.getByRole("switch", { name: "Microphone" })],
+					["Device audio", page.getByRole("switch", { name: "Device audio" })],
 					["New recording", page.getByRole("button", { name: "New recording" })],
 					["Cancel", page.getByRole("button", { name: "Cancel" })],
 				]) {
@@ -360,6 +371,25 @@ try {
 					assert(target.height >= 43.5, `${tag}: ${name} is ${target.height}px tall`);
 				}
 				assert.equal(await page.getByRole("switch", { name: "Microphone" }).getAttribute("aria-checked"), "true");
+
+				// Device audio is on by default; toggling flips the row state and
+				// reports the native switch, then toggling back restores it.
+				const audioToggle = page.getByRole("switch", { name: "Device audio" });
+				assert.equal(await audioToggle.getAttribute("aria-checked"), "true", `${tag}: device audio must default on`);
+				await audioToggle.tap();
+				await page.waitForFunction(
+					() => document.querySelector('[aria-label="Device audio"]')?.getAttribute("aria-checked") === "false",
+				);
+				assert.equal(await page.evaluate(() => window.__rec.systemAudioEnabled), false, `${tag}: setSystemAudio not reported`);
+				assert.match(
+					await page.locator('.recorder-option:has([aria-label="Device audio"])').innerText(),
+					/Device audio\s+off/,
+				);
+				await audioToggle.tap();
+				await page.waitForFunction(
+					() => document.querySelector('[aria-label="Device audio"]')?.getAttribute("aria-checked") === "true",
+				);
+				assert.equal(await page.evaluate(() => window.__rec.systemAudioEnabled), true, `${tag}: setSystemAudio restore not reported`);
 
 				// Front camera is off by default and the setup sheet carries no
 				// shape picker: shape/placement are editor decisions. Toggling
@@ -458,6 +488,14 @@ try {
 					() => document.querySelector('[aria-label="Microphone"]')?.getAttribute("aria-checked") === "false",
 				);
 				assert.match(await page.locator(".recorder-option").first().innerText(), /Mic\s+off/);
+				await page.getByRole("switch", { name: "Device audio" }).tap();
+				await page.waitForFunction(
+					() => document.querySelector('[aria-label="Device audio"]')?.getAttribute("aria-checked") === "false",
+				);
+				assert.match(
+					await page.locator('.recorder-option:has([aria-label="Device audio"])').innerText(),
+					/Device audio\s+off/,
+				);
 				// The options appear before the lower action row has finished expanding.
 				// Check its actual touch targets again on this re-open.
 				await assertBottomButtonsFit(page, tag, width, height);
@@ -465,8 +503,11 @@ try {
 				await record.tap();
 				await page.waitForFunction(() => window.__rec.start !== null, null, { timeout: 4000 });
 				assert.deepEqual(
-					await page.evaluate(() => ({ microphone: window.__rec.start.microphone })),
-					{ microphone: false },
+					await page.evaluate(() => ({
+						microphone: window.__rec.start.microphone,
+						systemAudio: window.__rec.start.systemAudio,
+					})),
+					{ microphone: false, systemAudio: false },
 				);
 				await page.waitForFunction(
 					() => document.querySelector("[data-sileo-toast]")?.getAttribute("data-expanded") === "false",
@@ -506,8 +547,30 @@ try {
 				() => document.querySelector("[data-sileo-content]")?.getAttribute("data-visible") === "true",
 			);
 			assert.equal(await page.getByRole("switch", { name: "Microphone" }).getAttribute("aria-checked"), "true");
+			assert.equal(await page.getByRole("switch", { name: "Device audio" }).getAttribute("aria-checked"), "true");
 			assert.equal(await page.getByRole("switch", { name: "Front camera" }).getAttribute("aria-checked"), "false");
 			assert.equal(await page.getByRole("switch", { name: /Keep camera visible while recording/ }).count(), 0);
+
+			// Toggling Device audio off reports natively; a sync carrying the
+			// native value back on flips the switch and row text back.
+			await page.getByRole("switch", { name: "Device audio" }).tap();
+			await page.waitForFunction(
+				() => document.querySelector('[aria-label="Device audio"]')?.getAttribute("aria-checked") === "false",
+			);
+			assert.equal(await page.evaluate(() => window.__rec.systemAudioEnabled), false);
+			assert.match(
+				await page.locator('.recorder-option:has([aria-label="Device audio"])').innerText(),
+				/Device audio\s+off/,
+			);
+			await page.evaluate(() => { window.__rec.systemAudioEnabled = true; });
+			await emitRecorderSync(page);
+			await page.waitForFunction(
+				() => document.querySelector('[aria-label="Device audio"]')?.getAttribute("aria-checked") === "true",
+			);
+			assert.match(
+				await page.locator('.recorder-option:has([aria-label="Device audio"])').innerText(),
+				/Device audio\s+on/,
+			);
 
 			await page.evaluate(() => { window.__rec.microphoneEnabled = false; });
 			await emitRecorderSync(page);
@@ -565,8 +628,11 @@ try {
 			await page.getByRole("button", { name: "New recording" }).tap();
 			await page.waitForFunction(() => window.__rec.start !== null, null, { timeout: 4000 });
 			assert.deepEqual(
-				await page.evaluate(() => ({ microphone: window.__rec.start.microphone })),
-				{ microphone: false },
+				await page.evaluate(() => ({
+					microphone: window.__rec.start.microphone,
+					systemAudio: window.__rec.start.systemAudio,
+				})),
+				{ microphone: false, systemAudio: true },
 			);
 			assert(syncSurface.errors.length === 0, `Sync test console errors ${syncSurface.errors.join(" | ")}`);
 		} finally {
@@ -701,7 +767,7 @@ try {
 			await hud.page.close();
 		}
 
-		console.log("Recorder UI: compact arrival, 10 s unexpanded auto-dismiss, tap-to-expand, 20 s idle fold, controls, short-viewport scrolling options with always-visible actions, mic/camera sync, Back, reduced motion and phone containment pass.");
+		console.log("Recorder UI: compact arrival, 10 s unexpanded auto-dismiss, tap-to-expand, 20 s idle fold, controls, short-viewport scrolling options with always-visible actions, mic/device-audio/camera sync, Back, reduced motion and phone containment pass.");
 	} finally {
 		await browser.close();
 	}
