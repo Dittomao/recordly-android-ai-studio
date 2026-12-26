@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioManager
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -3238,6 +3239,15 @@ class ScreenCaptureService : Service() {
             val activeProjection = projection
             val wantMic = microphoneEnabled
             val wantSys = systemAudioEnabled && activeProjection != null
+            val audioManager = getSystemService(AudioManager::class.java)
+            val systemVolumeProvider: (() -> Float)? = audioManager?.let { am ->
+                {
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val muted = am.isStreamMute(AudioManager.STREAM_MUSIC)
+                    VolumeGainCurve.gainForStreamVolume(current, max, muted)
+                }
+            }
             if (wantMic || wantSys) {
                 var started: MicrophoneCapture? = null
                 try {
@@ -3247,6 +3257,7 @@ class ScreenCaptureService : Service() {
                         capturesSystemAudio = wantSys,
                         projection = activeProjection,
                         initialMuted = micMuted,
+                        systemVolumeProvider = systemVolumeProvider,
                     )
                 } catch (error: Throwable) {
                     Log.w(TAG, "could not start audio (mic=$wantMic sys=$wantSys)", error)
@@ -3263,6 +3274,7 @@ class ScreenCaptureService : Service() {
                                 capturesSystemAudio = true,
                                 projection = activeProjection,
                                 initialMuted = false,
+                                systemVolumeProvider = systemVolumeProvider,
                             )
                         } catch (sysError: Throwable) {
                             Log.w(TAG, "could not fall back to device audio", sysError)

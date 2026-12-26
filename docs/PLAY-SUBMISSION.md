@@ -87,24 +87,22 @@ Nord 5 on 2026-12-25 (opens Privacy Policy in Chrome).
 
 ## Release artifact to upload
 
-- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX fixes + smaller HUD counter + internal audio, live mic mute, Quick Settings tile):**
+- **2026-12-26 final artifacts (brand removal + wallpapers + camera/UX fixes + smaller HUD counter + internal audio with volume scaling, live mic mute, Quick Settings tile, YouTube hydration-tap guard):**
   - Upload target: `app/build/outputs/bundle/release/app-release.aab`
-    (`23,200,221` bytes, SHA-256
-    `6F4C11B57C81B40E40445047437AC5E590B061865F0FC97163AD78873B89D484`)
+    (`23,205,913` bytes, SHA-256
+    `34B7D5A2CE337065E84239CF176C7E3C632349ED47137A0A8A9C3745C7140939`)
   - Local test APK: `app/build/outputs/apk/release/app-release.apk`
-    (`26,847,276` bytes, SHA-256
-    `4CA06B7D0EDE4AF10EAB2A9811D8847EB529325FA249F1422BC61A8F001F3B5D`)
+    (`26,847,200` bytes, SHA-256
+    `4A5A7788E4C41C1FB150C4794FC69DF4E20EE3A2F9B7AC57975177A125112B91`)
   - Built with `.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:bundleRelease -x :app:uploadCrashlyticsMappingFileRelease`
-    (`BUILD SUCCESSFUL`; `356/356` JVM tests, `lintDebug` `0` errors / `70` warnings,
-    Kotlin compile `0` errors / `0` warnings; bridge `53/53`; strict parity
-    `137/208`; `verify-recorder-ui.mjs` passed; patch reverse-check `exit 0`).
+    (`BUILD SUCCESSFUL`; `384/384` JVM tests, `lintDebug` `0` errors / `70` warnings;
+    bridge `53/53`; strict parity `137/208`; `verify-recorder-ui.mjs` passed;
+    patch reverse-check `exit 0`; `apksigner` v2 and `jarsigner` valid).
   - Device: signed release APK installed over the previous release on the
-    Nord 5 (`b4ba93a8`, `lastUpdateTime 2026-12-26 20:13:17`). Verified
-    `Device audio` toggle renders and persists in Sileo, `TapSwoopTileService`
-    is registered with `BIND_QUICK_SETTINGS_TILE` / `QS_TILE`, and
-    `ACTION_QUICK_RECORD` opens Android's screen-capture prompt cleanly with
-    no crashes in logcat. (Live MediaProjection take with internal audio +
-    Mute/Unmute remains for manual user consent.)
+    Nord 5 (`b4ba93a8`, `lastUpdateTime 2026-12-26 21:16:39`). Fixes smooth
+    `STREAM_MUSIC` volume ramping on `AudioPlaybackCapture`, dual-mode jitter
+    buffer/fade-out/thread priority, and `ToggleStateGuard` blocking YouTube
+    `Like`/`Dislike` async hydration phantom taps.
 - Signed with the TapSwoop upload key:
   - SHA-1 `92:70:D0:EA:BB:7F:F4:C6:E4:70:50:0D:F9:A9:EF:F4:0A:F2:6F:97`
   - SHA-256 `B8:41:28:89:8E:8C:6D:AC:74:B7:3B:20:66:BE:E0:B8:64:24:67:A8:67:08:24:4B:4E:B8:E6:9E:63:61:C9:13`

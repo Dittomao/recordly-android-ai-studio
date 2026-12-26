@@ -12,11 +12,13 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import kotlin.math.pow
 
 /**
  * Pure classification of a negative `AudioRecord.read` result.
@@ -102,6 +104,112 @@ class PcmStereoRingBuffer(val capacityFrames: Int) {
         availableFrames -= count
         return count
     }
+
+    /** Drops oldest queued frames until at most [targetFrames] remain. Returns dropped count. */
+    @Synchronized
+    fun dropOldestTo(targetFrames: Int): Int {
+        val keep = targetFrames.coerceIn(0, capacityFrames)
+        if (availableFrames <= keep) return 0
+        val drop = availableFrames - keep
+        readIndex = (readIndex + drop) % capacityFrames
+        availableFrames -= drop
+        return drop
+    }
+}
+
+/**
+ * Maps Android `STREAM_MUSIC` integer volume onto a perceptual software gain
+ * curve so `AudioPlaybackCapture` tracks the user's volume rocker changes
+ * naturally (matching speaker attenuation instead of flat pre-amp levels).
+ * Pure Kotlin for JVM unit tests.
+ */
+object VolumeGainCurve {
+    private const val PERCEPTUAL_EXPONENT = 1.5f
+
+    fun gainForStreamVolume(current: Int, max: Int, muted: Boolean): Float = when {
+        muted || max <= 0 || current <= 0 -> 0f
+        current >= max -> 1f
+        else -> (current.toFloat() / max.toFloat()).pow(PERCEPTUAL_EXPONENT)
+    }
+}
+
+/**
+ * Smooth per-frame linear gain ramp for 16-bit stereo PCM. Ramping over
+ * ~15 ms prevents clicks/zipper noise whenever the user taps volume keys.
+ * Pure Kotlin for JVM unit tests.
+ */
+class PcmVolumeScaler(
+    private val rampFrames: Int = DEFAULT_RAMP_FRAMES,
+    initialGain: Float = 1f,
+) {
+    private var currentGain = initialGain.coerceIn(0f, 1f)
+    private var targetGain = currentGain
+
+    fun getCurrentGain(): Float = currentGain
+
+    fun setTargetGain(gain: Float) {
+        targetGain = gain.coerceIn(0f, 1f)
+    }
+
+    fun snapTo(gain: Float) {
+        val clamped = gain.coerceIn(0f, 1f)
+        currentGain = clamped
+        targetGain = clamped
+    }
+
+    fun applyInPlaceStereoLe16(pcm: ByteArray, byteCount: Int) {
+        val frames = (byteCount.coerceAtMost(pcm.size)) / 4
+        if (frames <= 0) return
+        if (currentGain == 1f && targetGain == 1f) return
+        if (currentGain == 0f && targetGain == 0f) {
+            PcmMixer.zeroIfMuted(pcm, frames * 4, true)
+            return
+        }
+        val maxStep = if (rampFrames > 0) 1f / rampFrames else 1f
+        for (i in 0 until frames) {
+            val g = stepGain(maxStep)
+            val off = i * 4
+            val l = (PcmMixer.readLe16(pcm, off) * g).toInt()
+            val r = (PcmMixer.readLe16(pcm, off + 2) * g).toInt()
+            PcmMixer.writeLe16(pcm, off, l)
+            PcmMixer.writeLe16(pcm, off + 2, r)
+        }
+    }
+
+    fun applyInPlaceStereoShorts(samples: ShortArray, frameCount: Int) {
+        val frames = minOf(frameCount, samples.size / 2)
+        if (frames <= 0) return
+        if (currentGain == 1f && targetGain == 1f) return
+        if (currentGain == 0f && targetGain == 0f) {
+            for (i in 0 until frames * 2) samples[i] = 0
+            return
+        }
+        val maxStep = if (rampFrames > 0) 1f / rampFrames else 1f
+        for (i in 0 until frames) {
+            val g = stepGain(maxStep)
+            val off = i * 2
+            samples[off] = (samples[off] * g).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            samples[off + 1] = (samples[off + 1] * g).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    private fun stepGain(maxStep: Float): Float {
+        val diff = targetGain - currentGain
+        currentGain = if (kotlin.math.abs(diff) <= maxStep) {
+            targetGain
+        } else if (diff > 0f) {
+            currentGain + maxStep
+        } else {
+            currentGain - maxStep
+        }
+        return currentGain
+    }
+
+    companion object {
+        const val DEFAULT_RAMP_FRAMES = 720 // 15 ms at 48 kHz
+    }
 }
 
 /**
@@ -126,6 +234,33 @@ object PcmMixer {
         val clamped = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
         data[offset] = (clamped and 0xFF).toByte()
         data[offset + 1] = ((clamped ushr 8) and 0xFF).toByte()
+    }
+
+    /**
+     * Smoothly fades the tail of [samples] from the last valid stereo frame
+     * down to zero across [fadeFrames] frames when a secondary ring underflows,
+     * avoiding a hard step click.
+     */
+    fun applyUnderflowFadeOut(
+        samples: ShortArray,
+        validFrames: Int,
+        totalFrames: Int,
+        fadeFrames: Int = 96,
+    ) {
+        if (validFrames <= 0 || validFrames >= totalFrames) return
+        val maxEnd = minOf(totalFrames, samples.size / 2)
+        val lastIdx = (validFrames - 1) * 2
+        if (lastIdx + 1 >= samples.size) return
+        val lastL = samples[lastIdx].toInt()
+        val lastR = samples[lastIdx + 1].toInt()
+        if (lastL == 0 && lastR == 0) return
+        val span = minOf(fadeFrames, maxEnd - validFrames).coerceAtLeast(1)
+        for (i in 0 until span) {
+            val factor = (span - i).toFloat() / (span + 1).toFloat()
+            val dst = (validFrames + i) * 2
+            samples[dst] = (lastL * factor).toInt().toShort()
+            samples[dst + 1] = (lastR * factor).toInt().toShort()
+        }
     }
 
     /**
@@ -235,6 +370,7 @@ internal class MicrophoneCapture private constructor(
     val hasSystemAudio: Boolean,
     initialMuted: Boolean,
     initialSystemFailure: Throwable?,
+    private val systemVolumeProvider: (() -> Float)?,
 ) {
     val finished = CountDownLatch(1)
 
@@ -286,6 +422,7 @@ internal class MicrophoneCapture private constructor(
     }
 
     private fun encode() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val sysRing = secondarySystem?.let { PcmStereoRingBuffer(RING_CAPACITY_FRAMES) }
         if (secondarySystem != null && sysRing != null) {
             secondaryThread = Thread(
@@ -332,10 +469,29 @@ internal class MicrophoneCapture private constructor(
 
     private var endPtsUs = 0L
 
+    private fun newSystemVolumeScaler(): PcmVolumeScaler {
+        val rampFrames = (sampleRate * VOLUME_RAMP_MS / 1000).coerceAtLeast(1)
+        val initial = systemVolumeProvider?.let { runCatching(it).getOrDefault(1f) } ?: 1f
+        return PcmVolumeScaler(rampFrames = rampFrames, initialGain = initial)
+    }
+
+    private fun pollSystemVolumeIfDue(scaler: PcmVolumeScaler, nowUs: Long, lastPollUs: Long): Long {
+        val provider = systemVolumeProvider ?: return lastPollUs
+        if (lastPollUs >= 0L && nowUs - lastPollUs < VOLUME_POLL_INTERVAL_US) return lastPollUs
+        val gain = runCatching(provider).getOrDefault(scaler.getCurrentGain())
+        if (lastPollUs < 0L) scaler.snapTo(gain) else scaler.setTargetGain(gain)
+        return nowUs
+    }
+
     private fun encodeWithMicClock(sysRing: PcmStereoRingBuffer?) {
         val micPcm = ByteArray(FRAMES_PER_READ * MONO_BYTES_PER_FRAME)
         val outStereo = if (outputChannels == 2) ByteArray(FRAMES_PER_READ * STEREO_BYTES_PER_FRAME) else null
         val sysShorts = if (outputChannels == 2) ShortArray(FRAMES_PER_READ * 2) else null
+        val volumeScaler = if (outputChannels == 2) newSystemVolumeScaler() else null
+        var lastVolumePollUs = -1L
+        val prebufferFrames = sampleRate * DUAL_PREBUFFER_MS / 1000
+        val maxDriftFrames = sampleRate * DUAL_MAX_DRIFT_MS / 1000
+        var sysPrimed = false
         val timestamp = AudioTimestamp()
         var framesRead = 0L
         var originUs = -1L
@@ -379,8 +535,32 @@ internal class MicrophoneCapture private constructor(
             ).toInt()
             if (usableFrames > 0) {
                 val isMuted = muted
-                if (outStereo != null && sysShorts != null) {
-                    val sysFrames = sysRing?.readStereo(sysShorts, usableFrames) ?: 0
+                if (outStereo != null && sysShorts != null && volumeScaler != null) {
+                    lastVolumePollUs = pollSystemVolumeIfDue(volumeScaler, ptsUs, lastVolumePollUs)
+                    val sysFrames = if (sysRing != null) {
+                        val queued = sysRing.sizeFrames()
+                        if (!sysPrimed && queued >= prebufferFrames) sysPrimed = true
+                        if (queued > maxDriftFrames) sysRing.dropOldestTo(prebufferFrames)
+                        if (sysPrimed) {
+                            val read = sysRing.readStereo(sysShorts, usableFrames)
+                            if (read < usableFrames) {
+                                // Smooth tail fade prevents click; re-prime only on complete drain.
+                                if (read > 0) {
+                                    PcmMixer.applyUnderflowFadeOut(sysShorts, read, usableFrames)
+                                } else {
+                                    sysPrimed = false
+                                }
+                            }
+                            read
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                    if (sysFrames > 0) {
+                        volumeScaler.applyInPlaceStereoShorts(sysShorts, sysFrames)
+                    }
                     PcmMixer.mixIntoStereo(
                         out = outStereo,
                         frameCount = usableFrames,
@@ -403,15 +583,19 @@ internal class MicrophoneCapture private constructor(
     }
 
     private fun encodeSystemOnly() {
-        val sysPcm = ByteArray(FRAMES_PER_READ * STEREO_BYTES_PER_FRAME)
+        val sysPcm = ByteArray(FRAMES_PER_READ * STEREO_BYTES_PER_FRAME + STEREO_BYTES_PER_FRAME)
         val silence = ByteArray(FRAMES_PER_READ * STEREO_BYTES_PER_FRAME)
+        val volumeScaler = newSystemVolumeScaler()
+        var lastVolumePollUs = -1L
+        var carryBytes = 0
         val timestamp = AudioTimestamp()
         var framesRead = 0L
         var originUs = System.nanoTime() / 1000L
         var timestampAnchored = false
 
         while (!stopping) {
-            val count = primary.read(sysPcm, 0, sysPcm.size, AudioRecord.READ_NON_BLOCKING)
+            val readSpace = (FRAMES_PER_READ * STEREO_BYTES_PER_FRAME).coerceAtMost(sysPcm.size - carryBytes)
+            val count = primary.read(sysPcm, carryBytes, readSpace, AudioRecord.READ_NON_BLOCKING)
             if (count < 0) {
                 if (stopping) break
                 throw IOException("Device audio capture failed (${MicrophoneReadFailure.describe(count)})")
@@ -425,6 +609,7 @@ internal class MicrophoneCapture private constructor(
                 val elapsedFrames = ((nowUs - originUs) * sampleRate / 1_000_000L).coerceAtLeast(0L)
                 if (elapsedFrames - framesRead >= sampleRate / 4L) {
                     val ptsUs = originUs + framesRead * 1_000_000L / sampleRate
+                    lastVolumePollUs = pollSystemVolumeIfDue(volumeScaler, ptsUs, lastVolumePollUs)
                     val stopBoundary = stopAtUs
                     val usableFrames = if (stopBoundary == Long.MAX_VALUE) FRAMES_PER_READ else minOf(
                         FRAMES_PER_READ.toLong(),
@@ -445,7 +630,10 @@ internal class MicrophoneCapture private constructor(
                 }
                 continue
             }
-            val frames = count / STEREO_BYTES_PER_FRAME
+            val totalBytes = carryBytes + count
+            val frames = totalBytes / STEREO_BYTES_PER_FRAME
+            val alignedBytes = frames * STEREO_BYTES_PER_FRAME
+            carryBytes = totalBytes - alignedBytes
             if (frames <= 0) continue
             if (!timestampAnchored && framesRead == 0L) {
                 if (
@@ -460,24 +648,33 @@ internal class MicrophoneCapture private constructor(
             }
             val ptsUs = originUs + framesRead * 1_000_000L / sampleRate
             framesRead += frames
+            lastVolumePollUs = pollSystemVolumeIfDue(volumeScaler, ptsUs, lastVolumePollUs)
             val stopBoundary = stopAtUs
             val usableFrames = if (stopBoundary == Long.MAX_VALUE) frames else minOf(
                 frames.toLong(),
                 (stopBoundary - ptsUs).coerceAtLeast(0L) * sampleRate / 1_000_000L,
             ).toInt()
             if (usableFrames > 0) {
-                queuePcm(sysPcm, usableFrames * STEREO_BYTES_PER_FRAME, ptsUs)
+                val usableBytes = usableFrames * STEREO_BYTES_PER_FRAME
+                volumeScaler.applyInPlaceStereoLe16(sysPcm, usableBytes)
+                queuePcm(sysPcm, usableBytes, ptsUs)
                 endPtsUs = ptsUs + usableFrames * 1_000_000L / sampleRate
+            }
+            if (carryBytes > 0) {
+                System.arraycopy(sysPcm, alignedBytes, sysPcm, 0, carryBytes)
             }
             drainOutput()
         }
     }
 
     private fun readSecondarySystemAudio(sysRecord: AudioRecord, ring: PcmStereoRingBuffer) {
-        val sysPcm = ByteArray(FRAMES_PER_READ * STEREO_BYTES_PER_FRAME)
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+        val sysPcm = ByteArray(FRAMES_PER_READ * STEREO_BYTES_PER_FRAME + STEREO_BYTES_PER_FRAME)
+        var carryBytes = 0
         try {
             while (!stopping) {
-                val count = sysRecord.read(sysPcm, 0, sysPcm.size, AudioRecord.READ_NON_BLOCKING)
+                val readSpace = (FRAMES_PER_READ * STEREO_BYTES_PER_FRAME).coerceAtMost(sysPcm.size - carryBytes)
+                val count = sysRecord.read(sysPcm, carryBytes, readSpace, AudioRecord.READ_NON_BLOCKING)
                 if (count < 0) {
                     if (stopping) break
                     throw IOException("Device audio capture failed (${MicrophoneReadFailure.describe(count)})")
@@ -494,14 +691,22 @@ internal class MicrophoneCapture private constructor(
                     }
                     continue
                 }
-                PcmMixer.pushPcmToStereoRing(
-                    ring = ring,
-                    pcm = sysPcm,
-                    byteCount = count,
-                    srcChannels = 2,
-                    srcRate = secondarySampleRate,
-                    dstRate = sampleRate,
-                )
+                val totalBytes = carryBytes + count
+                val alignedBytes = (totalBytes / STEREO_BYTES_PER_FRAME) * STEREO_BYTES_PER_FRAME
+                carryBytes = totalBytes - alignedBytes
+                if (alignedBytes > 0) {
+                    PcmMixer.pushPcmToStereoRing(
+                        ring = ring,
+                        pcm = sysPcm,
+                        byteCount = alignedBytes,
+                        srcChannels = 2,
+                        srcRate = secondarySampleRate,
+                        dstRate = sampleRate,
+                    )
+                }
+                if (carryBytes > 0) {
+                    System.arraycopy(sysPcm, alignedBytes, sysPcm, 0, carryBytes)
+                }
             }
         } catch (error: Throwable) {
             systemAudioFailure = error
@@ -587,8 +792,12 @@ internal class MicrophoneCapture private constructor(
         private const val DEQUEUE_TIMEOUT_US = 10_000L
         private const val DRAIN_TIMEOUT_MS = 3_000L
         private const val SECONDARY_JOIN_TIMEOUT_MS = 500L
-        private const val NON_BLOCKING_SLEEP_MS = 8L
-        private const val SECONDARY_IDLE_SLEEP_MS = 5L
+        private const val NON_BLOCKING_SLEEP_MS = 2L
+        private const val SECONDARY_IDLE_SLEEP_MS = 2L
+        private const val DUAL_PREBUFFER_MS = 60
+        private const val DUAL_MAX_DRIFT_MS = 180
+        private const val VOLUME_RAMP_MS = 15
+        private const val VOLUME_POLL_INTERVAL_US = 50_000L
 
         /** Blocking reads return 0 only from a stopped/wedged recorder; bound the spin. */
         const val MAX_CONSECUTIVE_EMPTY_READS = 50
@@ -621,6 +830,7 @@ internal class MicrophoneCapture private constructor(
             capturesSystemAudio: Boolean,
             projection: MediaProjection?,
             initialMuted: Boolean = false,
+            systemVolumeProvider: (() -> Float)? = null,
         ): MicrophoneCapture {
             val wantSys = capturesSystemAudio && projection != null
             require(capturesMicrophone || wantSys) { "At least one audio source must be enabled" }
@@ -715,6 +925,7 @@ internal class MicrophoneCapture private constructor(
                     hasSystemAudio = actualSys,
                     initialMuted = initialMuted,
                     initialSystemFailure = initialSystemFailure,
+                    systemVolumeProvider = systemVolumeProvider,
                 )
                 Thread({ capture.encode() }, "tapswoop-microphone").apply { isDaemon = true }.start()
                 return capture
@@ -748,7 +959,7 @@ internal class MicrophoneCapture private constructor(
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                 .build(),
                         )
-                        .setBufferSizeInBytes(maxOf(minSize * 2, FRAMES_PER_READ * MONO_BYTES_PER_FRAME * 4))
+                        .setBufferSizeInBytes(maxOf(minSize * 4, FRAMES_PER_READ * MONO_BYTES_PER_FRAME * 8))
                         .build()
                 }.getOrNull()
                 if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
@@ -788,7 +999,7 @@ internal class MicrophoneCapture private constructor(
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                 .build(),
                         )
-                        .setBufferSizeInBytes(maxOf(minSize * 2, FRAMES_PER_READ * STEREO_BYTES_PER_FRAME * 4))
+                        .setBufferSizeInBytes(maxOf(minSize * 4, rate * STEREO_BYTES_PER_FRAME / 2))
                         .build()
                 }.getOrNull()
                 if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {

@@ -1242,6 +1242,69 @@ object ClickPairOrdering {
 }
 
 /**
+ * Guards `toggledControlBounds` against async page hydration bursts (seen on
+ * YouTube's watch page, where `Like` and `Dislike` emit
+ * `CONTENT_CHANGE_TYPE_STATE_DESCRIPTION` / `CHECKED` ~0.8 s after open with
+ * zero user input). First sightings only record baseline state; unchanged
+ * `isChecked` updates and multi-control hydration bursts inside
+ * [BURST_WINDOW_MS] are rejected. Pure Kotlin for JVM unit tests.
+ */
+class ToggleStateGuard(
+    private val maxEntries: Int = MAX_ENTRIES,
+    private val entryTtlMs: Long = ENTRY_TTL_MS,
+    private val burstWindowMs: Long = BURST_WINDOW_MS,
+) {
+    private data class Entry(var checked: Boolean, var lastSeenAt: Long)
+
+    private val entries = LinkedHashMap<String, Entry>()
+    private val recentStateEvents = ArrayDeque<Pair<Long, String>>()
+
+    fun clear() {
+        entries.clear()
+        recentStateEvents.clear()
+    }
+
+    fun shouldAcceptToggle(atUptime: Long, scope: String, key: String, checked: Boolean): Boolean {
+        evictStale(atUptime)
+        val scopedKey = "$scope|$key"
+        recentStateEvents.addLast(atUptime to "$scope|$key")
+        while (recentStateEvents.isNotEmpty() && atUptime - recentStateEvents.first().first > burstWindowMs) {
+            recentStateEvents.removeFirst()
+        }
+        val distinctInScope = recentStateEvents.asSequence()
+            .filter { it.second.startsWith("$scope|") }
+            .map { it.second }
+            .toSet()
+        val prev = entries[scopedKey]
+        entries[scopedKey] = Entry(checked, atUptime)
+        while (entries.size > maxEntries) {
+            val oldest = entries.entries.iterator()
+            if (oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+            }
+        }
+        if (distinctInScope.size >= 2) return false
+        if (prev == null) return false
+        return prev.checked != checked
+    }
+
+    private fun evictStale(atUptime: Long) {
+        val it = entries.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next().value
+            if (atUptime - entry.lastSeenAt > entryTtlMs) it.remove()
+        }
+    }
+
+    companion object {
+        const val MAX_ENTRIES = 128
+        const val ENTRY_TTL_MS = 60_000L
+        const val BURST_WINDOW_MS = 180L
+    }
+}
+
+/**
  * Main-thread IPC gate for `TYPE_WINDOW_CONTENT_CHANGED`: reading
  * `event.source` there is a blocking binder call on the highest-volume
  * event type, so it happens only when the event reports a control-state
@@ -2722,6 +2785,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
     // a telemetry tap; false when it was only recorded (window-settle reject)
     // so the IME-open path can still emit it stamped at the focus time.
     private var lastFocusedTapCovered = false
+    private val toggleStateGuard = ToggleStateGuard()
     private var cachedHomePackages: Set<String>? = null
     @Volatile private var cachedLaunchLabels: Map<String, String>? = null
     private var launchLabelsInFlight = false
@@ -3494,7 +3558,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
                         }
                     }
                     if (contentNode != null) {
-                        toggledControlBounds(event, contentNode)?.let { rect ->
+                        toggledControlBounds(event, contentNode, source)?.let { rect ->
                             TouchTelemetry.onSemanticActivation(event, rect)
                         }
                     }
@@ -3933,6 +3997,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
         // Segment changes and rotations both reach here; bounds cached in the
         // previous space are stale, and so is every evaluated popup windowId.
         evaluatedPopupWindowIds.clear()
+        toggleStateGuard.clear()
         clickCacheDirtySince = 0L
         clickCacheNeedsPrime = false
         lastClickSnapshotAt = 0L
@@ -5112,6 +5177,7 @@ class TelemetryAccessibilityService : AccessibilityService() {
         val ancestors = ArrayList<AccessibilityNodeInfo>(3)
         return try {
             selectedNode = resolveSelectedTabNode(event, source) ?: return null
+            if (selectedNode.isCheckable) return null
             val rawTab = Rect().also(selectedNode::getBoundsInScreen)
             val tab = TouchTelemetry.normalizeInteractiveBounds(rawTab) ?: return null
             var cur = selectedNode.parent
@@ -5964,13 +6030,14 @@ class TelemetryAccessibilityService : AccessibilityService() {
     private fun toggledControlBounds(
         event: AccessibilityEvent,
         node: AccessibilityNodeInfo,
+        sourcePkg: String,
     ): Rect? {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return null
         if (event.contentChangeTypes and CONTROL_STATE_CHANGES == 0) {
             return null
         }
         val at = event.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
-        if (lastExternalWindowOpenAt > 0L && at - lastExternalWindowOpenAt in 0L..FOCUS_WINDOW_SETTLE_MS) {
+        if (lastExternalWindowOpenAt > 0L && at - lastExternalWindowOpenAt in 0L..TOGGLE_WINDOW_SETTLE_MS) {
             return null
         }
         // The caller owns [node] (the branch's one shared source read) and
@@ -5978,7 +6045,12 @@ class TelemetryAccessibilityService : AccessibilityService() {
         return try {
             if (!node.isCheckable || !node.isVisibleToUser || !node.isEnabled || !node.isClickable) return null
             val raw = Rect().also(node::getBoundsInScreen)
-            TouchTelemetry.normalizeInteractiveBounds(raw)
+            val normalized = TouchTelemetry.normalizeInteractiveBounds(raw) ?: return null
+            val key = node.viewIdResourceName?.takeIf { it.isNotBlank() }
+                ?: "${node.className}:${normalized.left / 16}:${normalized.top / 16}:${normalized.right / 16}:${normalized.bottom / 16}"
+            val scope = "$sourcePkg:${event.windowId}"
+            if (!toggleStateGuard.shouldAcceptToggle(at, scope, key, node.isChecked)) return null
+            normalized
         } catch (_: RuntimeException) {
             null
         }
@@ -6173,8 +6245,9 @@ class TelemetryAccessibilityService : AccessibilityService() {
         private const val MAX_WIN_CONTENT_SAMPLE_WINDOWS = 64
         private const val MAX_EVALUATED_POPUP_WINDOW_IDS = 16
         private const val CHROME_TOOLBAR_RECOVERY_MS = 8_000L
-        private const val TAB_SETTLE_AFTER_WINDOW_MS = 150L
+        private const val TAB_SETTLE_AFTER_WINDOW_MS = 450L
         private const val FOCUS_WINDOW_SETTLE_MS = 350L
+        private const val TOGGLE_WINDOW_SETTLE_MS = 1_000L
         // Same-center FOCUSED repeats: 450 ms (mirrors
         // FocusArbitration.FOCUS_REPEAT_WINDOW_MS) so a deliberate second tap
         // on the same button inside 2 s is a real second tap.
